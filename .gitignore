@@ -1,0 +1,31 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/binaries/
+nsis-*.zip
+*-setup.exe
+*.exe
+
+# Local media, benchmarks, private docs & runtime data
+docs/
+PLAN.md
+videos/
+.annntube-work/
+*.mp4
+*.mkv
+*.webm
+*.avi
+*.db
+*.db-wal
+*.db-shm
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
