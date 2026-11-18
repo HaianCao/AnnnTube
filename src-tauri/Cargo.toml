@@ -1,0 +1,34 @@
+[package]
+name = "annntube"
+version = "0.1.0"
+description = "AnnnTube - local YouTube-like video library"
+authors = ["caohao"]
+edition = "2021"
+license = "GPL-3.0"
+
+[lib]
+name = "annntube_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "annntube"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+walkdir = "2"
+percent-encoding = "2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
