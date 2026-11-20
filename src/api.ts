@@ -1,0 +1,86 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { AppPaths, CompressPreset, HistoryEntry, JobItem, StorageStats, VideoItem } from "./types";
+
+export const listJobs = () => invoke<JobItem[]>("list_jobs");
+export const resetDatabase = () => invoke("reset_database");
+export const startCompress = (path: string, preset: CompressPreset) =>
+  invoke("start_compress", { path, preset });
+export const cancelCompress = (path: string) =>
+  invoke("cancel_compress", { path });
+export const pauseCompress = (path: string) =>
+  invoke("pause_compress", { path });
+export const resumeCompress = (path: string) =>
+  invoke("resume_compress", { path });
+
+export const scanVideos = (root: string) =>
+  invoke<VideoItem[]>("scan_videos", { root });
+export const saveProgress = (path: string, pos: number, dur: number) =>
+  invoke("save_progress", { path, pos, dur });
+export const clearProgress = (path: string) =>
+  invoke("clear_progress", { path });
+export const markWatched = (path: string, dur: number) =>
+  invoke("mark_watched", { path, dur });
+export const revealInFolder = (path: string) =>
+  invoke("reveal_in_folder", { path });
+export const addHistory = (path: string) => invoke("add_history", { path });
+export const listHistory = () => invoke<HistoryEntry[]>("list_history");
+export const clearHistory = () => invoke("clear_history");
+export const importVideos = (paths: string[], root: string) =>
+  invoke<string[]>("import_videos", { paths, root });
+export const deleteVideo = (path: string) => invoke("delete_video", { path });
+export const getStorageStats = (root: string) =>
+  invoke<StorageStats>("storage_stats", { root });
+export const clearThumbsCache = () => invoke("clear_thumbs_cache");
+export const clearWorkCache = (root: string) => invoke("clear_work_cache", { root });
+export const getProgress = (path: string) =>
+  invoke<number>("get_progress", { path });
+export const getSetting = (key: string) =>
+  invoke<string>("get_setting", { key });
+export const setSetting = (key: string, value: string) =>
+  invoke("set_setting", { key, value });
+
+export function setPref(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch { /* ignore */ }
+  void setSetting(key, value).catch(() => undefined);
+}
+export const getAppPaths = () => invoke<AppPaths>("app_paths");
+export const checkFfmpeg = () => invoke<boolean>("check_ffmpeg");
+export const streamUrl = (path: string) =>
+  invoke<string>("stream_url", { path });
+export const thumbUrl = (path: string) =>
+  invoke<string>("thumb_url", { path });
+
+export function fmtDuration(sec: number): string {
+  if (!sec || !isFinite(sec)) return "";
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+  const ss = String(r).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+export function fmtSize(bytes: number): string {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let v = bytes;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+export function fmtDate(ms: number): string {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return d.toLocaleDateString("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
