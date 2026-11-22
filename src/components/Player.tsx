@@ -113,6 +113,409 @@ export default function Player({ path, title, onClose }: Props) {
   const [webglFailed, setWebglFailed] = useState(false);
   const [webgpuFailed, setWebgpuFailed] = useState<string>("");
 
+  const flashOsd = useCallback((icon: OsdIcon, text: string) => {
+    setOsd({ icon, text });
+    if (osdTimer.current != null) window.clearTimeout(osdTimer.current);
+    osdTimer.current = window.setTimeout(() => setOsd(null), 750);
+  }, []);
+
+  const persist = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !v.duration) return;
+    void saveProgress(path, v.currentTime, v.duration);
+  }, [path]);
+
+  const togglePlay = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      void v.play();
+      flashOsd("play", "Phát");
+    } else {
+      v.pause();
+      persist();
+      flashOsd("pause", "Tạm dừng");
+    }
+  }, [persist, flashOsd]);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void el.requestFullscreen();
+  }, []);
+
+  const handleBoxMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const fromBottom = rect.bottom - e.clientY;
+    const nearBottom = fromBottom <= Math.max(110, rect.height * 0.25);
+    setControlsVisible(nearBottom);
+  }, []);
+
+  useEffect(() => {
+    if (showResume <= 3) return;
+    const t = window.setTimeout(() => setShowResume(0), 6000);
+    return () => window.clearTimeout(t);
+  }, [showResume]);
+
+  const cycleEnhance = useCallback(() => {
+    setEnhance((m) => {
+      const order: EnhanceMode[] = ["off", "sharp", "vivid", "anime4k"];
+      const next = order[(order.indexOf(m) + 1) % order.length];
+      setPref(ENHANCE_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const useAnime4K = enhance === "anime4k" && !webgpuFailed;
+  const activeWebGLMode: "sharp" | "vivid" | null =
+    enhance === "sharp" || enhance === "vivid"
+      ? enhance
+      : enhance === "anime4k" && webgpuFailed
+        ? "vivid"
+        : null;
+
+  // WebGL2 CAS render loop synced to video frames
+  useEffect(() => {
+    if (!activeWebGLMode || webglFailed) {
+      rendererRef.current?.destroy();
+      rendererRef.current = null;
+      return;
+    }
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return;
+
+    let renderer = rendererRef.current;
+    if (!renderer) {
+      try {
+        renderer = new WebGLCasRenderer(canvas);
+        rendererRef.current = renderer;
+      } catch {
+        setWebglFailed(true);
+        return;
+      }
+    }
+
+    const params: CasParams = ENHANCE_CAS[activeWebGLMode];
+    let alive = true;
+    let rafId = 0;
+    let rvfcId = 0;
+
+    const draw = () => {
+      if (!alive) return;
+      try {
+        renderer!.render(video, params);
+        setCanvasReady(true);
+      } catch {
+        setWebglFailed(true);
+      }
+    };
+
+    // Render immediately for paused/static frames and on seeked
+    draw();
+    video.addEventListener("seeked", draw);
+    video.addEventListener("loadeddata", draw);
+
+    const hasRvfc = "requestVideoFrameCallback" in video;
+    const onVfc = () => {
+      if (!alive) return;
+      draw();
+      if (hasRvfc) {
+        rvfcId = (video as HTMLVideoElement & {
+          requestVideoFrameCallback: (cb: () => void) => number;
+        }).requestVideoFrameCallback(onVfc);
+      }
+    };
+    const onRaf = () => {
+      if (!alive) return;
+      if (!video.paused) draw();
+      rafId = requestAnimationFrame(onRaf);
+    };
+
+    if (hasRvfc) {
+      rvfcId = (video as HTMLVideoElement & {
+        requestVideoFrameCallback: (cb: () => void) => number;
+      }).requestVideoFrameCallback(onVfc);
+    } else {
+      rafId = requestAnimationFrame(onRaf);
+    }
+
+    return () => {
+      alive = false;
+      video.removeEventListener("seeked", draw);
+      video.removeEventListener("loadeddata", draw);
+      if (hasRvfc && rvfcId) {
+        (video as HTMLVideoElement & {
+          cancelVideoFrameCallback?: (id: number) => void;
+        }).cancelVideoFrameCallback?.(rvfcId);
+      }
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [activeWebGLMode, webglFailed, src]);
+
+  // Anime4K WebGPU pipeline (self-managed loop, safe against seek/StrictMode)
+  useEffect(() => {
+    setCanvasReady(false);
+    if (!useAnime4K) return;
+    const video = videoRef.current;
+    const canvas = webgpuCanvasRef.current;
+    if (!video || !canvas) return;
+    if (!("gpu" in navigator)) {
+      setWebgpuFailed("WebGPU chưa bật");
+      return;
+    }
+
+    let alive = true;
+    let renderer: WebGPUAnime4KRenderer | null = null;
+    let rvfcId = 0;
+    let rafId = 0;
+    let renderedFrames = 0;
+
+    const draw = () => {
+      if (!alive || !renderer) return;
+      if (renderer.renderFrame(video)) {
+        renderedFrames++;
+        // Wait 2 rendered frames so D3D12/WebGPU swapchain has a presented image
+        // before hiding the underlying <video> (prevents 1-frame black flash).
+        if (renderedFrames >= 2) {
+          setCanvasReady(true);
+        }
+      }
+    };
+
+    const hasRvfc = "requestVideoFrameCallback" in video;
+    const onVfc = () => {
+      if (!alive) return;
+      draw();
+      if (hasRvfc) {
+        rvfcId = (video as HTMLVideoElement & {
+          requestVideoFrameCallback: (cb: () => void) => number;
+        }).requestVideoFrameCallback(onVfc);
+      }
+    };
+    const onRaf = () => {
+      if (!alive) return;
+      if (!video.paused) draw();
+      rafId = requestAnimationFrame(onRaf);
+    };
+
+    const start = async () => {
+      if (!alive || renderer || video.videoWidth === 0 || video.videoHeight === 0) return;
+      try {
+        const { WebGPUAnime4KRenderer } = await import("../webgpuAnime4k");
+        if (!alive) return;
+        const created = await WebGPUAnime4KRenderer.create(video, canvas, () => alive);
+        if (!created || !alive) return;
+        renderer = created;
+        draw();
+        if (hasRvfc) {
+          rvfcId = (video as HTMLVideoElement & {
+            requestVideoFrameCallback: (cb: () => void) => number;
+          }).requestVideoFrameCallback(onVfc);
+        } else {
+          rafId = requestAnimationFrame(onRaf);
+        }
+      } catch (e) {
+        if (alive) setWebgpuFailed(String(e));
+      }
+    };
+
+    const onReady = () => {
+      if (!renderer) void start();
+      else draw();
+    };
+
+    // Wait until video has buffered & settled hardware decode (canplay / readyState >= 3)
+    // before compiling WebGPU shaders so we don't overload the GPU driver at startup.
+    if (video.readyState >= 3 && video.videoWidth > 0) {
+      void start();
+    }
+    video.addEventListener("canplay", onReady);
+    video.addEventListener("seeked", draw);
+
+    return () => {
+      alive = false;
+      video.removeEventListener("canplay", onReady);
+      video.removeEventListener("seeked", draw);
+      if (hasRvfc && rvfcId) {
+        (video as HTMLVideoElement & {
+          cancelVideoFrameCallback?: (id: number) => void;
+        }).cancelVideoFrameCallback?.(rvfcId);
+      }
+      if (rafId) cancelAnimationFrame(rafId);
+      renderer?.destroy();
+      renderer = null;
+    };
+  }, [useAnime4K, src]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+      if (osdTimer.current != null) window.clearTimeout(osdTimer.current);
+      if (previewSeekTimer.current != null) window.clearTimeout(previewSeekTimer.current);
+      rendererRef.current?.destroy();
+      rendererRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const url = await streamUrl(path);
+      if (!alive) return;
+      setSrc(url);
+      await addHistory(path).catch(() => undefined);
+      const pos = await getProgress(path).catch(() => 0);
+      if (!alive) return;
+      if (pos > 3) {
+        setShowResume(pos);
+        const v = videoRef.current;
+        if (v && v.readyState >= 1 && v.currentTime < 2 && pos < (v.duration || Infinity) - 5) {
+          v.currentTime = pos;
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [path]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      const v = videoRef.current;
+      if (!v) return;
+      const k = e.key.toLowerCase();
+      if (e.code === "Space" || k === "k") {
+        e.preventDefault();
+        togglePlay();
+      } else if (k === "m") {
+        v.muted = !v.muted;
+        setMuted(v.muted);
+        setPref(MUTED_KEY, v.muted ? "1" : "0");
+        flashOsd(v.muted ? "mute" : "vol", v.muted ? "Tắt tiếng" : "Bật tiếng");
+      } else if (k === "f") {
+        toggleFullscreen();
+      } else if (k === "j") {
+        v.currentTime = Math.max(0, v.currentTime - 10);
+        flashOsd("rewind", "−10s");
+      } else if (k === "l") {
+        v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
+        flashOsd("forward", "+10s");
+      } else if (e.key === "ArrowLeft") {
+        v.currentTime = Math.max(0, v.currentTime - 5);
+        flashOsd("rewind", "−5s");
+      } else if (e.key === "ArrowRight") {
+        v.currentTime = Math.min(v.duration || 0, v.currentTime + 5);
+        flashOsd("forward", "+5s");
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const delta = e.key === "ArrowUp" ? 0.05 : -0.05;
+        const next = Math.round(Math.min(1, Math.max(0, volume + delta)) * 100) / 100;
+        setVolume(next);
+        v.volume = next;
+        v.muted = next === 0;
+        setMuted(next === 0);
+        setPref(VOLUME_KEY, String(next));
+        setPref(MUTED_KEY, next === 0 ? "1" : "0");
+        flashOsd(next === 0 ? "mute" : "vol", `${Math.round(next * 100)}%`);
+      } else if (/^[0-9]$/.test(e.key) && v.duration) {
+        const ratio = Number(e.key) / 10;
+        v.currentTime = ratio * v.duration;
+        flashOsd("forward", `${Number(e.key) * 10}% (${fmtDuration(v.currentTime)})`);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [togglePlay, toggleFullscreen, flashOsd, volume]);
+
+  const seekTo = (clientX: number) => {
+    const v = videoRef.current;
+    const bar = barRef.current;
+    if (!v || !bar || !v.duration) return;
+    const rect = bar.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    v.currentTime = ratio * v.duration;
+    setCur(v.currentTime);
+  };
+
+  const handleSeekHover = (clientX: number) => {
+    const bar = barRef.current;
+    if (!bar || !dur) return;
+    if (!previewActive) setPreviewActive(true);
+    const rect = bar.getBoundingClientRect();
+    const x = Math.min(rect.width, Math.max(0, clientX - rect.left));
+    const time = (x / rect.width) * dur;
+    setHoverSeek({ time, x, width: rect.width });
+
+    const pv = previewVideoRef.current;
+    if (!pv || pv.readyState < 1) return;
+    if (Math.abs(time - lastPreviewSec.current) < 0.8) return;
+    if (previewSeekTimer.current != null) window.clearTimeout(previewSeekTimer.current);
+    previewSeekTimer.current = window.setTimeout(() => {
+      lastPreviewSec.current = time;
+      if (pv && !pv.seeking) {
+        pv.currentTime = time;
+      }
+    }, 60);
+  };
+
+  const drawPreviewFrame = () => {
+    const pv = previewVideoRef.current;
+    const pc = previewCanvasRef.current;
+    if (!pv || !pc || pv.videoWidth === 0 || pv.videoHeight === 0) return;
+    const ctx = pc.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(pv, 0, 0, pc.width, pc.height);
+    setHasPreviewFrame(true);
+  };
+
+  const handleBoxDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest(".player-controls") || target.closest(".resume-banner")) return;
+    const v = videoRef.current;
+    if (!v) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / rect.width;
+    if (relX < 0.3) {
+      v.currentTime = Math.max(0, v.currentTime - 10);
+      flashOsd("rewind", "−10s");
+    } else if (relX > 0.7) {
+      v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
+      flashOsd("forward", "+10s");
+    } else {
+      toggleFullscreen();
+    }
+  };
+
+  const onTimeUpdate = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    setCur(v.currentTime);
+    if (saveTimer.current == null) {
+      saveTimer.current = window.setTimeout(() => {
+        saveTimer.current = null;
+        persist();
+      }, 5000);
+    }
+  };
+
+  const onLoaded = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    setDur(v.duration || 0);
+    v.volume = volume;
+    v.muted = muted;
+    v.playbackRate = rate;
+    if (showResume > 3 && showResume < (v.duration || 0) - 5) {
+      v.currentTime = showResume;
+    }
+    void v.play().catch(() => undefined);
+  };
+
+  const pct = dur > 0 ? (cur / dur) * 100 : 0;
+
   return (
     <div className="player-wrap" ref={wrapRef}>
       <div className="player-header">
