@@ -3,10 +3,12 @@ node_modules/
 dist/
 dist-ssr/
 *.local
+*.tsbuildinfo
 
 # Rust / Tauri build artifacts
 src-tauri/target/
 src-tauri/binaries/
+src-tauri/gen/
 nsis-*.zip
 *-setup.exe
 *.exe
