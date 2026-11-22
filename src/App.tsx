@@ -123,6 +123,231 @@ export default function App() {
     applyTheme(theme);
   }, [theme]);
 
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimer.current != null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => {
+      toastTimer.current = null;
+      setToast("");
+    }, 3000);
+  };
+
+  const handleImportPaths = async (paths: string[]) => {
+    if (!root || paths.length === 0) return;
+    try {
+      const copied = await importVideos(paths, root);
+      if (copied.length > 0) {
+        showToast(`Đã sao chép ${copied.length} video vào thư viện`);
+        setRefreshKey((k) => k + 1);
+      } else {
+        showToast("Không có file video hợp lệ nào được chọn");
+      }
+    } catch (e) {
+      alert("Thêm video thất bại: " + String(e));
+    }
+  };
+
+  useEffect(() => {
+    const win = getCurrentWindow();
+    void win.isMaximized().then(setMaximized).catch(() => undefined);
+    let unResize: (() => void) | undefined;
+    let unDrop: (() => void) | undefined;
+    void win.onResized(() => {
+      void win.isMaximized().then(setMaximized).catch(() => undefined);
+    }).then((u) => {
+      unResize = u;
+    });
+    void win.onDragDropEvent((event) => {
+      if (event.payload.type === "enter" || event.payload.type === "over") {
+        setDraggingOver(true);
+      } else if (event.payload.type === "leave") {
+        setDraggingOver(false);
+      } else if (event.payload.type === "drop") {
+        setDraggingOver(false);
+        void handleImportPaths(event.payload.paths);
+      }
+    }).then((u) => {
+      unDrop = u;
+    });
+    return () => {
+      unResize?.();
+      unDrop?.();
+    };
+  }, [root]);
+
+  useEffect(() => {
+    void checkFfmpeg().then((ok) => setFfmpegMissing(!ok)).catch(() => undefined);
+    // Hydrate preferences from SQLite if localStorage was cleared
+    for (const k of ["annntube_enhance", "annntube_volume", "annntube_muted", "annntube_compress_preset"]) {
+      void getSetting(k).then((v) => {
+        if (v) {
+          try { if (!localStorage.getItem(k)) localStorage.setItem(k, v); } catch { /* ignore */ }
+        }
+      }).catch(() => undefined);
+    }
+    void getSetting("annntube_theme").then((v) => {
+      if (v && ["annn-studio", "midnight-ocean", "sakura-night", "light", "warm-paper"].includes(v)) {
+        setTheme(v as ThemeId);
+      }
+    }).catch(() => undefined);
+    (async () => {
+      try {
+        const saved = await getSetting("library_root");
+        const paths = await getAppPaths();
+        setRoot(saved || paths.default_root);
+      } catch {
+        setRoot("");
+      }
+    })();
+    return () => {
+      if (toastTimer.current != null) window.clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (view !== "history") return;
+    let alive = true;
+    void listHistory()
+      .then((h) => {
+        if (alive) setHistory(h);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [view, refreshKey]);
+
+  useEffect(() => {
+    if (!root) return;
+    let alive = true;
+    (async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const list = await scanVideos(root);
+        if (alive) setVideos(list);
+      } catch (e) {
+        if (alive) setError(String(e));
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [root, refreshKey]);
+
+  useEffect(() => {
+    if (view !== "history") return;
+    let alive = true;
+    void listHistory()
+      .then((h) => {
+        if (alive) setHistory(h);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [view, refreshKey]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCtxMenu(null);
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ctxMenu]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = videos.filter((v) => {
+      if (q && !v.name.toLowerCase().includes(q)) return false;
+      if (filterBy === "unwatched" && v.watched) return false;
+      if (filterBy === "compressed" && !v.path.endsWith(".annntube.mp4")) return false;
+      return true;
+    });
+    const sorted = [...list];
+    if (sortBy === "name") {
+      sorted.sort((a, b) => a.name.localeCompare(b.name, "vi", { numeric: true, sensitivity: "base" }));
+    } else if (sortBy === "duration") {
+      sorted.sort((a, b) => b.duration - a.duration);
+    } else {
+      sorted.sort((a, b) => b.modified - a.modified);
+    }
+    return sorted;
+  }, [videos, query, sortBy, filterBy]);
+
+  const continueList = useMemo(
+    () => filtered.filter((v) => v.progress > 0 && !v.watched),
+    [filtered],
+  );
+
+  const historyList = useMemo(() => {
+    const byPath = new Map(videos.map((v) => [v.path, v]));
+    const q = query.trim().toLowerCase();
+    return history
+      .map((h) => byPath.get(h.path))
+      .filter((v): v is VideoItem => !!v && (!q || v.name.toLowerCase().includes(q)));
+  }, [history, videos, query]);
+
+  const shown =
+    view === "continue" ? continueList : view === "history" ? historyList : filtered;
+
+  const pickVideos = async () => {
+    const picked = await open({
+      multiple: true,
+      filters: [
+        {
+          name: "Video",
+          extensions: ["mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "3gp"],
+        },
+      ],
+    });
+    if (Array.isArray(picked) && picked.length > 0) {
+      await handleImportPaths(picked);
+    } else if (typeof picked === "string" && picked) {
+      await handleImportPaths([picked]);
+    }
+  };
+
+  const handleDeleteVideo = async (item: VideoItem) => {
+    if (!confirm(`Đưa "${item.name}" vào Thùng rác? (Bạn vẫn có thể khôi phục từ Thùng rác Windows)`)) return;
+    try {
+      await deleteVideo(item.path);
+      if (playing?.path === item.path) setPlaying(null);
+      setRefreshKey((k) => k + 1);
+      showToast(`Đã chuyển "${item.name}" vào Thùng rác`);
+    } catch (e) {
+      alert("Xoá video thất bại: " + String(e));
+    }
+  };
+
+  const chooseFolder = async () => {
+    const picked = await open({ directory: true, multiple: false });
+    if (typeof picked === "string" && picked) {
+      await setSetting("library_root", picked);
+      setRoot(picked);
+      setPlaying(null);
+    }
+  };
+
+  const doReset = async () => {
+    if (!confirm("Đặt lại dữ liệu? Toàn bộ tiến độ xem, lịch sử và hàng đợi nén sẽ bị xoá. File video không bị động đến.")) return;
+    try {
+      await resetDatabase();
+      setRefreshKey((k) => k + 1);
+      setPlaying(null);
+    } catch (e) {
+      alert("Đặt lại dữ liệu thất bại: " + String(e));
+    }
+  };
+
   return (
     <div className={`app${maximized ? " is-max" : ""}`}>
       <header className="topbar" data-tauri-drag-region>
