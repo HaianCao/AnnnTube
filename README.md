@@ -10,7 +10,7 @@
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![License](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=flat-square)
-![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
 
 </div>
 
@@ -97,7 +97,7 @@ AnnnTube/
 │   ├── scanner.rs              # Quét thư viện đa luồng, thumbnail & thống kê
 │   ├── compress.rs             # Nén AV1 đa phần cứng hỗ trợ tạm dừng/khôi phục
 │   └── utils.rs                # Định vị FFmpeg & thực thi tiến trình nền
-└── .github/workflows/          # CI kiểm thử & đóng gói bản phát hành Windows
+└── .github/workflows/          # CI đa nền tảng & đóng gói Release (Win/Mac/Linux)
 ```
 
 ---
