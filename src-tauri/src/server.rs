@@ -31,11 +31,8 @@ pub fn set_thumbs_dir(dir: PathBuf) {
 pub fn stream_url(path: String) -> String {
     let port = PORT.load(Ordering::SeqCst);
     let tok = auth_token();
-    let enc = percent_encoding::utf8_percent_encode(
-        &path,
-        percent_encoding::NON_ALPHANUMERIC,
-    )
-    .to_string();
+    let enc = percent_encoding::utf8_percent_encode(&path, percent_encoding::NON_ALPHANUMERIC)
+        .to_string();
     format!("http://127.0.0.1:{port}/file?t={tok}&p={enc}")
 }
 
@@ -43,11 +40,8 @@ pub fn stream_url(path: String) -> String {
 pub fn thumb_url(path: String) -> String {
     let port = PORT.load(Ordering::SeqCst);
     let tok = auth_token();
-    let enc = percent_encoding::utf8_percent_encode(
-        &path,
-        percent_encoding::NON_ALPHANUMERIC,
-    )
-    .to_string();
+    let enc = percent_encoding::utf8_percent_encode(&path, percent_encoding::NON_ALPHANUMERIC)
+        .to_string();
     format!("http://127.0.0.1:{port}/thumb?t={tok}&p={enc}")
 }
 
@@ -165,7 +159,10 @@ fn handle_client(mut stream: TcpStream) {
             416 => "Range Not Satisfiable",
             _ => "Error",
         };
-        let mut head = format!("HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\n", body.len());
+        let mut head = format!(
+            "HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\n",
+            body.len()
+        );
         for (k, v) in extra {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
@@ -273,7 +270,10 @@ fn handle_client(mut stream: TcpStream) {
     let len = end - start + 1;
     let _ = file.seek(SeekFrom::Start(start));
     let reason = if partial { 206 } else { 200 };
-    let mut head = format!("HTTP/1.1 {reason} {}\r\n", if partial { "Partial Content" } else { "OK" });
+    let mut head = format!(
+        "HTTP/1.1 {reason} {}\r\n",
+        if partial { "Partial Content" } else { "OK" }
+    );
     head.push_str(&format!("Content-Length: {len}\r\n"));
     for (k, v) in &cors {
         head.push_str(&format!("{k}: {v}\r\n"));
@@ -311,10 +311,8 @@ pub fn start_server() {
         PORT.store(addr.port() as usize, Ordering::SeqCst);
     }
     std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            if let Ok(s) = stream {
-                std::thread::spawn(move || handle_client(s));
-            }
+        for s in listener.incoming().flatten() {
+            std::thread::spawn(move || handle_client(s));
         }
     });
 }
@@ -325,7 +323,10 @@ mod tests {
 
     #[test]
     fn url_decode_handles_utf8_and_spaces() {
-        assert_eq!(url_decode("D%3A%5CAnnnTube%5CT%E1%BA%ADp+1.mp4"), "D:\\AnnnTube\\Tập 1.mp4");
+        assert_eq!(
+            url_decode("D%3A%5CAnnnTube%5CT%E1%BA%ADp+1.mp4"),
+            "D:\\AnnnTube\\Tập 1.mp4"
+        );
     }
 
     #[test]

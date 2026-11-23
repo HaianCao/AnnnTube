@@ -78,30 +78,76 @@ pub fn encoder_args(encoder: Av1Encoder, bitrate_kbps: u32) -> Vec<String> {
     let buf = format!("{}k", bitrate_kbps * 2);
     match encoder {
         Av1Encoder::Nvenc => vec![
-            "-c:v", "av1_nvenc", "-preset", "p5", "-rc", "vbr",
-            "-b:v", &b, "-maxrate", &max_b, "-bufsize", &buf,
+            "-c:v",
+            "av1_nvenc",
+            "-preset",
+            "p5",
+            "-rc",
+            "vbr",
+            "-b:v",
+            &b,
+            "-maxrate",
+            &max_b,
+            "-bufsize",
+            &buf,
         ],
         Av1Encoder::Amf => vec![
-            "-c:v", "av1_amf", "-quality", "quality", "-rc", "hqvbr",
-            "-b:v", &b, "-maxrate", &max_b, "-bufsize", &buf,
-            "-preanalysis", "true", "-pa_lookahead_buffer_depth", "16",
-            "-pa_caq_strength", "medium", "-pa_static_scene_detection_enable", "true",
+            "-c:v",
+            "av1_amf",
+            "-quality",
+            "quality",
+            "-rc",
+            "hqvbr",
+            "-b:v",
+            &b,
+            "-maxrate",
+            &max_b,
+            "-bufsize",
+            &buf,
+            "-preanalysis",
+            "true",
+            "-pa_lookahead_buffer_depth",
+            "16",
+            "-pa_caq_strength",
+            "medium",
+            "-pa_static_scene_detection_enable",
+            "true",
         ],
         Av1Encoder::Qsv => vec![
-            "-c:v", "av1_qsv", "-preset", "medium",
-            "-b:v", &b, "-maxrate", &max_b, "-bufsize", &buf,
+            "-c:v", "av1_qsv", "-preset", "medium", "-b:v", &b, "-maxrate", &max_b, "-bufsize",
+            &buf,
         ],
         Av1Encoder::D3d12va => vec![
-            "-c:v", "av1_d3d12va",
-            "-b:v", &b, "-maxrate", &max_b, "-bufsize", &buf,
+            "-c:v",
+            "av1_d3d12va",
+            "-b:v",
+            &b,
+            "-maxrate",
+            &max_b,
+            "-bufsize",
+            &buf,
         ],
         Av1Encoder::SvtAv1 => vec![
-            "-c:v", "libsvtav1", "-preset", "8",
-            "-b:v", &b, "-maxrate", &max_b,
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "8",
+            "-b:v",
+            &b,
+            "-maxrate",
+            &max_b,
         ],
         Av1Encoder::Libaom => vec![
-            "-c:v", "libaom-av1", "-cpu-used", "6", "-row-mt", "1", "-tiles", "2x2",
-            "-b:v", &b,
+            "-c:v",
+            "libaom-av1",
+            "-cpu-used",
+            "6",
+            "-row-mt",
+            "1",
+            "-tiles",
+            "2x2",
+            "-b:v",
+            &b,
         ],
     }
     .into_iter()
@@ -227,7 +273,10 @@ fn video_dims(path: &Path) -> (u32, u32) {
     .arg(path);
     if let Some(out) = run_output(c) {
         let mut it = out.trim().split(',');
-        let w = it.next().and_then(|s| s.trim().parse().ok()).unwrap_or(1280);
+        let w = it
+            .next()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(1280);
         let h = it.next().and_then(|s| s.trim().parse().ok()).unwrap_or(720);
         return (w, h);
     }
@@ -286,12 +335,7 @@ fn encode_segment(
     .arg(src)
     .args(["-t", &format!("{SEG_SECS:.3}")])
     .args(&enc_args)
-    .args([
-        "-c:a",
-        "copy",
-        "-progress",
-        "pipe:1",
-    ])
+    .args(["-c:a", "copy", "-progress", "pipe:1"])
     .arg(seg_out)
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
@@ -410,7 +454,13 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
 
     let dur = probe_duration(&src);
     if dur <= 0.0 {
-        set_job(&app, &src_str, "error", 0.0, Some("Không đọc được thời lượng video"));
+        set_job(
+            &app,
+            &src_str,
+            "error",
+            0.0,
+            Some("Không đọc được thời lượng video"),
+        );
         return;
     }
     let (w, h) = video_dims(&src);
@@ -509,7 +559,13 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
                 return;
             }
             Err(e) => {
-                set_job(&app, &src_str, "error", (i as f64 / n_segs as f64) * 100.0, Some(&e));
+                set_job(
+                    &app,
+                    &src_str,
+                    "error",
+                    (i as f64 / n_segs as f64) * 100.0,
+                    Some(&e),
+                );
                 return;
             }
         }
@@ -522,13 +578,29 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
         list.push_str(&format!("file 'seg-{i:04}.mp4'\n"));
     }
     if std::fs::write(&list_path, &list).is_err() {
-        set_job(&app, &src_str, "error", 99.0, Some("Không ghi được danh sách đoạn ghép"));
+        set_job(
+            &app,
+            &src_str,
+            "error",
+            99.0,
+            Some("Không ghi được danh sách đoạn ghép"),
+        );
         return;
     }
     let tmp_out = work_dir.join("joined.mp4");
     let mut cmd = silent_cmd(ffmpeg_path());
     let mux = cmd
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+        ])
         .arg(&list_path)
         .args(["-c", "copy", "-movflags", "+faststart"])
         .arg(&tmp_out)
@@ -570,19 +642,79 @@ pub fn start_compress(app: AppHandle, path: String, preset: String) -> Result<()
 }
 
 pub fn suspend_proc(suspend: bool, pid: u32) -> bool {
-    let verb = if suspend { "Suspend" } else { "Resume" };
-    let script = format!(
-        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class N32 {{ [DllImport(\"ntdll.dll\")] public static extern int Nt{verb}Process(IntPtr h); }}'; \
-         $p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         if ($p) {{ $r = [N32]::Nt{verb}Process($p.Handle); if ($r -eq 0) {{ exit 0 }} else {{ exit 2 }} }} else {{ exit 1 }}"
-    );
-    silent_cmd("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+    #[cfg(windows)]
+    {
+        let verb = if suspend { "Suspend" } else { "Resume" };
+        let script = format!(
+            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class N32 {{ [DllImport(\"ntdll.dll\")] public static extern int Nt{verb}Process(IntPtr h); }}'; \
+             $p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             if ($p) {{ $r = [N32]::Nt{verb}Process($p.Handle); if ($r -eq 0) {{ exit 0 }} else {{ exit 2 }} }} else {{ exit 1 }}"
+        );
+        silent_cmd("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    #[cfg(unix)]
+    {
+        let sig = if suspend { "-STOP" } else { "-CONT" };
+        silent_cmd("kill")
+            .args([sig, &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    let _ = silent_cmd("taskkill")
+        .args(["/PID", &pid.to_string(), "/F"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .status();
+    #[cfg(unix)]
+    let _ = silent_cmd("kill")
+        .args(["-9", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn is_ffmpeg_pid_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(out) = silent_cmd("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("(Get-Process -Id {pid} -ErrorAction SilentlyContinue).ProcessName"),
+            ])
+            .output()
+        else {
+            return false;
+        };
+        String::from_utf8_lossy(&out.stdout).trim().to_lowercase() == "ffmpeg"
+    }
+    #[cfg(unix)]
+    {
+        let Ok(out) = silent_cmd("ps")
+            .args(["-p", &pid.to_string(), "-o", "comm="])
+            .output()
+        else {
+            return false;
+        };
+        return String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .to_lowercase()
+            .contains("ffmpeg");
+    }
 }
 
 fn resume_live_pid(app: &AppHandle, path: &str) -> Option<u32> {
@@ -595,20 +727,12 @@ fn resume_live_pid(app: &AppHandle, path: &str) -> Option<u32> {
     let db = app.try_state::<DbState>()?;
     let conn = db.0.lock().ok()?;
     let pid: Option<i64> = conn
-        .query_row("SELECT pid FROM jobs WHERE path=?1", params![path], |r| r.get(0))
+        .query_row("SELECT pid FROM jobs WHERE path=?1", params![path], |r| {
+            r.get(0)
+        })
         .ok()?;
     let pid = pid? as u32;
-    let out = silent_cmd("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &format!("(Get-Process -Id {pid} -ErrorAction SilentlyContinue).ProcessName"),
-        ])
-        .output()
-        .ok()?;
-    let name = String::from_utf8_lossy(&out.stdout).trim().to_lowercase();
-    if name == "ffmpeg" {
+    if is_ffmpeg_pid_alive(pid) {
         Some(pid)
     } else {
         None
@@ -685,11 +809,7 @@ pub fn cancel_compress(app: AppHandle, path: String, db: State<'_, DbState>) -> 
     };
     if let Some(pid) = pid {
         let _ = suspend_proc(false, pid);
-        let _ = silent_cmd("taskkill")
-            .args(["/PID", &pid.to_string(), "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        kill_pid(pid);
     }
     for _ in 0..20 {
         if !COMPRESS_RUNNING.load(Ordering::SeqCst) {
@@ -714,18 +834,19 @@ pub fn cancel_compress(app: AppHandle, path: String, db: State<'_, DbState>) -> 
     let _ = std::fs::remove_dir_all(&work_dir);
     let out = dir.join(format!("{stem}.annntube.mp4"));
     if out.exists() {
-        let done = db
-            .0
-            .lock()
-            .ok()
-            .and_then(|c| {
-                c.query_row("SELECT status FROM jobs WHERE path=?1", params![path], |r| {
-                    r.get::<_, String>(0)
-                })
+        let done =
+            db.0.lock()
                 .ok()
-            })
-            .map(|s| s == "done")
-            .unwrap_or(false);
+                .and_then(|c| {
+                    c.query_row(
+                        "SELECT status FROM jobs WHERE path=?1",
+                        params![path],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .ok()
+                })
+                .map(|s| s == "done")
+                .unwrap_or(false);
         if !done {
             let _ = std::fs::remove_file(&out);
         }
@@ -791,11 +912,7 @@ pub fn kill_active_ffmpeg_on_exit() {
     };
     if let Some(pid) = pid {
         let _ = suspend_proc(false, pid);
-        let _ = silent_cmd("taskkill")
-            .args(["/PID", &pid.to_string(), "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        kill_pid(pid);
     }
 }
 

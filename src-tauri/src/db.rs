@@ -84,7 +84,11 @@ pub fn save_progress(
 pub fn get_progress(path: String, db: State<'_, DbState>) -> Result<f64, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let pos: f64 = conn
-        .query_row("SELECT pos FROM progress WHERE path=?1", params![path], |r| r.get(0))
+        .query_row(
+            "SELECT pos FROM progress WHERE path=?1",
+            params![path],
+            |r| r.get(0),
+        )
         .unwrap_or(0.0);
     Ok(pos)
 }
@@ -150,7 +154,11 @@ pub fn clear_history(db: State<'_, DbState>) -> Result<(), String> {
 pub fn get_setting(key: String, db: State<'_, DbState>) -> Result<String, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let v: String = conn
-        .query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0))
+        .query_row(
+            "SELECT value FROM settings WHERE key=?1",
+            params![key],
+            |r| r.get(0),
+        )
         .unwrap_or_default();
     Ok(v)
 }
@@ -195,7 +203,10 @@ pub fn app_paths(app: AppHandle) -> Result<AppPaths, String> {
     let _ = std::fs::create_dir_all(&default_root);
     Ok(AppPaths {
         default_root: default_root.to_string_lossy().to_string(),
-        db_dir: db.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+        db_dir: db
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
     })
 }
 

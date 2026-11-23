@@ -12,16 +12,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let db_file = db::db_path(&app.handle());
+            let db_file = db::db_path(app.handle());
             if let Some(parent) = db_file.parent() {
                 let thumbs = parent.join("thumbs");
                 let _ = std::fs::create_dir_all(&thumbs);
                 server::set_thumbs_dir(thumbs);
             }
-            let conn = db::init_db_at(&db_file)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            let conn = db::init_db_at(&db_file).map_err(std::io::Error::other)?;
             app.manage(db::DbState(Mutex::new(conn)));
-            compress::reconcile_jobs(&app.handle());
+            compress::reconcile_jobs(app.handle());
             Ok(())
         })
         .on_window_event(|_window, event| {

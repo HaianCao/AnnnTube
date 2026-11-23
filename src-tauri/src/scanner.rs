@@ -60,14 +60,22 @@ fn make_thumbnail(video: &Path, dur: f64, app_data: &Path) -> Option<String> {
     let stamp = video
         .metadata()
         .and_then(|m| m.modified())
-        .map(|t| t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
+        .map(|t| {
+            t.duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        })
         .unwrap_or(0);
     let name = format!(
         "{}.jpg",
         video
             .to_string_lossy()
             .bytes()
-            .map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' })
+            .map(|b| if b.is_ascii_alphanumeric() {
+                b as char
+            } else {
+                '_'
+            })
             .collect::<String>()
     );
     let out = app_data.join("thumbs").join(name);
@@ -266,7 +274,7 @@ pub fn scan_videos(
         }
     });
 
-    items.sort_by(|a, b| b.modified.cmp(&a.modified));
+    items.sort_by_key(|a| std::cmp::Reverse(a.modified));
     Ok(items)
 }
 
@@ -313,7 +321,10 @@ pub fn storage_stats(root: String, app: AppHandle) -> Result<StorageStats, Strin
                 continue;
             }
             let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            if p.to_string_lossy().to_lowercase().ends_with(".annntube.mp4") {
+            if p.to_string_lossy()
+                .to_lowercase()
+                .ends_with(".annntube.mp4")
+            {
                 compressed_bytes += len;
                 compressed_count += 1;
             } else {
@@ -326,7 +337,10 @@ pub fn storage_stats(root: String, app: AppHandle) -> Result<StorageStats, Strin
     let work_bytes = dir_size(&root_path.join(".annntube-work"));
     let db = db_path(&app);
     let db_bytes = std::fs::metadata(&db).map(|m| m.len()).unwrap_or(0);
-    let thumbs_bytes = db.parent().map(|p| dir_size(&p.join("thumbs"))).unwrap_or(0);
+    let thumbs_bytes = db
+        .parent()
+        .map(|p| dir_size(&p.join("thumbs")))
+        .unwrap_or(0);
 
     Ok(StorageStats {
         raw_bytes,
@@ -408,10 +422,17 @@ pub fn delete_video(path: String, app: AppHandle, db: State<'_, DbState>) -> Res
     let thumb_name = format!(
         "{}.jpg",
         path.bytes()
-            .map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' })
+            .map(|b| if b.is_ascii_alphanumeric() {
+                b as char
+            } else {
+                '_'
+            })
             .collect::<String>()
     );
-    if let Some(thumb) = db_path(&app).parent().map(|d| d.join("thumbs").join(thumb_name)) {
+    if let Some(thumb) = db_path(&app)
+        .parent()
+        .map(|d| d.join("thumbs").join(thumb_name))
+    {
         let _ = std::fs::remove_file(thumb);
     }
     let conn = db.0.lock().map_err(|e| e.to_string())?;
@@ -423,10 +444,31 @@ pub fn delete_video(path: String, app: AppHandle, db: State<'_, DbState>) -> Res
 
 #[tauri::command]
 pub fn reveal_in_folder(path: String) -> Result<(), String> {
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{path}"))
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{path}"))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = Path::new(&path)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -441,8 +483,12 @@ mod tests {
         assert!(is_temp_file(Path::new("clip.crdownload")));
         assert!(!is_temp_file(Path::new("movie.mp4")));
 
-        assert!(is_internal_path(Path::new("D:\\v\\.annntube-work\\a\\seg-0000.mp4")));
-        assert!(is_internal_path(Path::new("D:\\v\\movie.annntube.mp4.part")));
+        assert!(is_internal_path(Path::new(
+            "D:\\v\\.annntube-work\\a\\seg-0000.mp4"
+        )));
+        assert!(is_internal_path(Path::new(
+            "D:\\v\\movie.annntube.mp4.part"
+        )));
         assert!(!is_internal_path(Path::new("D:\\v\\movie.annntube.mp4")));
     }
 
@@ -455,11 +501,19 @@ mod tests {
         let src = src_dir.join("ep1.mp4");
         std::fs::write(&src, b"dummy").unwrap();
 
-        let r1 = import_videos(vec![src.to_string_lossy().to_string()], dst_dir.to_string_lossy().to_string()).unwrap();
+        let r1 = import_videos(
+            vec![src.to_string_lossy().to_string()],
+            dst_dir.to_string_lossy().to_string(),
+        )
+        .unwrap();
         assert_eq!(r1.len(), 1);
         assert!(Path::new(&r1[0]).ends_with("ep1.mp4"));
 
-        let r2 = import_videos(vec![src.to_string_lossy().to_string()], dst_dir.to_string_lossy().to_string()).unwrap();
+        let r2 = import_videos(
+            vec![src.to_string_lossy().to_string()],
+            dst_dir.to_string_lossy().to_string(),
+        )
+        .unwrap();
         assert_eq!(r2.len(), 1);
         assert!(Path::new(&r2[0]).ends_with("ep1 (1).mp4"));
 
