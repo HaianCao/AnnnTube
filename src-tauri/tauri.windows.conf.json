@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": ["binaries/ffmpeg.exe", "binaries/ffprobe.exe"]
+  }
+}
