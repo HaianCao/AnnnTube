@@ -1,10 +1,22 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "opus", "ogg", "flac", "wav"];
 
 pub const EXTS: &[&str] = &[
-    "mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "3gp",
+    "mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "3gp", "mp3",
+    "m4a", "opus", "ogg", "flac", "wav",
 ];
+
+pub fn is_audio_only_path(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    AUDIO_EXTS.contains(&ext.as_str())
+}
 
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -15,6 +27,7 @@ pub fn now_ms() -> i64 {
 
 /// Create a `Command` that suppresses console window flashes on Windows release builds.
 pub fn silent_cmd(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
@@ -79,6 +92,62 @@ pub fn run_output(mut cmd: Command) -> Option<String> {
     }
 }
 
+/// Spawn a subprocess and capture stdout/stderr without pipe deadlock, killing it on timeout.
+pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Output, String> {
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Không chạy được tiến trình: {e}"))?;
+
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = out_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = err_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    return Err("Hết thời gian chờ phản hồi từ nguồn online (timeout)".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        }
+    };
+
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 pub fn recycle_delete(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -128,5 +197,20 @@ pub fn recycle_delete(path: &Path) -> bool {
             }
         }
     }
-    std::fs::remove_file(path).is_ok()
+    // Do NOT silently fall back to permanent deletion when Trash fails.
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_only_detection_distinguishes_audio_and_video() {
+        assert!(is_audio_only_path(Path::new("song.mp3")));
+        assert!(is_audio_only_path(Path::new("track.FLAC")));
+        assert!(is_audio_only_path(Path::new("podcast.m4a")));
+        assert!(!is_audio_only_path(Path::new("movie.mp4")));
+        assert!(!is_audio_only_path(Path::new("clip.mkv")));
+    }
 }
