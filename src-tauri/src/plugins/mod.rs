@@ -309,3 +309,540 @@ fn get_plugin_cookies_browser(db: &DbState, id: &str) -> String {
 }
 
 #[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let u = url.trim();
+    if !u.starts_with("https://")
+        || u.len() > 300
+        || u.chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '"')
+    {
+        return Err("URL đăng nhập không hợp lệ".into());
+    }
+    #[cfg(windows)]
+    {
+        silent_cmd("cmd")
+            .args(["/C", "start", "", u])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Không mở được trình duyệt: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        silent_cmd("open")
+            .arg(u)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Không mở được trình duyệt: {e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        silent_cmd("xdg-open")
+            .arg(u)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Không mở được trình duyệt: {e}"))?;
+    }
+    Ok(())
+}
+
+pub fn is_allowed_cookies_browser(browser: &str) -> bool {
+    matches!(
+        browser.trim().to_lowercase().as_str(),
+        "chrome" | "edge" | "firefox" | "brave" | "opera" | "vivaldi" | "safari"
+    )
+}
+
+pub fn apply_cookies_arg(cmd: &mut std::process::Command, browser: &str) {
+    let b = browser.trim().to_lowercase();
+    if is_allowed_cookies_browser(&b) {
+        cmd.args(["--cookies-from-browser", &b]);
+    }
+}
+
+fn extract_stream_urls(v: &serde_json::Value) -> Option<(String, Option<String>)> {
+    if let Some(req) = v["requested_formats"].as_array() {
+        let mut video_url: Option<String> = None;
+        let mut audio_url: Option<String> = None;
+        for fmt in req {
+            let Some(u) = fmt["url"].as_str() else {
+                continue;
+            };
+            let vcodec = fmt["vcodec"].as_str().unwrap_or("none");
+            let acodec = fmt["acodec"].as_str().unwrap_or("none");
+            if vcodec != "none" && video_url.is_none() {
+                video_url = Some(u.to_string());
+            } else if acodec != "none" && audio_url.is_none() {
+                audio_url = Some(u.to_string());
+            }
+        }
+        if let Some(vu) = video_url {
+            return Some((vu, audio_url));
+        }
+        if let Some(au) = audio_url {
+            return Some((au, None));
+        }
+    }
+    v["url"].as_str().map(|u| (u.to_string(), None))
+}
+
+fn parse_percent_line(line: &str) -> Option<f64> {
+    let idx = line.find('%')?;
+    let prefix = line[..idx].trim();
+    let token = prefix.split_whitespace().last()?;
+    token.parse::<f64>().ok().map(|p| p.clamp(0.0, 100.0))
+}
+
+pub fn default_ytdlp_resolve(
+    ctx: &PluginContext<'_>,
+    plugin_id: &str,
+    url: &str,
+) -> Result<RemoteStreamInfo, String> {
+    let mut cmd = silent_cmd(&ctx.ytdlp_bin);
+    cmd.args([
+        "-f",
+        "bv*[height<=1080][ext=mp4][protocol!*=m3u8]+ba[ext=m4a][protocol!*=m3u8]/bv*[height<=1080][protocol!*=m3u8]+ba[protocol!*=m3u8]/b[ext=mp4][protocol!*=m3u8]/b[protocol!*=m3u8]/ba[ext=m4a][protocol!*=m3u8]/ba[protocol!*=m3u8]/b",
+        "--no-playlist",
+        "--no-warnings",
+        "--dump-single-json",
+        url,
+    ]);
+    apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+    let out = run_output_with_timeout(cmd, Duration::from_secs(25))
+        .map_err(|e| format!("Không lấy được luồng phát ({e})"))?;
+
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let lower = err.to_lowercase();
+        if lower.contains("no video formats found")
+            || lower.contains("there is no video")
+            || lower.contains("slideshow")
+        {
+            return Err(
+                "Bài đăng này chỉ chứa hình ảnh, AnnnTube hiện chỉ hỗ trợ phát video và âm thanh."
+                    .into(),
+            );
+        }
+        return Err(if err.is_empty() {
+            "Không lấy được luồng phát từ URL này".into()
+        } else {
+            err.chars().take(240).collect()
+        });
+    }
+
+    let v: serde_json::Value =
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("Lỗi đọc metadata stream: {e}"))?;
+    let (stream_url, audio_url) =
+        extract_stream_urls(&v).ok_or_else(|| "Không tìm thấy stream URL trực tiếp".to_string())?;
+    let title = v["title"]
+        .as_str()
+        .unwrap_or("Video trực tuyến")
+        .to_string();
+    let thumbnail = v["thumbnail"].as_str().map(String::from);
+    let duration = v["duration"].as_f64().unwrap_or(0.0);
+    let uploader = v["uploader"]
+        .as_str()
+        .or_else(|| v["channel"].as_str())
+        .map(String::from);
+    let webpage_url = v["webpage_url"].as_str().unwrap_or(url).to_string();
+    let subtitles = extract_subtitles(&v);
+    let (referer, user_agent) = extract_http_headers(&v);
+
+    Ok(RemoteStreamInfo {
+        plugin_id: plugin_id.to_string(),
+        title,
+        stream_url,
+        audio_url,
+        referer,
+        user_agent,
+        subtitles,
+        webpage_url,
+        thumbnail,
+        duration,
+        uploader,
+    })
+}
+
+fn extract_http_headers(v: &serde_json::Value) -> (Option<String>, Option<String>) {
+    let hdrs = v["requested_formats"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|f| f["http_headers"].as_object())
+        .or_else(|| v["http_headers"].as_object());
+    let Some(map) = hdrs else {
+        return (None, None);
+    };
+    let referer = map
+        .get("Referer")
+        .or_else(|| map.get("referer"))
+        .and_then(|x| x.as_str())
+        .map(String::from);
+    let ua = map
+        .get("User-Agent")
+        .or_else(|| map.get("user-agent"))
+        .and_then(|x| x.as_str())
+        .map(String::from);
+    (referer, ua)
+}
+
+fn extract_subtitles(v: &serde_json::Value) -> Vec<RemoteSubtitle> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let preferred = ["vi", "en", "ja", "zh-Hans", "zh-Hant", "ko"];
+
+    for field in ["subtitles", "automatic_captions"] {
+        let Some(obj) = v[field].as_object() else {
+            continue;
+        };
+        let mut keys: Vec<&String> = obj.keys().collect();
+        keys.sort_by_key(|k| {
+            preferred
+                .iter()
+                .position(|p| *p == k.as_str())
+                .unwrap_or(99)
+        });
+        for lang in keys {
+            if !seen.insert(lang.clone()) {
+                continue;
+            }
+            if let Some(arr) = obj[lang].as_array() {
+                if let Some(vtt) = arr.iter().find(|item| item["ext"].as_str() == Some("vtt")) {
+                    if let Some(url) = vtt["url"].as_str() {
+                        let name = vtt["name"].as_str().unwrap_or(lang.as_str());
+                        let suffix = if field == "automatic_captions" {
+                            " (Tự động)"
+                        } else {
+                            ""
+                        };
+                        out.push(RemoteSubtitle {
+                            lang: lang.clone(),
+                            label: format!("{name}{suffix}"),
+                            url: url.to_string(),
+                        });
+                        if out.len() >= 8 {
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn default_ytdlp_download(
+    ctx: &PluginContext<'_>,
+    url: &str,
+    dest_dir: &Path,
+    title: Option<&str>,
+) -> Result<String, String> {
+    if DOWNLOAD_RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("Đang tải một video khác — hãy chờ tải xong hoặc bấm Hủy trước".into());
+    }
+    let _guard = DownloadRunningGuard;
+    let _ = std::fs::create_dir_all(dest_dir);
+    let output_tpl = dest_dir
+        .join("%(title).120B [%(id)s].%(ext)s")
+        .to_string_lossy()
+        .to_string();
+    let task_id = format!("dl-{}", now_ms());
+    let label = title.unwrap_or(url).to_string();
+
+    let _ = ctx.app.emit(
+        "download://update",
+        serde_json::json!({ "id": task_id, "title": label, "status": "running", "progress": 0.0 }),
+    );
+
+    let mut cmd = silent_cmd(&ctx.ytdlp_bin);
+    cmd.args([
+        "-f",
+        "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+        "--merge-output-format",
+        "mp4",
+        "--newline",
+        "--no-playlist",
+        "--no-warnings",
+        "-o",
+        &output_tpl,
+        "--print",
+        "after_move:filepath",
+        url,
+    ]);
+    apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+    let ff = ffmpeg_path();
+    if let Some(dir) = ff.parent().filter(|p| !p.as_os_str().is_empty()) {
+        cmd.args(["--ffmpeg-location"]).arg(dir);
+    }
+
+    DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Không chạy được yt-dlp: {e}"))?;
+    if let Ok(mut g) = DOWNLOAD_PID.lock() {
+        *g = Some(child.id());
+    }
+
+    let mut final_path = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            let t = line.trim();
+            if let Some(pct) = parse_percent_line(t) {
+                let _ = ctx.app.emit(
+                    "download://update",
+                    serde_json::json!({ "id": task_id, "title": label, "status": "running", "progress": pct }),
+                );
+            } else if !t.is_empty() && Path::new(t).exists() {
+                final_path = t.to_string();
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if let Ok(mut g) = DOWNLOAD_PID.lock() {
+        *g = None;
+    }
+    if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+        let _ = ctx.app.emit(
+            "download://update",
+            serde_json::json!({ "id": task_id, "title": label, "status": "cancelled", "progress": 0.0 }),
+        );
+        return Err("Đã hủy tải video".into());
+    }
+    if !status.success() {
+        let _ = ctx.app.emit(
+            "download://update",
+            serde_json::json!({ "id": task_id, "title": label, "status": "error", "progress": 0.0 }),
+        );
+        return Err("Tải video thất bại".into());
+    }
+    let _ = ctx.app.emit(
+        "download://update",
+        serde_json::json!({ "id": task_id, "title": label, "status": "done", "progress": 100.0, "path": final_path }),
+    );
+    Ok(final_path)
+}
+
+#[tauri::command]
+pub fn cancel_download() -> Result<(), String> {
+    DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
+    let pid = DOWNLOAD_PID.lock().ok().and_then(|mut g| g.take());
+    if let Some(pid) = pid {
+        #[cfg(windows)]
+        let _ = silent_cmd("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        #[cfg(unix)]
+        let _ = silent_cmd("kill")
+            .args(["-9", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_plugins(app: AppHandle, db: State<'_, DbState>) -> Vec<PluginInfo> {
+    all_adapters(&app)
+        .into_iter()
+        .map(|a| {
+            let mut info = a.info();
+            info.enabled = get_plugin_enabled(&db, &info.id, info.enabled);
+            info
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn fetch_marketplace_extensions(
+    app: AppHandle,
+    db: State<'_, DbState>,
+) -> Result<Vec<registry::MarketplaceItem>, String> {
+    let reg_url = {
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT value FROM settings WHERE key='plugin.registry_url'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| registry::DEFAULT_REGISTRY_URL.to_string())
+    };
+    let installed_map: std::collections::HashMap<String, String> =
+        registry::load_installed_manifests_from(&registry::plugins_dir(&app))
+            .into_iter()
+            .map(|m| (m.id, m.version))
+            .collect();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let catalog = registry::fetch_remote_registry(&reg_url)?;
+        Ok(catalog
+            .into_iter()
+            .map(|manifest| {
+                let installed_version = installed_map.get(&manifest.id).cloned();
+                let installed = installed_version.is_some();
+                let has_update = installed_version
+                    .as_ref()
+                    .is_some_and(|v| is_newer_version(v, &manifest.version));
+                registry::MarketplaceItem {
+                    manifest,
+                    installed,
+                    installed_version,
+                    has_update,
+                }
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn install_marketplace_extension(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    manifest: registry::PluginManifest,
+) -> Result<(), String> {
+    let dir = registry::plugins_dir(&app);
+    registry::save_manifest_to(&dir, &manifest)?;
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let key = format!("plugin.{}.enabled", manifest.id);
+    conn.execute(
+        "INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",
+        params![key],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn uninstall_marketplace_extension(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    id: String,
+) -> Result<(), String> {
+    let dir = registry::plugins_dir(&app);
+    registry::remove_manifest_from(&dir, &id)?;
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let key = format!("plugin.{id}.enabled");
+    let _ = conn.execute("DELETE FROM settings WHERE key=?1", params![key]);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_plugin_enabled(db: State<'_, DbState>, id: String, enabled: bool) -> Result<(), String> {
+    if id.trim() == "local" && !enabled {
+        return Err("Không thể tắt plugin mặc định của hệ thống".into());
+    }
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let key = format!("plugin.{id}.enabled");
+    let val = if enabled { "1" } else { "0" };
+    conn.execute(
+        "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2",
+        params![key, val],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn plugin_engine_status(app: AppHandle) -> EngineStatus {
+    let bin = ytdlp_path(&app);
+    let out = silent_cmd(&bin)
+        .arg("--version")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output();
+    match out {
+        Ok(o) if o.status.success() => EngineStatus {
+            installed: true,
+            version: Some(String::from_utf8_lossy(&o.stdout).trim().to_string()),
+            path: bin.to_string_lossy().to_string(),
+        },
+        _ => EngineStatus {
+            installed: false,
+            version: None,
+            path: bin.to_string_lossy().to_string(),
+        },
+    }
+}
+
+#[tauri::command]
+pub async fn install_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dest = app_engine_path(&app);
+        let url = if cfg!(windows) {
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+        } else if cfg!(target_os = "macos") {
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+        } else {
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+        };
+
+        #[cfg(windows)]
+        {
+            let dest_str = dest.to_string_lossy().replace('\'', "''");
+            let script = format!(
+                "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+                 Invoke-WebRequest -Uri '{url}' -OutFile '{dest_str}' -UseBasicParsing"
+            );
+            let st = silent_cmd("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .status()
+                .map_err(|e| format!("Không tải được yt-dlp: {e}"))?;
+            if !st.success() {
+                return Err("Tải yt-dlp thất bại (kiểm tra kết nối mạng)".into());
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let st = silent_cmd("curl")
+                .args(["-fsSL", url, "-o"])
+                .arg(&dest)
+                .status()
+                .map_err(|e| format!("Không chạy được curl: {e}"))?;
+            if !st.success() {
+                return Err("Tải yt-dlp thất bại".into());
+            }
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&dest) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = std::fs::set_permissions(&dest, perms);
+            }
+        }
+
+        Ok(plugin_engine_status(app))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bin = ytdlp_path(&app);
+        let st = silent_cmd(&bin)
+            .arg("-U")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| format!("Không cập nhật được yt-dlp: {e}"))?;
+        if !st.success() {
+            return Err("Cập nhật yt-dlp thất bại".into());
+        }
+        Ok(plugin_engine_status(app))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
