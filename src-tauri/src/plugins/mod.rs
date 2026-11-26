@@ -846,3 +846,510 @@ pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String>
 }
 
 #[tauri::command]
+pub async fn plugin_search(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    query: String,
+    limit: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let q = query.trim().to_string();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let count = limit.unwrap_or(12).clamp(1, 30);
+    let enabled_adapters: Vec<(Box<dyn SourcePlugin>, String)> = all_adapters(&app)
+        .into_iter()
+        .filter_map(|a| {
+            let info = a.info();
+            if info.id != "local"
+                && info.capabilities.search
+                && get_plugin_enabled(&db, &info.id, info.enabled)
+            {
+                let c = get_plugin_cookies_browser(&db, &info.id);
+                Some((a, c))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    if enabled_adapters.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let bin = ytdlp_path(&app);
+        let mut buckets: Vec<Vec<RemoteVideoItem>> = Vec::new();
+        let mut first_err: Option<String> = None;
+
+        let q_ref = q.as_str();
+        let results: Vec<Result<Vec<RemoteVideoItem>, String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = enabled_adapters
+                .iter()
+                .map(|(adapter, cookies)| {
+                    let ctx = PluginContext {
+                        app: &app,
+                        ytdlp_bin: bin.clone(),
+                        cookies_browser: cookies.clone(),
+                    };
+                    s.spawn(move || adapter.search(&ctx, q_ref, count))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("Plugin thread panicked".into()))
+                })
+                .collect()
+        });
+
+        for res in results {
+            match res {
+                Ok(items) if !items.is_empty() => buckets.push(items),
+                Ok(_) => {}
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
+
+        if buckets.is_empty() {
+            if let Some(err) = first_err {
+                return Err(err);
+            }
+            return Ok(Vec::new());
+        }
+        Ok(interleave_buckets(buckets, (count as usize) * 2))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_recommendations(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    limit: Option<u32>,
+    kind: Option<String>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let count = limit.unwrap_or(12).clamp(2, 30);
+    let target_kind = kind.unwrap_or_else(|| "all".into());
+    let seeds = build_seed_queries(&db, &target_kind);
+    if seeds.is_empty() {
+        return Ok(Vec::new());
+    }
+    let enabled_adapters: Vec<(Box<dyn SourcePlugin>, String)> = all_adapters(&app)
+        .into_iter()
+        .filter_map(|a| {
+            let info = a.info();
+            if info.id != "local"
+                && info.capabilities.recommend
+                && get_plugin_enabled(&db, &info.id, info.enabled)
+            {
+                let c = get_plugin_cookies_browser(&db, &info.id);
+                Some((a, c))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    if enabled_adapters.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let bin = ytdlp_path(&app);
+        let mut buckets: Vec<Vec<RemoteVideoItem>> = Vec::new();
+        let seeds_ref = seeds.as_slice();
+        let results: Vec<Result<Vec<RemoteVideoItem>, String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = enabled_adapters
+                .iter()
+                .map(|(adapter, cookies)| {
+                    let ctx = PluginContext {
+                        app: &app,
+                        ytdlp_bin: bin.clone(),
+                        cookies_browser: cookies.clone(),
+                    };
+                    s.spawn(move || adapter.recommend(&ctx, seeds_ref, count))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Ok(Vec::new())))
+                .collect()
+        });
+        for items in results.into_iter().flatten() {
+            if !items.is_empty() {
+                buckets.push(items);
+            }
+        }
+        let merged = interleave_buckets(buckets, (count as usize) * 2);
+        let filtered: Vec<RemoteVideoItem> = match target_kind.as_str() {
+            "short" => merged
+                .into_iter()
+                .filter(|x| x.media_kind == "short")
+                .take(count as usize)
+                .collect(),
+            "video" => merged
+                .into_iter()
+                .filter(|x| x.media_kind != "short")
+                .take(count as usize)
+                .collect(),
+            _ => merged.into_iter().take(count as usize).collect(),
+        };
+        Ok(filtered)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn build_seed_queries(db: &DbState, target_kind: &str) -> Vec<String> {
+    let mut seeds = Vec::new();
+    if let Ok(conn) = db.0.lock() {
+        if let Ok(mut stmt) =
+            conn.prepare("SELECT title FROM media_meta ORDER BY updated_at DESC LIMIT 3")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for title in rows.flatten() {
+                    let short_q: String = title
+                        .split_whitespace()
+                        .take(4)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if !short_q.is_empty() {
+                        if target_kind == "short" {
+                            seeds.push(format!("{short_q} #shorts"));
+                        } else {
+                            seeds.push(short_q);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    seeds
+}
+
+fn interleave_buckets(
+    mut buckets: Vec<Vec<RemoteVideoItem>>,
+    max_items: usize,
+) -> Vec<RemoteVideoItem> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut idx = 0usize;
+    while out.len() < max_items {
+        let mut progressed = false;
+        for b in &mut buckets {
+            if idx < b.len() {
+                let item = b[idx].clone();
+                if seen.insert(item.webpage_url.clone()) {
+                    out.push(item);
+                }
+                progressed = true;
+                if out.len() >= max_items {
+                    break;
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+        idx += 1;
+    }
+    out
+}
+
+fn find_enabled_adapter(app: &AppHandle, db: &DbState, url: &str) -> Option<Box<dyn SourcePlugin>> {
+    all_adapters(app).into_iter().find(|a| {
+        let info = a.info();
+        get_plugin_enabled(db, &info.id, info.enabled) && a.matches_url(url)
+    })
+}
+
+#[tauri::command]
+pub async fn plugin_resolve(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    url: String,
+) -> Result<RemoteStreamInfo, String> {
+    let adapter = find_enabled_adapter(&app, &db, &url)
+        .ok_or_else(|| "URL chưa khớp với plugin nào đang bật trong Extensions".to_string())?;
+    let cookies = get_plugin_cookies_browser(&db, &adapter.info().id);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = PluginContext {
+            app: &app,
+            ytdlp_bin: ytdlp_path(&app),
+            cookies_browser: cookies,
+        };
+        adapter.resolve(&ctx, &url)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_download(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    url: String,
+    dest_dir: String,
+    title: Option<String>,
+) -> Result<String, String> {
+    let adapter = find_enabled_adapter(&app, &db, &url)
+        .ok_or_else(|| "URL chưa khớp với plugin nào đang bật trong Extensions".to_string())?;
+    let cookies = get_plugin_cookies_browser(&db, &adapter.info().id);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = PluginContext {
+            app: &app,
+            ytdlp_bin: ytdlp_path(&app),
+            cookies_browser: cookies,
+        };
+        adapter.download(&ctx, &url, Path::new(&dest_dir), title.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adapters_match_urls_respecting_default_enabled_state() {
+        let builtins = providers::builtin_adapters();
+        assert_eq!(builtins.len(), 1);
+        assert_eq!(builtins[0].info().id, "local");
+        assert!(builtins[0].matches_url("D:\\videos\\ep1.mp4"));
+        assert!(!builtins[0].matches_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+
+        let sample = registry::DynamicYtdlpAdapter {
+            manifest: registry::PluginManifest {
+                schema_version: 1,
+                min_app_version: "0.1.0".into(),
+                id: "sample".into(),
+                name: "Sample".into(),
+                version: "1.0.0".into(),
+                author: "Test".into(),
+                license: "GPL-3.0".into(),
+                homepage: None,
+                kind: "source".into(),
+                description: "Sample source".into(),
+                tags: vec![],
+                media_types: vec!["video".into()],
+                color_scheme: None,
+                domains: vec!["youtube.com".into(), "youtu.be".into()],
+                search_prefix: Some("ytsearch".into()),
+                login_url: None,
+                icon_svg: None,
+                readme: None,
+                changelog: None,
+                theme_vars: None,
+                locale_code: None,
+                locale_name: None,
+                locale_dict: None,
+            },
+        };
+        assert!(sample.matches_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(sample.matches_url("https://youtu.be/dQw4w9WgXcQ"));
+        assert!(!sample.matches_url("https://evil.com/?r=youtube.com"));
+        assert!(!sample.matches_url("https://my-youtube.com/watch?v=1"));
+        assert!(!sample.matches_url("D:\\videos\\ep1.mp4"));
+    }
+
+    #[test]
+    fn extract_stream_urls_handles_split_and_single_streams() {
+        let split = serde_json::json!({
+            "requested_formats": [
+                { "url": "https://cdn/v1080.mp4", "vcodec": "avc1", "acodec": "none" },
+                { "url": "https://cdn/a128.m4a", "vcodec": "none", "acodec": "mp4a" }
+            ]
+        });
+        assert_eq!(
+            extract_stream_urls(&split),
+            Some((
+                "https://cdn/v1080.mp4".into(),
+                Some("https://cdn/a128.m4a".into())
+            ))
+        );
+        let audio_only = serde_json::json!({
+            "requested_formats": [
+                { "url": "https://cdn/track.m4a", "vcodec": "none", "acodec": "mp4a" }
+            ]
+        });
+        assert_eq!(
+            extract_stream_urls(&audio_only),
+            Some(("https://cdn/track.m4a".into(), None))
+        );
+        let single = serde_json::json!({ "url": "https://cdn/combined.mp4" });
+        assert_eq!(
+            extract_stream_urls(&single),
+            Some(("https://cdn/combined.mp4".into(), None))
+        );
+    }
+
+    #[test]
+    fn classify_and_interleave_separate_shorts_and_balance_sources() {
+        assert_eq!(
+            classify_media_kind("https://www.youtube.com/shorts/abc", "Clip", 45.0, false),
+            "short"
+        );
+        assert_eq!(
+            classify_media_kind(
+                "https://www.youtube.com/watch?v=xyz",
+                "Full Ep",
+                1420.0,
+                false
+            ),
+            "video"
+        );
+        assert_eq!(
+            classify_media_kind("https://www.tiktok.com/@a/video/1", "Dance", 20.0, true),
+            "short"
+        );
+        assert!(is_newer_version("1.0.0", "1.1.0"));
+        assert!(!is_newer_version("1.1.0", "1.0.0"));
+        assert!(!is_newer_version("1.0.0", "1.0.0"));
+
+        let make = |id: &str, url: &str| RemoteVideoItem {
+            id: id.into(),
+            plugin_id: id.into(),
+            plugin_name: id.into(),
+            title: id.into(),
+            webpage_url: url.into(),
+            thumbnail: None,
+            duration: 120.0,
+            uploader: None,
+            media_kind: "video".into(),
+            tags: vec![],
+            score: 1.0,
+        };
+        let balanced = interleave_buckets(
+            vec![
+                vec![make("yt", "u1"), make("yt", "u2")],
+                vec![make("bili", "u3"), make("bili", "u4")],
+            ],
+            4,
+        );
+        let ids: Vec<&str> = balanced.iter().map(|x| x.plugin_id.as_str()).collect();
+        assert_eq!(ids, vec!["yt", "bili", "yt", "bili"]);
+    }
+
+    #[test]
+    fn manifest_validation_and_disk_roundtrip_work_safely() {
+        let bad = registry::PluginManifest {
+            schema_version: 1,
+            min_app_version: "0.1.0".into(),
+            id: "local".into(),
+            name: "Bad".into(),
+            version: "1.0.0".into(),
+            author: "x".into(),
+            license: "GPL-3.0".into(),
+            homepage: None,
+            kind: "source".into(),
+            description: "desc".into(),
+            tags: vec![],
+            media_types: vec!["video".into()],
+            color_scheme: None,
+            domains: vec!["bad.com".into()],
+            search_prefix: None,
+            login_url: None,
+            icon_svg: None,
+            readme: None,
+            changelog: None,
+            theme_vars: None,
+            locale_code: None,
+            locale_name: None,
+            locale_dict: None,
+        };
+        assert!(registry::validate_manifest(&bad).is_err());
+
+        let bad_prefix = registry::PluginManifest {
+            schema_version: 1,
+            min_app_version: "0.1.0".into(),
+            id: "custom".into(),
+            name: "BadPrefix".into(),
+            version: "1.0.0".into(),
+            author: "x".into(),
+            license: "GPL-3.0".into(),
+            homepage: None,
+            kind: "source".into(),
+            description: "desc".into(),
+            tags: vec![],
+            media_types: vec!["video".into()],
+            color_scheme: None,
+            domains: vec!["example.com".into()],
+            search_prefix: Some("yt; rm -rf".into()),
+            login_url: None,
+            icon_svg: None,
+            readme: None,
+            changelog: None,
+            theme_vars: None,
+            locale_code: None,
+            locale_name: None,
+            locale_dict: None,
+        };
+        assert!(registry::validate_manifest(&bad_prefix).is_err());
+
+        let dir = std::env::temp_dir().join(format!("annntube_ext_test_{}", now_ms()));
+        let good = registry::PluginManifest {
+            schema_version: 1,
+            min_app_version: "0.1.0".into(),
+            id: "twitch".into(),
+            name: "Twitch".into(),
+            version: "1.0.0".into(),
+            author: "Test".into(),
+            license: "GPL-3.0".into(),
+            homepage: None,
+            kind: "source".into(),
+            description: "Twitch clips".into(),
+            tags: vec![],
+            media_types: vec!["video".into()],
+            color_scheme: None,
+            domains: vec!["twitch.tv".into()],
+            search_prefix: None,
+            login_url: Some("https://www.twitch.tv/login".into()),
+            icon_svg: None,
+            readme: None,
+            changelog: None,
+            theme_vars: None,
+            locale_code: None,
+            locale_name: None,
+            locale_dict: None,
+        };
+        registry::save_manifest_to(&dir, &good).unwrap();
+        let loaded = registry::load_installed_manifests_from(&dir);
+        assert_eq!(loaded, vec![good]);
+        registry::remove_manifest_from(&dir, "twitch").unwrap();
+        assert!(registry::remove_manifest_from(&dir, "../evil").is_err());
+        assert!(registry::load_installed_manifests_from(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_percent_line_extracts_ytdlp_progress() {
+        assert_eq!(
+            parse_percent_line("[download]  42.5% of   12.34MiB at  2.10MiB/s ETA 00:03"),
+            Some(42.5)
+        );
+        assert_eq!(
+            parse_percent_line("[download] 100% of 10.00MiB"),
+            Some(100.0)
+        );
+        assert_eq!(parse_percent_line("random output"), None);
+    }
+
+    #[test]
+    fn cookies_browser_whitelist_blocks_invalid_inputs() {
+        assert!(is_allowed_cookies_browser("chrome"));
+        assert!(is_allowed_cookies_browser("Edge"));
+        assert!(!is_allowed_cookies_browser("none"));
+        assert!(!is_allowed_cookies_browser("chrome; rm -rf /"));
+        assert!(!is_allowed_cookies_browser(""));
+    }
+}
