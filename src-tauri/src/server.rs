@@ -45,6 +45,52 @@ pub fn thumb_url(path: String) -> String {
     format!("http://127.0.0.1:{port}/thumb?t={tok}&p={enc}")
 }
 
+#[tauri::command]
+pub fn remote_proxy_url(
+    url: String,
+    referer: Option<String>,
+    user_agent: Option<String>,
+) -> String {
+    let port = PORT.load(Ordering::SeqCst);
+    let tok = auth_token();
+    let enc =
+        percent_encoding::utf8_percent_encode(&url, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let mut out = format!("http://127.0.0.1:{port}/remote?t={tok}&u={enc}");
+    if let Some(r) = referer.filter(|s| !s.is_empty()) {
+        let er = percent_encoding::utf8_percent_encode(&r, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+        out.push_str(&format!("&r={er}"));
+    }
+    if let Some(ua) = user_agent.filter(|s| !s.is_empty()) {
+        let eua = percent_encoding::utf8_percent_encode(&ua, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+        out.push_str(&format!("&ua={eua}"));
+    }
+    out
+}
+
+#[tauri::command]
+pub fn subtitle_url(path: String) -> String {
+    let port = PORT.load(Ordering::SeqCst);
+    let tok = auth_token();
+    let enc = percent_encoding::utf8_percent_encode(&path, percent_encoding::NON_ALPHANUMERIC)
+        .to_string();
+    format!("http://127.0.0.1:{port}/sub?t={tok}&p={enc}")
+}
+
+fn convert_srt_to_vtt(srt: &str) -> String {
+    let mut out = String::from("WEBVTT\n\n");
+    for line in srt.replace('\r', "").lines() {
+        if line.contains("-->") {
+            out.push_str(&line.replace(',', "."));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 pub fn url_decode(s: &str) -> String {
     let mut out = Vec::new();
     let bytes = s.as_bytes();
@@ -95,6 +141,16 @@ pub fn content_type(path: &str) -> &'static str {
         "video/x-matroska"
     } else if lower.ends_with(".mov") {
         "video/quicktime"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".m4a") {
+        "audio/mp4"
+    } else if lower.ends_with(".opus") || lower.ends_with(".ogg") {
+        "audio/ogg"
+    } else if lower.ends_with(".flac") {
+        "audio/flac"
+    } else if lower.ends_with(".wav") {
+        "audio/wav"
     } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
         "image/jpeg"
     } else if lower.ends_with(".png") {
@@ -144,7 +200,8 @@ fn handle_client(mut stream: TcpStream) {
         }
     }
     let mut parts = first.split_whitespace();
-    let _method = parts.next().unwrap_or("");
+    let method = parts.next().unwrap_or("");
+    let is_head = method.eq_ignore_ascii_case("HEAD");
     let target = parts.next().unwrap_or("/");
     let (path_part, query) = target.split_once('?').unwrap_or((target, ""));
     let token_param = query_param(query, "t").unwrap_or_default();
@@ -168,7 +225,7 @@ fn handle_client(mut stream: TcpStream) {
         }
         head.push_str("Connection: close\r\n\r\n");
         let _ = stream.write_all(head.as_bytes());
-        if code != 416 {
+        if code != 416 && !is_head {
             let _ = stream.write_all(body);
         }
     };
@@ -180,8 +237,60 @@ fn handle_client(mut stream: TcpStream) {
 
     let is_file = path_part == "/file";
     let is_thumb = path_part == "/thumb";
-    if !is_file && !is_thumb {
+    let is_remote = path_part == "/remote";
+    let is_sub = path_part == "/sub";
+    if !is_file && !is_thumb && !is_remote && !is_sub {
         respond(404, &[], b"not found", &mut stream);
+        return;
+    }
+
+    if is_sub {
+        let fpath = PathBuf::from(&file_param);
+        let ext = fpath
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default();
+        if (ext != "srt" && ext != "vtt") || !fpath.is_file() {
+            respond(404, &[], b"not found", &mut stream);
+            return;
+        }
+        let Ok(raw) = std::fs::read_to_string(&fpath) else {
+            respond(404, &[], b"not found", &mut stream);
+            return;
+        };
+        let vtt = if ext == "vtt" {
+            raw
+        } else {
+            convert_srt_to_vtt(&raw)
+        };
+        respond(
+            200,
+            &[
+                ("Content-Type", "text/vtt; charset=utf-8".into()),
+                ("Access-Control-Allow-Origin", "*".into()),
+            ],
+            vtt.as_bytes(),
+            &mut stream,
+        );
+        return;
+    }
+
+    if is_remote {
+        let remote_url = query_param(query, "u").unwrap_or_default();
+        if !(remote_url.starts_with("http://") || remote_url.starts_with("https://")) {
+            respond(403, &[], b"forbidden", &mut stream);
+            return;
+        }
+        let referer = query_param(query, "r");
+        let ua = query_param(query, "ua");
+        stream_remote_proxy(
+            &remote_url,
+            range_hdr.as_deref(),
+            referer.as_deref(),
+            ua.as_deref(),
+            &mut stream,
+        );
         return;
     }
 
@@ -283,6 +392,9 @@ fn handle_client(mut stream: TcpStream) {
     }
     head.push_str("Connection: close\r\n\r\n");
     let _ = stream.write_all(head.as_bytes());
+    if is_head {
+        return;
+    }
 
     let mut remaining = len;
     let mut chunk = vec![0u8; 64 * 1024];
@@ -299,6 +411,118 @@ fn handle_client(mut stream: TcpStream) {
             Err(_) => break,
         }
     }
+}
+
+fn stream_remote_proxy(
+    remote_url: &str,
+    range_hdr: Option<&str>,
+    referer: Option<&str>,
+    user_agent: Option<&str>,
+    stream: &mut TcpStream,
+) {
+    use crate::utils::silent_cmd;
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let mut cmd = silent_cmd("curl");
+    cmd.args([
+        "-s",
+        "-L",
+        "-D",
+        "-",
+        "--connect-timeout",
+        "10",
+        "--max-redirs",
+        "5",
+    ]);
+    if let Some(r) = range_hdr {
+        cmd.args(["-H", &format!("Range: {r}")]);
+    }
+    if let Some(rf) = referer {
+        cmd.args(["-H", &format!("Referer: {rf}")]);
+    }
+    if let Some(ua) = user_agent {
+        cmd.args(["-H", &format!("User-Agent: {ua}")]);
+    }
+    cmd.arg(remote_url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    let Ok(mut child) = cmd.spawn() else {
+        let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+        return;
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        return;
+    };
+
+    let mut reader = BufReader::new(stdout);
+    let mut status_code: u16;
+    let mut headers: Vec<(String, String)> = Vec::new();
+
+    loop {
+        headers.clear();
+        let mut status_line = String::new();
+        if reader.read_line(&mut status_line).unwrap_or(0) == 0 {
+            let _ = child.kill();
+            return;
+        }
+        status_code = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(200);
+
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                break;
+            }
+            let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+            if trimmed.is_empty() {
+                break;
+            }
+            if let Some((k, v)) = trimmed.split_once(':') {
+                let kl = k.trim().to_lowercase();
+                if matches!(
+                    kl.as_str(),
+                    "content-type" | "content-length" | "content-range" | "accept-ranges"
+                ) {
+                    headers.push((k.trim().to_string(), v.trim().to_string()));
+                }
+            }
+        }
+
+        if !(300..400).contains(&status_code) {
+            break;
+        }
+    }
+
+    let reason = if status_code == 206 {
+        "Partial Content"
+    } else {
+        "OK"
+    };
+    let mut head = format!("HTTP/1.1 {status_code} {reason}\r\nAccess-Control-Allow-Origin: *\r\n");
+    let mut has_accept_ranges = false;
+    for (k, v) in &headers {
+        if k.eq_ignore_ascii_case("accept-ranges") {
+            has_accept_ranges = true;
+        }
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if !has_accept_ranges {
+        head.push_str("Accept-Ranges: bytes\r\n");
+    }
+    head.push_str("Connection: close\r\n\r\n");
+
+    if stream.write_all(head.as_bytes()).is_ok() {
+        let _ = std::io::copy(&mut reader, stream);
+        let _ = stream.flush();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 pub fn start_server() {
@@ -342,5 +566,71 @@ mod tests {
         assert_eq!(content_type("movie.MP4"), "video/mp4");
         assert_eq!(content_type("clip.mkv"), "video/x-matroska");
         assert_eq!(content_type("thumb.jpg"), "image/jpeg");
+        assert_eq!(content_type("song.mp3"), "audio/mpeg");
+    }
+
+    #[test]
+    fn srt_to_vtt_converts_timestamps() {
+        let srt = "1\r\n00:00:01,250 --> 00:00:03,500\r\nHello world\r\n";
+        let vtt = convert_srt_to_vtt(srt);
+        assert!(vtt.starts_with("WEBVTT\n\n"));
+        assert!(vtt.contains("00:00:01.250 --> 00:00:03.500"));
+        assert!(vtt.contains("Hello world"));
+    }
+
+    #[test]
+    fn http_server_handles_auth_range_and_head() {
+        start_server();
+        let port = PORT.load(Ordering::SeqCst);
+        assert!(port > 0);
+        let tok = auth_token();
+
+        let dir =
+            std::env::temp_dir().join(format!("annntube_srv_test_{}", crate::utils::now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let sample = dir.join("sample.mp4");
+        std::fs::write(&sample, b"0123456789ABCDEF").unwrap();
+        let enc = percent_encoding::utf8_percent_encode(
+            &sample.to_string_lossy(),
+            percent_encoding::NON_ALPHANUMERIC,
+        )
+        .to_string();
+
+        let send = |raw: &str| -> String {
+            let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+            s.write_all(raw.as_bytes()).unwrap();
+            let mut resp = String::new();
+            let _ = s.read_to_string(&mut resp);
+            resp
+        };
+
+        // 403 on wrong token
+        let r403 = send(&format!(
+            "GET /file?t=wrong&p={enc} HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        ));
+        assert!(r403.starts_with("HTTP/1.1 403"));
+
+        // 206 Partial Content
+        let r206 = send(&format!(
+            "GET /file?t={tok}&p={enc} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2-5\r\n\r\n"
+        ));
+        assert!(r206.starts_with("HTTP/1.1 206"));
+        assert!(r206.contains("Content-Range: bytes 2-5/16"));
+        assert!(r206.ends_with("2345"));
+
+        // 416 Out of range
+        let r416 = send(&format!(
+            "GET /file?t={tok}&p={enc} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=99-120\r\n\r\n"
+        ));
+        assert!(r416.starts_with("HTTP/1.1 416"));
+
+        // HEAD returns headers with no body
+        let rhead = send(&format!(
+            "HEAD /file?t={tok}&p={enc} HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        ));
+        assert!(rhead.starts_with("HTTP/1.1 200"));
+        assert!(rhead.ends_with("\r\n\r\n"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
