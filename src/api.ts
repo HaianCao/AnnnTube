@@ -1,5 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppPaths, CompressPreset, HistoryEntry, JobItem, StorageStats, VideoItem } from "./types";
+import type {
+  AppPaths,
+  CompressPreset,
+  EngineStatus,
+  HistoryEntry,
+  JobItem,
+  MarketplaceItem,
+  PluginInfo,
+  PluginManifest,
+  RemoteMediaMeta,
+  RemoteStreamInfo,
+  RemoteVideoItem,
+  StorageStats,
+  VideoItem,
+} from "./types";
 
 export const listJobs = () => invoke<JobItem[]>("list_jobs");
 export const resetDatabase = () => invoke("reset_database");
@@ -24,9 +38,32 @@ export const revealInFolder = (path: string) =>
   invoke("reveal_in_folder", { path });
 export const addHistory = (path: string) => invoke("add_history", { path });
 export const listHistory = () => invoke<HistoryEntry[]>("list_history");
+export const upsertMediaMeta = (
+  uri: string,
+  sourceId: string,
+  title: string,
+  thumbnail: string | null,
+  duration: number,
+  description?: string | null,
+  tags?: string | null,
+  subtitlePath?: string | null,
+) =>
+  invoke("upsert_media_meta", {
+    uri,
+    sourceId,
+    title,
+    thumbnail,
+    duration,
+    description: description ?? null,
+    tags: tags ?? null,
+    subtitlePath: subtitlePath ?? null,
+  });
+export const listRemoteMedia = () => invoke<RemoteMediaMeta[]>("list_remote_media");
 export const clearHistory = () => invoke("clear_history");
 export const importVideos = (paths: string[], root: string) =>
   invoke<string[]>("import_videos", { paths, root });
+export const importSubtitle = (subPath: string, videoPath: string) =>
+  invoke<string>("import_subtitle", { subPath, videoPath });
 export const deleteVideo = (path: string) => invoke("delete_video", { path });
 export const getStorageStats = (root: string) =>
   invoke<StorageStats>("storage_stats", { root });
@@ -51,9 +88,44 @@ export const streamUrl = (path: string) =>
   invoke<string>("stream_url", { path });
 export const thumbUrl = (path: string) =>
   invoke<string>("thumb_url", { path });
+export const remoteProxyUrl = (
+  url: string,
+  referer?: string | null,
+  userAgent?: string | null,
+) =>
+  invoke<string>("remote_proxy_url", {
+    url,
+    referer: referer ?? null,
+    userAgent: userAgent ?? null,
+  });
+export const subtitleUrl = (path: string) =>
+  invoke<string>("subtitle_url", { path });
+
+export const listPlugins = () => invoke<PluginInfo[]>("list_plugins");
+export const setPluginEnabled = (id: string, enabled: boolean) =>
+  invoke("set_plugin_enabled", { id, enabled });
+export const fetchMarketplaceExtensions = () =>
+  invoke<MarketplaceItem[]>("fetch_marketplace_extensions");
+export const installMarketplaceExtension = (manifest: PluginManifest) =>
+  invoke("install_marketplace_extension", { manifest });
+export const uninstallMarketplaceExtension = (id: string) =>
+  invoke("uninstall_marketplace_extension", { id });
+export const getEngineStatus = () => invoke<EngineStatus>("plugin_engine_status");
+export const installYtdlpEngine = () => invoke<EngineStatus>("install_ytdlp_engine");
+export const updateYtdlpEngine = () => invoke<EngineStatus>("update_ytdlp_engine");
+export const pluginSearch = (query: string, limit = 12) =>
+  invoke<RemoteVideoItem[]>("plugin_search", { query, limit });
+export const pluginRecommendations = (limit = 12, kind: "all" | "video" | "short" = "all") =>
+  invoke<RemoteVideoItem[]>("plugin_recommendations", { limit, kind });
+export const pluginResolve = (url: string) =>
+  invoke<RemoteStreamInfo>("plugin_resolve", { url });
+export const pluginDownload = (url: string, destDir: string, title?: string) =>
+  invoke<string>("plugin_download", { url, destDir, title });
+export const cancelDownload = () => invoke("cancel_download");
+export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
 
 export function fmtDuration(sec: number): string {
-  if (!sec || !isFinite(sec)) return "";
+  if (!sec || !isFinite(sec) || sec <= 0) return "";
   const s = Math.floor(sec);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -64,7 +136,7 @@ export function fmtDuration(sec: number): string {
 }
 
 export function fmtSize(bytes: number): string {
-  if (!bytes) return "0 B";
+  if (!bytes || !isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   let v = bytes;

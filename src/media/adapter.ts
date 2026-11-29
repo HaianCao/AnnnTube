@@ -1,0 +1,211 @@
+import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
+
+export interface MediaCapabilities {
+  canProgress: boolean;
+  canDownload: boolean;
+  canCompress: boolean;
+  canReveal: boolean;
+  canDelete: boolean;
+}
+
+export type MediaKind = "video" | "short";
+
+/** Unified representation for any video (local file, plugin result, or saved remote history). */
+export interface UnifiedMediaItem {
+  key: string;
+  sourceId: string;
+  sourceName: string;
+  mediaKind: MediaKind;
+  title: string;
+  subtitle: string;
+  thumbnail: string | null;
+  isRemoteThumb: boolean;
+  duration: number;
+  progress: number;
+  watched: boolean;
+  modified: number;
+  score: number;
+  tags: string[];
+  capabilities: MediaCapabilities;
+  rawLocal?: VideoItem;
+  rawRemote?: RemoteVideoItem;
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  local: "Local",
+  youtube: "YouTube",
+  facebook: "Facebook",
+  tiktok: "TikTok",
+  bilibili: "Bilibili",
+  soundcloud: "SoundCloud",
+  twitch: "Twitch",
+  vimeo: "Vimeo",
+  niconico: "Niconico",
+  dailymotion: "Dailymotion",
+};
+
+export function sourceLabel(sourceId: string): string {
+  return SOURCE_LABELS[sourceId] ?? (sourceId ? sourceId[0].toUpperCase() + sourceId.slice(1) : sourceId);
+}
+
+export function fromLocalVideo(v: VideoItem): UnifiedMediaItem {
+  const mediaKind: MediaKind = v.duration > 0 && v.duration <= 62 ? "short" : "video";
+  return {
+    key: v.path,
+    sourceId: "local",
+    sourceName: "Trong máy",
+    mediaKind,
+    title: v.name,
+    subtitle: v.ext.toUpperCase(),
+    thumbnail: v.thumbnail,
+    isRemoteThumb: false,
+    duration: v.duration,
+    progress: v.progress,
+    watched: v.watched,
+    modified: v.modified,
+    score: 1.0,
+    tags: ["local", v.ext.toLowerCase()],
+    capabilities: {
+      canProgress: true,
+      canDownload: false,
+      canCompress: !v.name.toLowerCase().endsWith(".annntube"),
+      canReveal: true,
+      canDelete: true,
+    },
+    rawLocal: v,
+  };
+}
+
+export function fromRemoteSearch(r: RemoteVideoItem): UnifiedMediaItem {
+  return {
+    key: r.webpage_url,
+    sourceId: r.plugin_id,
+    sourceName: r.plugin_name,
+    mediaKind: r.media_kind === "short" ? "short" : "video",
+    title: r.title,
+    subtitle: r.uploader ?? r.plugin_name,
+    thumbnail: r.thumbnail,
+    isRemoteThumb: true,
+    duration: r.duration,
+    progress: 0,
+    watched: false,
+    modified: Date.now(),
+    score: r.score,
+    tags: r.tags,
+    capabilities: {
+      canProgress: true,
+      canDownload: true,
+      canCompress: false,
+      canReveal: false,
+      canDelete: false,
+    },
+    rawRemote: r,
+  };
+}
+
+export function fromRemoteMeta(m: RemoteMediaMeta): UnifiedMediaItem {
+  const mediaKind: MediaKind =
+    m.source_id === "tiktok" || (m.duration > 0 && m.duration <= 62) ? "short" : "video";
+  return {
+    key: m.uri,
+    sourceId: m.source_id,
+    sourceName: sourceLabel(m.source_id),
+    mediaKind,
+    title: m.title,
+    subtitle: sourceLabel(m.source_id),
+    thumbnail: m.thumbnail,
+    isRemoteThumb: true,
+    duration: m.duration,
+    progress: m.progress,
+    watched: m.watched,
+    modified: m.updated_at,
+    score: 1.0,
+    tags: [m.source_id],
+    capabilities: {
+      canProgress: true,
+      canDownload: true,
+      canCompress: false,
+      canReveal: false,
+      canDelete: false,
+    },
+  };
+}
+
+/**
+ * Balanced Tree Search merger:
+ * Groups matches by source branch (local + each active plugin) and interleaves them fairly
+ * so no single source dominates results, while preserving per-branch relevance score.
+ */
+export function balancedSearchTree(
+  query: string,
+  localVideos: VideoItem[],
+  remoteResults: RemoteVideoItem[],
+): UnifiedMediaItem[] {
+  const q = query.trim().toLowerCase();
+  const localMatches = rankMediaItems(
+    localVideos
+      .filter((v) => {
+        if (!q) return true;
+        const hay = `${v.name} ${v.description ?? ""} ${v.tagsText ?? ""}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .map(fromLocalVideo),
+    query,
+  );
+  const byBranch = new Map<string, UnifiedMediaItem[]>();
+  if (localMatches.length > 0) byBranch.set("local", localMatches);
+
+  for (const r of remoteResults) {
+    const item = fromRemoteSearch(r);
+    const list = byBranch.get(item.sourceId) ?? [];
+    list.push(item);
+    byBranch.set(item.sourceId, list);
+  }
+
+  const branches = [...byBranch.values()];
+  const out: UnifiedMediaItem[] = [];
+  let idx = 0;
+  while (true) {
+    let pushed = false;
+    for (const b of branches) {
+      if (idx < b.length) {
+        out.push(b[idx]);
+        pushed = true;
+      }
+    }
+    if (!pushed) break;
+    idx++;
+  }
+  return out;
+}
+
+/** Auto-suggest matching titles from local library + watched remote media while typing. */
+export function suggestQueries(
+  query: string,
+  localVideos: VideoItem[],
+  remoteMeta: RemoteMediaMeta[],
+  limit = 6,
+): string[] {
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const title of [...localVideos.map((v) => v.name), ...remoteMeta.map((m) => m.title)]) {
+    const clean = title.replace(/\.annntube$/i, "").trim();
+    if (!clean.toLowerCase().includes(q)) continue;
+    if (seen.has(clean.toLowerCase())) continue;
+    seen.add(clean.toLowerCase());
+    out.push(clean);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+export function rankMediaItems(items: UnifiedMediaItem[], query: string): UnifiedMediaItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items;
+  return [...items].sort((a, b) => {
+    const aExact = a.title.toLowerCase().startsWith(q) ? 0.3 : 0;
+    const bExact = b.title.toLowerCase().startsWith(q) ? 0.3 : 0;
+    return b.score + bExact - (a.score + aExact);
+  });
+}
