@@ -330,3 +330,373 @@ const VI = {
   "app.confirmReset": "Đặt lại dữ liệu? Toàn bộ tiến độ xem, lịch sử và hàng đợi nén sẽ bị xoá. File video không bị động đến.",
   "ext.applyLang": "Áp dụng ngôn ngữ",
 } as const;
+
+export type I18nKey = keyof typeof VI;
+
+const EN: Record<I18nKey, string> = {
+  "nav.home": "Home",
+  "nav.shorts": "Shorts",
+  "nav.continue": "Continue Watching",
+  "nav.all": "All Videos",
+  "nav.history": "Watch History",
+  "nav.queue": "Compression Queue",
+  "nav.extensions": "Extensions",
+  "nav.settings": "Settings",
+  "nav.scanningDir": "Library Folder",
+  "nav.dropHint": "Drop videos here and click Rescan to watch right away.",
+  "topbar.addVideo": "Add Video",
+  "topbar.rescan": "Rescan",
+  "topbar.searchPlaceholder": "Search videos...",
+  "topbar.searchOnlinePlaceholder": "Search local, online sources (Enter) or paste URL...",
+  "topbar.clearSearch": "Clear search",
+
+  "lib.continue": "Continue Watching",
+  "lib.recent": "Recently Updated",
+  "lib.all": "All Videos",
+  "lib.history": "Recent Watch History",
+  "lib.clearHistory": "Clear History",
+  "lib.filterAll": "All",
+  "lib.filterUnwatched": "Unwatched",
+  "lib.filterCompressed": "AV1 Compressed",
+  "lib.sortRecent": "Newest",
+  "lib.sortName": "Name A → Z (Episodes)",
+  "lib.sortDuration": "Longest Duration",
+  "lib.loadMore": "Load more ({n} remaining)",
+  "lib.scanning": "Scanning folder...",
+  "lib.emptyContinue": "No videos in progress yet. Play a video for a moment and come back here.",
+  "lib.emptyHistory": "No watch history yet. Play any video to start recording.",
+  "lib.emptyAll": "No videos found in this folder. Drop video files here and click Rescan.",
+  "lib.searchOnlineBtn": "Search \"{q}\" on Online Sources (Enter)",
+  "lib.playUrlBtn": "Play this URL directly (Enter)",
+  "lib.expandTitle": "Expand Online Sources",
+  "lib.expandDesc": "Install extensions (YouTube, Bilibili, TikTok, Facebook...) in the Extensions Marketplace to search, stream 1080p, or download.",
+  "lib.openMarketplace": "Open Extensions Marketplace",
+  "lib.discoverTitle": "Search to get started",
+  "lib.discoverDesc": "No watch history yet for personalization. Search a topic you like or watch a few videos so AnnnTube learns your interests.",
+  "lib.searchNow": "Search now",
+  "lib.recsTitle": "Multi-Source Recommendations",
+  "lib.refreshRecs": "Refresh",
+  "lib.treeTitle": "Balanced Search Tree (Local & Online)",
+  "lib.treeLong": "Videos",
+  "lib.treeShorts": "Shorts",
+  "lib.shortsLocal": "Local Shorts",
+  "lib.shortsEmptyLocal": "No short videos (≤ 60s) in your local library.",
+  "lib.shortsRecs": "Multi-Source Shorts",
+  "lib.shortsRefresh": "Refresh Shorts",
+  "lib.shortsEmptyTitle": "No Shorts recommendations yet",
+  "lib.shortsEmptyDesc": "Search or watch a few videos so AnnnTube can recommend Shorts for you.",
+
+  "ctx.markWatched": "Mark as watched",
+  "ctx.markUnwatched": "Mark as unwatched",
+  "ctx.clearProgress": "Clear watch progress",
+  "ctx.download": "Download to library",
+  "ctx.editMeta": "Edit info / Subtitles",
+  "ctx.reveal": "Show in folder",
+  "ctx.delete": "Move to Trash",
+
+  "player.back": "Back",
+  "player.resumeFrom": "Resumed from {time}",
+  "player.fromStart": "Start over",
+  "player.nextIn": "Next episode in {s}s",
+  "player.playNow": "Play now",
+  "player.cancel": "Cancel",
+  "player.nextEp": "Next",
+  "player.ccOff": "CC: Off",
+  "player.ccPick": "+ Choose .srt / .vtt...",
+  "player.enhanceOff": "Enhance: Off",
+  "player.enhanceSharp": "Enhance: Light",
+  "player.enhanceVivid": "Enhance: Strong",
+  "player.enhanceUltra": "Enhance: Ultra",
+  "player.muted": "Muted",
+  "player.unmuted": "Unmuted",
+  "player.fullscreen": "Fullscreen (F)",
+  "player.streamErr": "Stream interrupted or link has expired.",
+  "player.reloadStream": "Reload Stream",
+  "player.shortcuts": "Shortcuts: Space/K play-pause · J/L ±10s · ←/→ ±5s · 0–9 seek % · ↑/↓ volume · M mute · F fullscreen",
+  "shorts.loading": "Loading Short...",
+  "shorts.prev": "Previous Short (↑)",
+  "shorts.next": "Next Short (↓ / Scroll down)",
+  "shorts.play": "Play (Space)",
+  "shorts.pause": "Pause (Space)",
+  "shorts.mute": "Mute (M)",
+  "shorts.unmute": "Unmute (M)",
+  "shorts.save": "Save to library",
+
+  "settings.title": "Settings",
+  "settings.sub": "Customize theme, language, library folder, playback, and storage manager",
+  "settings.appearance": "Appearance & Language",
+  "settings.language": "Display Language",
+  "settings.languageDesc": "Switch the entire app language immediately",
+  "settings.theme": "Theme Mode",
+  "settings.themeDesc": "Choose your preferred palette (Dark / Light)",
+  "settings.library": "Library Folder",
+  "settings.changeFolder": "Change Folder",
+  "settings.storage": "Storage Manager",
+  "settings.calculating": "Calculating…",
+  "settings.rawVideos": "Original Videos",
+  "settings.compressedVideos": "AV1 Compressed",
+  "settings.workFiles": "Temp Compression Files",
+  "settings.cacheDb": "Cache (Thumbnails & DB)",
+  "settings.clearThumbs": "Clear thumbnail cache",
+  "settings.clearThumbsDesc": "Remove cached thumbnails (regenerated on next scan)",
+  "settings.clearThumbsBtn": "Clear Cache",
+  "settings.clearThumbsDone": "Cache cleared",
+  "settings.clearWork": "Clear temp compression files",
+  "settings.clearWorkDesc": "Delete partial segments inside .annntube-work",
+  "settings.clearWorkBtn": "Clear Temp",
+  "settings.manageVideos": "Clean up individual videos",
+  "settings.manageVideosDesc": "View largest videos to free up space (moves to Trash)",
+  "settings.showVideos": "Manage Videos",
+  "settings.hideVideos": "Hide List",
+  "settings.noVideos": "No videos in library.",
+  "settings.deleteBtn": "Delete",
+  "settings.playback": "Playback & AV1 Compression",
+  "settings.defaultEnhance": "Default Enhance Mode",
+  "settings.defaultEnhanceDesc": "Applied automatically whenever you open a video",
+  "settings.enhanceOffOpt": "Off (Original)",
+  "settings.enhanceSharpOpt": "Light",
+  "settings.enhanceVividOpt": "Strong",
+  "settings.enhanceUltraOpt": "Ultra (Anime4K)",
+  "settings.defaultVolume": "Default Volume",
+  "settings.defaultVolumeDesc": "Saved automatically when adjusted in the player",
+  "settings.defaultPreset": "Default AV1 Preset",
+  "settings.defaultPresetDesc": "Auto-selects GPU (NVENC / AMF / QSV / D3D12) or CPU AV1",
+  "settings.presetLight": "Lightest (400 kbps @ 720p)",
+  "settings.presetBalanced": "Balanced (750 kbps @ 720p)",
+  "settings.presetQuality": "High Quality (1350 kbps @ 720p)",
+  "settings.data": "Application Data",
+  "settings.dbDir": "Database Folder",
+  "settings.clearHistDesc": "Keeps watch progress and compression queue intact",
+  "settings.clearHistDone": "History cleared",
+  "settings.reset": "Reset All Data",
+  "settings.resetDesc": "Clears progress, history, and queue (never deletes video files)",
+  "settings.resetBtn": "Reset Data",
+  "settings.online": "Online Sources & Extensions",
+  "settings.registryUrl": "Extensions Registry URL",
+  "settings.registryUrlDesc": "URL to registry.json (or a local file path for development)",
+  "settings.cookiesDesc": "Used when playing/downloading age-restricted or signed-in content",
+  "settings.engineUpdate": "Online Media Decoder",
+  "settings.engineUpdateDesc": "Installed automatically on demand; click Update if a source changes API",
+  "settings.engineReady": "Ready",
+  "settings.engineAuto": "Auto-installs on first online source",
+
+  "ext.title": "Extensions",
+  "ext.sub": "Discover, install, and manage extensions for AnnnTube",
+  "ext.engineInstalled": "Installed",
+  "ext.engineMissing": "Not installed",
+  "ext.engineInstallBtn": "Download & Install",
+  "ext.cookiesLabel": "Browser cookies",
+  "ext.cookiesNone": "No cookies",
+  "ext.quickPlay": "Quick Play via URL",
+  "ext.quickPlayPlaceholder": "Paste a link from any enabled source...",
+  "ext.quickPlayBtn": "Play Now",
+  "ext.installed": "Installed",
+  "ext.marketplace": "Marketplace",
+  "ext.searchPlaceholder": "Search Extensions in Marketplace...",
+  "ext.registryPlaceholder": "Registry URL (defaults to AnnnTube GitHub)",
+  "ext.emptyMarket": "No matching extensions found in the Marketplace.",
+  "ext.author": "Author",
+  "ext.domains": "Domains",
+  "ext.capSearch": "Search",
+  "ext.capDownload": "Download",
+  "ext.install": "Install",
+  "ext.uninstall": "Uninstall",
+  "ext.update": "Update",
+  "ext.enable": "Enable",
+  "ext.disable": "Disable",
+  "ext.enabledBadge": "Enabled",
+  "ext.disabledBadge": "Disabled",
+  "ext.alwaysOn": "Always on",
+  "ext.defaultTag": "Default",
+  "ext.refresh": "Refresh",
+  "ext.localName": "Local Library",
+  "ext.localDesc": "Built-in local source: folder scanning, custom metadata/tags, external subtitles, and AV1 compression",
+  "ext.marketErr": "Could not load Registry. Check your network or configure Registry URL in Settings.",
+  "ext.filterAll": "All",
+  "ext.filterSource": "Sources",
+  "ext.filterTheme": "Themes",
+  "ext.filterLanguage": "Languages",
+  "ext.tabDetails": "Details",
+  "ext.tabFeatures": "Features",
+  "ext.tabChangelog": "Changelog",
+  "ext.applyTheme": "Apply Theme",
+  "ext.revertTheme": "Revert Default",
+  "ext.themePalette": "Theme Palette",
+  "ext.preparingEngine": "Preparing online playback engine for first use...",
+  "ext.noSelection": "Select an extension from the left list to view details.",
+  "ext.openSettingsRegistry": "Configure Registry in Settings",
+  "ext.supportedDomains": "Supported Domains",
+  "ext.featSearch": "Unified search inside the balanced search tree",
+  "ext.featRecommend": "Personalized multi-source recommendations",
+  "ext.featStream": "Direct streaming without downloading (with ✨ GPU Enhance)",
+  "ext.featDownload": "Download into your local library for offline viewing",
+  "ext.kindSource": "Source",
+  "ext.kindTheme": "Theme",
+  "ext.kindLanguage": "Language",
+  "ext.accountTitle": "Account & Sign In",
+  "ext.accountHint": "Sign in via your real browser (supports 2FA/Passkey, never stores passwords), then pick that browser below for gated content.",
+  "ext.openLoginPage": "Sign In",
+  "ext.useDefaultBrowser": "Use Global Setting",
+  "ext.linkedAs": "Linked ({browser})",
+  "ext.notLinked": "Not linked",
+  "ext.disconnect": "Disconnect",
+  "ext.justInstalledAuth": "Installed! If this source requires sign-in, click Sign In and select your browser below.",
+
+  "queue.title": "Queue — Uncompressed Files",
+  "queue.preset": "Preset:",
+  "queue.presetLight": "Lightest (smallest, softer)",
+  "queue.presetBalanced": "Balanced (recommended)",
+  "queue.presetQuality": "Quality (sharper, larger)",
+  "queue.hint1": "GPU AV1 compression in 5-minute segments. Closing the app keeps progress — click \"Resume\" later. Original files move to Trash once done.",
+  "queue.hint2": "Want sharper playback? Open any video and toggle ✨ Enhance in the player for instant realtime filtering.",
+  "queue.empty": "No files waiting for compression. Drop new videos into your folder and click Rescan.",
+  "queue.uncompressed": "Uncompressed",
+  "queue.statusQueued": "Queued",
+  "queue.statusRunning": "Compressing…",
+  "queue.statusPaused": "Paused",
+  "queue.statusDone": "Completed",
+  "queue.statusError": "Error",
+  "queue.statusCancelled": "Stopped (partial)",
+  "queue.pause": "Pause",
+  "queue.resume": "Resume",
+  "queue.cancel": "Cancel",
+  "queue.compress": "Compress",
+  "queue.resumeFrom": "Resume ({p}%)",
+  "queue.sending": "Starting…",
+  "queue.doneTitle": "Completed",
+  "queue.doneSub": "Compressed copy added to library (original moved to Trash)",
+  "queue.doneBadge": "Done",
+  "queue.refresh": "Refresh List",
+
+  "import.editTitle": "Edit Info & Subtitles",
+  "import.addTitle": "Add Media to Library",
+  "import.sourceFiles": "Source media files ({n} selected)",
+  "import.noFile": "No file selected...",
+  "import.filesCount": "{n} files selected",
+  "import.pickVideo": "Choose Files",
+  "import.destDir": "Destination Folder",
+  "import.notChosen": "Not chosen",
+  "import.titleLabel": "Display Title (optional — searchable)",
+  "import.titlePlaceholder": "Enter a memorable title or episode name...",
+  "import.descLabel": "Description / Notes (optional — searchable)",
+  "import.descPlaceholder": "Plot, episode info, cast, notes...",
+  "import.tagsLabel": "Tags / Keywords (comma-separated)",
+  "import.tagsPlaceholder": "e.g., anime, action, sub, 1080p",
+  "import.subLabel": "External Subtitle (.srt / .vtt — optional)",
+  "import.noSub": "No subtitle",
+  "import.pickSub": "Choose .srt/.vtt",
+  "import.removeSub": "Clear",
+  "import.cancel": "Cancel",
+  "import.processing": "Processing...",
+  "import.save": "Save Changes",
+  "import.submit": "Import to Library",
+  "import.errNoFile": "Please choose at least 1 video/audio file.",
+  "import.errNoDir": "Please choose a destination folder.",
+  "import.updatedMsg": "Updated \"{name}\"",
+  "import.importedMsg": "Imported {n} file(s) to library",
+
+  "card.watch": "Watch",
+  "card.opening": "Opening...",
+  "card.save": "Save",
+  "card.download": "Download",
+  "card.watched": "Watched",
+  "app.ffmpegMissing": "ffmpeg / ffprobe not found — thumbnails and AV1 compression are disabled. Install FFmpeg to PATH or place it beside the app.",
+  "app.close": "Close",
+  "app.downloading": "Downloading:",
+  "app.cancelDownload": "Cancel",
+  "app.dropTitle": "Drop media files here",
+  "app.dropSub": "Files will be safely copied into your AnnnTube library folder",
+  "app.toastDlDone": "Downloaded: {title}",
+  "app.toastDlCancel": "Download cancelled: {title}",
+  "app.toastDlError": "Download failed: {title}",
+  "app.toastResolving": "Loading online stream...",
+  "app.toastPlayErr": "Could not play: {err}",
+  "app.toastNoRoot": "No library folder selected",
+  "app.toastDlStart": "Starting download: {title}",
+  "app.confirmDelete": "Move \"{name}\" to Trash? (You can still restore it from Trash)",
+  "app.toastDeleted": "Moved \"{name}\" to Trash",
+  "app.confirmReset": "Reset all data? Watch progress, history, and compression queue will be cleared. Your video files will not be touched.",
+  "ext.applyLang": "Apply Language",
+};
+
+export const DICTS: Record<BuiltinLang, Record<I18nKey, string>> = { vi: VI, en: EN };
+
+export interface LangOption {
+  code: string;
+  name: string;
+}
+
+interface I18nCtxValue {
+  lang: Lang;
+  setLang: (next: Lang) => void;
+  availableLangs: LangOption[];
+  registerLocale: (code: string, name: string, dict: Record<string, string>) => void;
+  t: (key: I18nKey, vars?: Record<string, string | number>) => string;
+}
+
+const I18nCtx = createContext<I18nCtxValue>({
+  lang: "vi",
+  setLang: () => undefined,
+  availableLangs: [
+    { code: "vi", name: "Tiếng Việt" },
+    { code: "en", name: "English" },
+  ],
+  registerLocale: () => undefined,
+  t: (k) => VI[k],
+});
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Lang>(loadLang);
+  const [customLocales, setCustomLocales] = useState<Record<string, CustomLocalePack>>(loadCustomLocales);
+
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next);
+    setPref(LANG_KEY, next);
+  }, []);
+
+  const registerLocale = useCallback((code: string, name: string, dict: Record<string, string>) => {
+    setCustomLocales((prev) => {
+      const next = { ...prev, [code]: { name, dict } };
+      try {
+        localStorage.setItem(CUSTOM_LOCALES_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  const availableLangs: LangOption[] = [
+    { code: "vi", name: "Tiếng Việt" },
+    { code: "en", name: "English" },
+    ...Object.entries(customLocales)
+      .filter(([code]) => code !== "vi" && code !== "en")
+      .map(([code, pack]) => ({ code, name: pack.name })),
+  ];
+
+  const t = useCallback(
+    (key: I18nKey, vars?: Record<string, string | number>): string => {
+      let text =
+        (lang === "vi" || lang === "en" ? DICTS[lang][key] : customLocales[lang]?.dict[key]) ??
+        EN[key] ??
+        VI[key];
+      if (vars) {
+        for (const [k, v] of Object.entries(vars)) {
+          text = text.split(`{${k}}`).join(String(v));
+        }
+      }
+      return text;
+    },
+    [lang, customLocales],
+  );
+
+  return createElement(
+    I18nCtx.Provider,
+    { value: { lang, setLang, availableLangs, registerLocale, t } },
+    children,
+  );
+}
+
+export function useI18n() {
+  return useContext(I18nCtx);
+}
