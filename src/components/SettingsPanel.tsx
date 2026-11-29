@@ -5,14 +5,19 @@ import {
   clearWorkCache,
   fmtSize,
   getAppPaths,
+  getEngineStatus,
+  getSetting,
   getStorageStats,
   setPref,
+  updateYtdlpEngine,
 } from "../api";
 import { THEMES, type ThemeId } from "../theme";
-import type { CompressPreset, StorageStats, VideoItem } from "../types";
+import { useI18n, type Lang } from "../i18n";
+import type { CompressPreset, EngineStatus, StorageStats, VideoItem } from "../types";
 import {
   CheckIcon,
   FolderIcon,
+  GlobeIcon,
   HardDriveIcon,
   PaletteIcon,
   RefreshIcon,
@@ -34,6 +39,8 @@ interface Props {
 const ENHANCE_KEY = "annntube_enhance";
 const VOLUME_KEY = "annntube_volume";
 const PRESET_KEY = "annntube_compress_preset";
+const COOKIES_KEY = "plugin.cookies_browser";
+const REGISTRY_KEY = "plugin.registry_url";
 
 export default function SettingsPanel({
   theme,
@@ -45,9 +52,20 @@ export default function SettingsPanel({
   onDeleteVideo,
   onResetAll,
 }: Props) {
+  const { lang, setLang, availableLangs, t } = useI18n();
   const [dbDir, setDbDir] = useState("");
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [showFiles, setShowFiles] = useState(false);
+  const [cookiesBrowser, setCookiesBrowser] = useState("none");
+  const [registryUrl, setRegistryUrl] = useState("");
+  const [engine, setEngine] = useState<EngineStatus | null>(null);
+  const [updatingEngine, setUpdatingEngine] = useState(false);
+
+  useEffect(() => {
+    void getSetting(COOKIES_KEY).then((v) => setCookiesBrowser(v || "none")).catch(() => undefined);
+    void getSetting(REGISTRY_KEY).then((v) => setRegistryUrl(v || "")).catch(() => undefined);
+    void getEngineStatus().then(setEngine).catch(() => undefined);
+  }, []);
   const [enhance, setEnhance] = useState(() => {
     try { return localStorage.getItem(ENHANCE_KEY) || "off"; } catch { return "off"; }
   });
@@ -101,35 +119,50 @@ export default function SettingsPanel({
   return (
     <div className="settings-panel">
       <div className="settings-head">
-        <h3>Cài đặt AnnnTube</h3>
-        <p className="settings-sub">Tuỳ chỉnh giao diện, trình phát, dung lượng lưu trữ và nén video.</p>
+        <h3>{t("settings.title")}</h3>
+        <p className="settings-sub">{t("settings.sub")}</p>
       </div>
 
-      {/* 1. Theme Mode */}
+      {/* 1. Theme Mode & Language */}
       <section className="settings-card">
         <div className="settings-card-title">
           <PaletteIcon size={18} />
-          <span>Giao diện &amp; Chủ đề (Theme Mode)</span>
+          <span>{t("settings.appearance")}</span>
+        </div>
+        <div className="setting-row" style={{ marginBottom: 12 }}>
+          <div>
+            <div className="setting-label">{t("settings.language")}</div>
+            <div className="setting-desc">{t("settings.languageDesc")}</div>
+          </div>
+          <select
+            className="setting-select"
+            value={lang}
+            onChange={(e) => setLang(e.target.value as Lang)}
+          >
+            {availableLangs.map((opt) => (
+              <option key={opt.code} value={opt.code}>{opt.name}</option>
+            ))}
+          </select>
         </div>
         <div className="theme-grid">
-          {THEMES.map((t) => {
-            const active = theme === t.id;
+          {THEMES.map((th) => {
+            const active = theme === th.id;
             return (
               <button
-                key={t.id}
+                key={th.id}
                 className={`theme-swatch${active ? " active" : ""}`}
-                onClick={() => onChangeTheme(t.id)}
+                onClick={() => onChangeTheme(th.id)}
               >
-                <div className="theme-preview" style={{ background: t.bg }}>
-                  <span className="theme-bar" style={{ background: t.surface }} />
+                <div className="theme-preview" style={{ background: th.bg }}>
+                  <span className="theme-bar" style={{ background: th.surface }} />
                   <span className="theme-dots">
-                    <i style={{ background: t.accent }} />
-                    <i style={{ background: t.accent2 }} />
+                    <i style={{ background: th.accent }} />
+                    <i style={{ background: th.accent2 }} />
                   </span>
                 </div>
                 <div className="theme-meta">
-                  <span className="theme-name">{t.name}</span>
-                  <span className="theme-kind">{t.kind}</span>
+                  <span className="theme-name">{th.name}</span>
+                  <span className="theme-kind">{th.kind}</span>
                 </div>
                 {active && (
                   <span className="theme-check">
@@ -146,13 +179,13 @@ export default function SettingsPanel({
       <section className="settings-card">
         <div className="settings-card-title">
           <HardDriveIcon size={18} />
-          <span>Quản lý dung lượng</span>
-          <span className="storage-total">{stats ? fmtSize(totalBytes) : "Đang tính…"}</span>
+          <span>{t("settings.storage")}</span>
+          <span className="storage-total">{stats ? fmtSize(totalBytes) : t("settings.calculating")}</span>
         </div>
 
         {stats && (
           <>
-            <div className="storage-bar" title={`Tổng cộng: ${fmtSize(totalBytes)}`}>
+            <div className="storage-bar" title={fmtSize(totalBytes)}>
               {stats.raw_bytes > 0 && (
                 <div
                   className="storage-seg seg-raw"
@@ -182,22 +215,22 @@ export default function SettingsPanel({
             <div className="storage-legend">
               <div className="legend-item">
                 <i className="dot seg-raw" />
-                <span>Video gốc ({stats.raw_count})</span>
+                <span>{t("settings.rawVideos")} ({stats.raw_count})</span>
                 <b>{fmtSize(stats.raw_bytes)}</b>
               </div>
               <div className="legend-item">
                 <i className="dot seg-av1" />
-                <span>Đã nén AV1 ({stats.compressed_count})</span>
+                <span>{t("settings.compressedVideos")} ({stats.compressed_count})</span>
                 <b>{fmtSize(stats.compressed_bytes)}</b>
               </div>
               <div className="legend-item">
                 <i className="dot seg-work" />
-                <span>File tạm nén dở</span>
+                <span>{t("settings.workFiles")}</span>
                 <b>{fmtSize(stats.work_bytes)}</b>
               </div>
               <div className="legend-item">
                 <i className="dot seg-cache" />
-                <span>Bộ nhớ đệm (Ảnh &amp; DB)</span>
+                <span>{t("settings.cacheDb")}</span>
                 <b>{fmtSize(stats.thumbs_bytes + stats.db_bytes)}</b>
               </div>
             </div>
@@ -205,28 +238,28 @@ export default function SettingsPanel({
             <div className="storage-actions-grid">
               <div className="setting-row">
                 <div>
-                  <div className="setting-label">Dọn bộ nhớ đệm thumbnail ({fmtSize(stats.thumbs_bytes)})</div>
-                  <div className="setting-desc">Xoá ảnh xem trước cũ (sẽ tự tạo lại khi quét lại thư viện)</div>
+                  <div className="setting-label">{t("settings.clearThumbs")} ({fmtSize(stats.thumbs_bytes)})</div>
+                  <div className="setting-desc">{t("settings.clearThumbsDesc")}</div>
                 </div>
                 <button
                   className="ghost-btn"
                   disabled={stats.thumbs_bytes === 0}
                   onClick={async () => {
                     await clearThumbsCache();
-                    setCacheMsg("Đã dọn bộ nhớ đệm");
+                    setCacheMsg(t("settings.clearThumbsDone"));
                     refreshStats();
                     setTimeout(() => setCacheMsg(""), 2500);
                   }}
                 >
-                  {cacheMsg || "Dọn bộ nhớ đệm"}
+                  {cacheMsg || t("settings.clearThumbsBtn")}
                 </button>
               </div>
 
               {stats.work_bytes > 0 && (
                 <div className="setting-row">
                   <div>
-                    <div className="setting-label">Dọn file tạm nén dở ({fmtSize(stats.work_bytes)})</div>
-                    <div className="setting-desc">Xoá các đoạn video tạm trong .annntube-work</div>
+                    <div className="setting-label">{t("settings.clearWork")} ({fmtSize(stats.work_bytes)})</div>
+                    <div className="setting-desc">{t("settings.clearWorkDesc")}</div>
                   </div>
                   <button
                     className="danger-btn"
@@ -240,18 +273,18 @@ export default function SettingsPanel({
                     }}
                   >
                     <TrashIcon size={14} />
-                    <span>Dọn file tạm</span>
+                    <span>{t("settings.clearWorkBtn")}</span>
                   </button>
                 </div>
               )}
 
               <div className="setting-row">
                 <div>
-                  <div className="setting-label">Dọn dẹp từng video ({videos.length} file)</div>
-                  <div className="setting-desc">Xem các video chiếm nhiều dung lượng nhất để xoá bớt (vào Thùng rác)</div>
+                  <div className="setting-label">{t("settings.manageVideos")} ({videos.length})</div>
+                  <div className="setting-desc">{t("settings.manageVideosDesc")}</div>
                 </div>
                 <button className="ghost-btn" onClick={() => setShowFiles((s) => !s)}>
-                  {showFiles ? "Thu gọn danh sách" : "Quản lý video"}
+                  {showFiles ? t("settings.hideVideos") : t("settings.showVideos")}
                 </button>
               </div>
             </div>
@@ -259,7 +292,7 @@ export default function SettingsPanel({
             {showFiles && (
               <div className="storage-file-list">
                 {sortedBySize.length === 0 ? (
-                  <div className="setting-desc">Không có video nào trong thư viện.</div>
+                  <div className="setting-desc">{t("settings.noVideos")}</div>
                 ) : (
                   sortedBySize.map((v) => (
                     <div className="storage-file-row" key={v.path}>
@@ -267,16 +300,16 @@ export default function SettingsPanel({
                         <div className="storage-file-name" title={v.path}>{v.name}</div>
                         <div className="storage-file-meta">
                           {fmtSize(v.size)} · {v.ext.toUpperCase()}
-                          {v.path.endsWith(".annntube.mp4") ? " · AV1" : ""}
+                          {v.path.toLowerCase().endsWith(".annntube.mp4") ? " · AV1" : ""}
                         </div>
                       </div>
                       <button
                         className="danger-btn slim-btn"
                         onClick={() => onDeleteVideo(v)}
-                        title="Đưa vào Thùng rác"
+                        title={t("ctx.delete")}
                       >
                         <TrashIcon size={13} />
-                        <span>Xoá</span>
+                        <span>{t("settings.deleteBtn")}</span>
                       </button>
                     </div>
                   ))
@@ -291,21 +324,21 @@ export default function SettingsPanel({
       <section className="settings-card">
         <div className="settings-card-title">
           <FolderIcon size={18} />
-          <span>Thư mục thư viện</span>
+          <span>{t("settings.library")}</span>
         </div>
         <div className="setting-row">
           <div>
-            <div className="setting-label">Thư mục đang quét</div>
+            <div className="setting-label">{t("nav.scanningDir")}</div>
             <div className="setting-desc mono">{root || "..."}</div>
           </div>
           <div className="setting-actions">
             <button className="ghost-btn" onClick={onRescan}>
               <RefreshIcon size={14} />
-              <span>Quét lại</span>
+              <span>{t("topbar.rescan")}</span>
             </button>
             <button className="primary-btn" onClick={onChooseFolder}>
               <FolderIcon size={14} />
-              <span>Đổi thư mục</span>
+              <span>{t("settings.changeFolder")}</span>
             </button>
           </div>
         </div>
@@ -315,12 +348,12 @@ export default function SettingsPanel({
       <section className="settings-card">
         <div className="settings-card-title">
           <SparklesIcon size={18} />
-          <span>Trình phát &amp; Nén AV1</span>
+          <span>{t("settings.playback")}</span>
         </div>
         <div className="setting-row">
           <div>
-            <div className="setting-label">Chế độ Nét mặc định</div>
-            <div className="setting-desc">Áp dụng tự động mỗi khi mở video</div>
+            <div className="setting-label">{t("settings.defaultEnhance")}</div>
+            <div className="setting-desc">{t("settings.defaultEnhanceDesc")}</div>
           </div>
           <select
             className="setting-select"
@@ -331,17 +364,17 @@ export default function SettingsPanel({
               setPref(ENHANCE_KEY, v);
             }}
           >
-            <option value="off">Tắt (Gốc)</option>
-            <option value="sharp">Nhẹ</option>
-            <option value="vivid">Mạnh</option>
-            <option value="anime4k">Siêu nét (Anime4K)</option>
+            <option value="off">{t("settings.enhanceOffOpt")}</option>
+            <option value="sharp">{t("settings.enhanceSharpOpt")}</option>
+            <option value="vivid">{t("settings.enhanceVividOpt")}</option>
+            <option value="anime4k">{t("settings.enhanceUltraOpt")}</option>
           </select>
         </div>
 
         <div className="setting-row">
           <div>
-            <div className="setting-label">Âm lượng mặc định ({Math.round(volume * 100)}%)</div>
-            <div className="setting-desc">Lưu tự động khi điều chỉnh trên trình phát</div>
+            <div className="setting-label">{t("settings.defaultVolume")} ({Math.round(volume * 100)}%)</div>
+            <div className="setting-desc">{t("settings.defaultVolumeDesc")}</div>
           </div>
           <input
             type="range"
@@ -360,8 +393,8 @@ export default function SettingsPanel({
 
         <div className="setting-row">
           <div>
-            <div className="setting-label">Mức nén AV1 mặc định</div>
-            <div className="setting-desc">Tự động chọn GPU (NVENC / AMF / QSV / D3D12) hoặc CPU AV1</div>
+            <div className="setting-label">{t("settings.defaultPreset")}</div>
+            <div className="setting-desc">{t("settings.defaultPresetDesc")}</div>
           </div>
           <select
             className="setting-select"
@@ -372,29 +405,102 @@ export default function SettingsPanel({
               setPref(PRESET_KEY, v);
             }}
           >
-            <option value="light">Nhẹ nhất (400 kbps @ 720p)</option>
-            <option value="balanced">Cân bằng (750 kbps @ 720p)</option>
-            <option value="quality">Chất lượng (1350 kbps @ 720p)</option>
+            <option value="light">{t("settings.presetLight")}</option>
+            <option value="balanced">{t("settings.presetBalanced")}</option>
+            <option value="quality">{t("settings.presetQuality")}</option>
           </select>
         </div>
       </section>
 
-      {/* 5. Dữ liệu ứng dụng */}
+      {/* 5. Nguồn online & Extensions */}
       <section className="settings-card">
         <div className="settings-card-title">
-          <TrashIcon size={18} />
-          <span>Dữ liệu ứng dụng</span>
+          <GlobeIcon size={18} />
+          <span>{t("settings.online")}</span>
+        </div>
+        <div className="setting-row">
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div className="setting-label">{t("settings.registryUrl")}</div>
+            <div className="setting-desc">{t("settings.registryUrlDesc")}</div>
+          </div>
+          <input
+            className="field-input"
+            style={{ width: 280, maxWidth: "100%" }}
+            placeholder={t("ext.registryPlaceholder")}
+            value={registryUrl}
+            onChange={(e) => {
+              const v = e.target.value;
+              setRegistryUrl(v);
+              setPref(REGISTRY_KEY, v);
+            }}
+          />
         </div>
         <div className="setting-row">
           <div>
-            <div className="setting-label">Thư mục cơ sở dữ liệu</div>
+            <div className="setting-label">{t("ext.cookiesLabel")}</div>
+            <div className="setting-desc">{t("settings.cookiesDesc")}</div>
+          </div>
+          <select
+            className="setting-select"
+            value={cookiesBrowser}
+            onChange={(e) => {
+              const v = e.target.value;
+              setCookiesBrowser(v);
+              setPref(COOKIES_KEY, v);
+            }}
+          >
+            <option value="none">{t("ext.cookiesNone")}</option>
+            <option value="edge">Microsoft Edge</option>
+            <option value="chrome">Google Chrome</option>
+            <option value="brave">Brave</option>
+            <option value="firefox">Firefox</option>
+          </select>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-label">
+              {t("settings.engineUpdate")} ({engine?.installed ? `${t("settings.engineReady")} ${engine.version ?? ""}`.trim() : t("settings.engineAuto")})
+            </div>
+            <div className="setting-desc">{t("settings.engineUpdateDesc")}</div>
+          </div>
+          {engine?.installed && (
+            <button
+              className="ghost-btn"
+              disabled={updatingEngine}
+              onClick={async () => {
+                setUpdatingEngine(true);
+                try {
+                  setEngine(await updateYtdlpEngine());
+                } catch {
+                  /* ignore */
+                } finally {
+                  setUpdatingEngine(false);
+                }
+              }}
+            >
+              <RefreshIcon size={14} className={updatingEngine ? "spin" : ""} />
+              <span>{updatingEngine ? "..." : t("ext.update")}</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* 6. Dữ liệu ứng dụng */}
+      <section className="settings-card">
+        <div className="settings-card-title">
+          <TrashIcon size={18} />
+          <span>{t("settings.data")}</span>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-label">{t("settings.dbDir")}</div>
             <div className="setting-desc mono">{dbDir || "..."}</div>
           </div>
         </div>
         <div className="setting-row">
           <div>
-            <div className="setting-label">Xoá lịch sử xem</div>
-            <div className="setting-desc">Giữ nguyên tiến độ xem dở và hàng đợi nén</div>
+            <div className="setting-label">{t("lib.clearHistory")}</div>
+            <div className="setting-desc">{t("settings.clearHistDesc")}</div>
           </div>
           <button
             className="ghost-btn"
@@ -404,17 +510,17 @@ export default function SettingsPanel({
               setTimeout(() => setHistCleared(false), 2000);
             }}
           >
-            {histCleared ? "Đã xoá lịch sử" : "Xoá lịch sử"}
+            {histCleared ? t("settings.clearHistDone") : t("lib.clearHistory")}
           </button>
         </div>
         <div className="setting-row">
           <div>
-            <div className="setting-label">Đặt lại toàn bộ dữ liệu</div>
-            <div className="setting-desc">Xoá toàn bộ tiến độ, lịch sử, thumbnail và hàng đợi (không đụng file video)</div>
+            <div className="setting-label">{t("settings.reset")}</div>
+            <div className="setting-desc">{t("settings.resetDesc")}</div>
           </div>
           <button className="danger-btn" onClick={onResetAll}>
             <TrashIcon size={14} />
-            <span>Đặt lại dữ liệu</span>
+            <span>{t("settings.resetBtn")}</span>
           </button>
         </div>
       </section>
