@@ -1,0 +1,312 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
+import {
+  addHistory,
+  pluginResolve,
+  remoteProxyUrl,
+  streamUrl,
+  upsertMediaMeta,
+} from "../api";
+import type { UnifiedMediaItem } from "../media/adapter";
+import {
+  ArrowLeftIcon,
+  DownloadIcon,
+  PauseSolidIcon,
+  PlaySolidIcon,
+  VolumeIcon,
+} from "./Icons";
+
+interface Props {
+  items: UnifiedMediaItem[];
+  initialIndex: number;
+  onClose: () => void;
+  onDownload?: (url: string, title: string) => void;
+  onReachEnd?: () => void;
+}
+
+export function ShortsPlayer({
+  items,
+  initialIndex,
+  onClose,
+  onDownload,
+  onReachEnd,
+}: Props) {
+  const { t } = useI18n();
+  const [index, setIndex] = useState(
+    Math.min(Math.max(0, initialIndex), Math.max(0, items.length - 1)),
+  );
+  const safeIndex = Math.min(index, Math.max(0, items.length - 1));
+  const [src, setSrc] = useState("");
+  const [audioSrc, setAudioSrc] = useState<string | undefined>(undefined);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+  const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const wheelLock = useRef(0);
+  const touchY = useRef<number | null>(null);
+
+  const current = items[safeIndex];
+
+  const go = useCallback(
+    (delta: number) => {
+      setIndex((prev) => {
+        const next = Math.min(items.length - 1, Math.max(0, prev + delta));
+        if (next >= items.length - 2 && onReachEnd) {
+          onReachEnd();
+        }
+        return next;
+      });
+    },
+    [items.length, onReachEnd],
+  );
+
+  useEffect(() => {
+    if (!current) return;
+    let alive = true;
+    setLoading(true);
+    setErr("");
+    setSrc("");
+    setAudioSrc(undefined);
+    setPaused(false);
+
+    (async () => {
+      try {
+        if (current.sourceId === "local") {
+          const url = await streamUrl(current.key);
+          if (!alive) return;
+          setSrc(url);
+          void addHistory(current.key).catch(() => undefined);
+        } else {
+          const info = await pluginResolve(current.key);
+          if (!alive) return;
+          const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent);
+          const proxiedAudio = info.audio_url
+            ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent)
+            : undefined;
+          if (!alive) return;
+          setSrc(proxied);
+          setAudioSrc(proxiedAudio);
+          void upsertMediaMeta(
+            info.webpage_url,
+            info.plugin_id,
+            info.title || current.title,
+            info.thumbnail,
+            info.duration,
+          ).catch(() => undefined);
+          void addHistory(info.webpage_url).catch(() => undefined);
+        }
+      } catch (e) {
+        if (alive) setErr(String(e));
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [current]);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (a) a.muted = muted;
+    if (videoRef.current) videoRef.current.muted = muted;
+  }, [muted]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowDown" || e.key === "j") {
+        e.preventDefault();
+        go(1);
+      } else if (e.key === "ArrowUp" || e.key === "k") {
+        e.preventDefault();
+        go(-1);
+      } else if (e.key === "Escape") {
+        onClose();
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        const v = videoRef.current;
+        if (!v) return;
+        if (v.paused) {
+          void v.play();
+        } else {
+          v.pause();
+        }
+      } else if (e.key.toLowerCase() === "m") {
+        setMuted((m) => !m);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [go, onClose]);
+
+  const handleWheel = (e: React.WheelEvent) => {
+    const now = Date.now();
+    if (now - wheelLock.current < 320) return;
+    if (Math.abs(e.deltaY) < 20) return;
+    wheelLock.current = now;
+    go(e.deltaY > 0 ? 1 : -1);
+  };
+
+  if (!current) return null;
+
+  return (
+    <div
+      className="shorts-viewer"
+      onWheel={handleWheel}
+      onTouchStart={(e) => {
+        touchY.current = e.touches[0]?.clientY ?? null;
+      }}
+      onTouchEnd={(e) => {
+        if (touchY.current == null) return;
+        const endY = e.changedTouches[0]?.clientY ?? touchY.current;
+        const dy = touchY.current - endY;
+        touchY.current = null;
+        if (Math.abs(dy) > 45) go(dy > 0 ? 1 : -1);
+      }}
+    >
+      <div className="shorts-topbar">
+        <button className="ghost-btn" onClick={onClose}>
+          <ArrowLeftIcon size={16} />
+          <span>{t("player.back")}</span>
+        </button>
+        <span className="shorts-counter">
+          Short {safeIndex + 1} / {items.length}
+        </span>
+      </div>
+
+      <div className="shorts-stage">
+        <div className="shorts-frame">
+          {audioSrc && (
+            <audio ref={audioRef} src={audioSrc} loop preload="auto" style={{ display: "none" }} />
+          )}
+          {loading ? (
+            <div className="shorts-status">{t("shorts.loading")}</div>
+          ) : err ? (
+            <div className="shorts-status error">{err}</div>
+          ) : (
+            <video
+              ref={videoRef}
+              src={src}
+              autoPlay
+              loop
+              playsInline
+              muted={muted}
+              crossOrigin="anonymous"
+              onClick={() => {
+                const v = videoRef.current;
+                if (!v) return;
+                if (v.paused) void v.play();
+                else v.pause();
+              }}
+              onPlay={() => {
+                setPaused(false);
+                const a = audioRef.current;
+                const v = videoRef.current;
+                if (a && audioSrc && v) {
+                  a.currentTime = v.currentTime;
+                  void a.play().catch(() => undefined);
+                }
+              }}
+              onPause={() => {
+                setPaused(true);
+                audioRef.current?.pause();
+              }}
+              onSeeked={() => {
+                if (audioRef.current && videoRef.current) {
+                  audioRef.current.currentTime = videoRef.current.currentTime;
+                }
+              }}
+              onWaiting={() => {
+                audioRef.current?.pause();
+              }}
+              onPlaying={() => {
+                const a = audioRef.current;
+                const v = videoRef.current;
+                if (a && audioSrc && v && !v.paused) {
+                  if (Math.abs(a.currentTime - v.currentTime) > 0.25) {
+                    a.currentTime = v.currentTime;
+                  }
+                  void a.play().catch(() => undefined);
+                }
+              }}
+              onTimeUpdate={() => {
+                const a = audioRef.current;
+                const v = videoRef.current;
+                if (a && audioSrc && v) {
+                  if (Math.abs(a.currentTime - v.currentTime) > 0.25) {
+                    a.currentTime = v.currentTime;
+                  }
+                  if (!v.paused && a.paused) {
+                    void a.play().catch(() => undefined);
+                  }
+                }
+              }}
+            />
+          )}
+
+          {paused && !loading && !err && (
+            <div className="shorts-paused-badge">
+              <PlaySolidIcon size={28} />
+            </div>
+          )}
+
+          <div className="shorts-overlay-info">
+            <div className="shorts-source-pill">{current.sourceName}</div>
+            <div className="shorts-title">{current.title}</div>
+          </div>
+        </div>
+
+        <div className="shorts-nav-col">
+          <button
+            className="shorts-nav-btn"
+            disabled={safeIndex <= 0}
+            onClick={() => go(-1)}
+            title={t("shorts.prev")}
+          >
+            ▲
+          </button>
+          <button
+            className="shorts-nav-btn"
+            onClick={() => {
+              const v = videoRef.current;
+              if (!v) return;
+              if (v.paused) void v.play();
+              else v.pause();
+            }}
+            title={paused ? t("shorts.play") : t("shorts.pause")}
+          >
+            {paused ? <PlaySolidIcon size={16} /> : <PauseSolidIcon size={16} />}
+          </button>
+          <button
+            className="shorts-nav-btn"
+            onClick={() => setMuted((m) => !m)}
+            title={muted ? t("shorts.unmute") : t("shorts.mute")}
+          >
+            <VolumeIcon size={16} muted={muted} />
+          </button>
+          {current.capabilities.canDownload && onDownload && (
+            <button
+              className="shorts-nav-btn"
+              onClick={() => onDownload(current.key, current.title)}
+              title={t("shorts.save")}
+            >
+              <DownloadIcon size={16} />
+            </button>
+          )}
+          <button
+            className="shorts-nav-btn"
+            disabled={safeIndex >= items.length - 1}
+            onClick={() => go(1)}
+            title={t("shorts.next")}
+          >
+            ▼
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
