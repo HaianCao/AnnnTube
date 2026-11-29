@@ -61,6 +61,58 @@ export const THEMES: ThemeMeta[] = [
 ];
 
 const THEME_KEY = "annntube_theme";
+const CUSTOM_THEME_KEY = "annntube_custom_theme_vars";
+const CUSTOM_SCHEME_KEY = "annntube_custom_theme_scheme";
+const appliedCustomKeys = new Set<string>();
+
+export function clearCustomThemeVars(): void {
+  for (const k of appliedCustomKeys) {
+    document.documentElement.style.removeProperty(k);
+  }
+  appliedCustomKeys.clear();
+  try {
+    localStorage.removeItem(CUSTOM_THEME_KEY);
+    localStorage.removeItem(CUSTOM_SCHEME_KEY);
+  } catch { /* ignore */ }
+}
+
+export function applyCustomThemeVars(
+  vars: Record<string, string> | null,
+  colorScheme?: "dark" | "light" | null,
+): void {
+  clearCustomThemeVars();
+  if (!vars) return;
+  if (colorScheme === "light" || colorScheme === "dark") {
+    document.documentElement.dataset.theme = colorScheme === "light" ? "light" : "annn-studio";
+    try { localStorage.setItem(CUSTOM_SCHEME_KEY, colorScheme); } catch { /* ignore */ }
+  }
+  for (const [k, v] of Object.entries(vars)) {
+    if (!k.startsWith("--")) continue;
+    document.documentElement.style.setProperty(k, v);
+    appliedCustomKeys.add(k);
+  }
+  try { localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(vars)); } catch { /* ignore */ }
+}
+
+export function restoreCustomThemeVars(): void {
+  try {
+    const scheme = localStorage.getItem(CUSTOM_SCHEME_KEY);
+    if (scheme === "light" || scheme === "dark") {
+      document.documentElement.dataset.theme = scheme === "light" ? "light" : "annn-studio";
+    }
+    const raw = localStorage.getItem(CUSTOM_THEME_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k.startsWith("--") && typeof v === "string") {
+          document.documentElement.style.setProperty(k, v);
+          appliedCustomKeys.add(k);
+        }
+      }
+    }
+  } catch { /* ignore */ }
+}
 
 export function loadTheme(): ThemeId {
   try {
@@ -71,6 +123,7 @@ export function loadTheme(): ThemeId {
 }
 
 export function applyTheme(id: ThemeId, persist = true): void {
+  clearCustomThemeVars();
   document.documentElement.dataset.theme = id;
   if (persist) {
     setPref(THEME_KEY, id);
