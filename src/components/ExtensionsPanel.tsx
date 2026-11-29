@@ -1,0 +1,562 @@
+import { useEffect, useMemo, useState } from "react";
+import { useI18n } from "../i18n";
+import {
+  fetchMarketplaceExtensions,
+  getEngineStatus,
+  getSetting,
+  installMarketplaceExtension,
+  installYtdlpEngine,
+  listPlugins,
+  openExternalUrl,
+  setPluginEnabled,
+  setPref,
+  uninstallMarketplaceExtension,
+} from "../api";
+import { applyCustomThemeVars, clearCustomThemeVars } from "../theme";
+import type { ExtensionKind, MarketplaceItem, PluginInfo } from "../types";
+import {
+  BrandLogo,
+  CheckIcon,
+  DownloadIcon,
+  GlobeIcon,
+  PaletteIcon,
+  PuzzleIcon,
+  RefreshIcon,
+  SearchIcon,
+  SettingsIcon,
+  TrashIcon,
+} from "./Icons";
+
+interface Props {
+  onPluginsChanged: () => void;
+  onOpenSettings: () => void;
+}
+
+const BUILTIN_IDS = new Set(["local"]);
+
+type SelectedItem =
+  | { origin: "installed"; plugin: PluginInfo; market?: MarketplaceItem }
+  | { origin: "marketplace"; market: MarketplaceItem };
+
+const BADGE_COLORS = [
+  "#e11d48",
+  "#2563eb",
+  "#059669",
+  "#d97706",
+  "#7c3aed",
+  "#0891b2",
+  "#db2777",
+  "#4f46e5",
+];
+
+function badgeColor(id: string): string {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return BADGE_COLORS[h % BADGE_COLORS.length];
+}
+
+function ExtAvatar({
+  id,
+  name,
+  kind,
+  iconSvg,
+  large = false,
+}: {
+  id: string;
+  name: string;
+  kind: ExtensionKind;
+  iconSvg?: string | null;
+  large?: boolean;
+}) {
+  if (id === "local") {
+    return (
+      <div
+        className={large ? "ext-avatar lg" : "ext-avatar"}
+        style={{ background: "transparent" }}
+        aria-hidden="true"
+      >
+        <BrandLogo size={large ? 64 : 34} />
+      </div>
+    );
+  }
+  if (iconSvg && iconSvg.trim().startsWith("<svg")) {
+    const uri = `data:image/svg+xml;utf8,${encodeURIComponent(iconSvg.trim())}`;
+    return (
+      <img
+        className={large ? "ext-avatar lg" : "ext-avatar"}
+        src={uri}
+        alt=""
+        style={{ background: "transparent", objectFit: "cover" }}
+      />
+    );
+  }
+  const initials = name
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  const bg = id === "local" ? "var(--accent)" : badgeColor(id);
+  return (
+    <div
+      className={large ? "ext-avatar lg" : "ext-avatar"}
+      style={{ background: bg }}
+      aria-hidden="true"
+    >
+      {kind === "theme" ? <PaletteIcon size={large ? 28 : 16} /> : kind === "language" ? <GlobeIcon size={large ? 28 : 16} /> : initials}
+    </div>
+  );
+}
+
+export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
+  const { setLang, registerLocale, t } = useI18n();
+  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  const [market, setMarket] = useState<MarketplaceItem[]>([]);
+  const [marketError, setMarketError] = useState("");
+  const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState<"all" | ExtensionKind>("all");
+  const [loadingMarket, setLoadingMarket] = useState(false);
+  const [busyId, setBusyId] = useState("");
+  const [statusMsg, setStatusMsg] = useState("");
+  const [selectedId, setSelectedId] = useState<string>("local");
+  const [detailTab, setDetailTab] = useState<"details" | "features" | "changelog">("details");
+  const [installedOpen, setInstalledOpen] = useState(true);
+  const [marketOpen, setMarketOpen] = useState(true);
+  const [extCookies, setExtCookies] = useState<string>("default");
+  const [justInstalledId, setJustInstalledId] = useState<string>("");
+
+  const selected: SelectedItem | null = useMemo(() => {
+    const inst = plugins.find((p) => p.id === selectedId);
+    if (inst) return { origin: "installed", plugin: inst, market: marketById.get(inst.id) };
+    const mkt = market.find((m) => m.id === selectedId);
+    if (mkt) return { origin: "marketplace", market: mkt };
+    if (filteredInstalled[0]) {
+      const p = filteredInstalled[0];
+      return { origin: "installed", plugin: p, market: marketById.get(p.id) };
+    }
+    if (filteredMarketplace[0]) {
+      return { origin: "marketplace", market: filteredMarketplace[0] };
+    }
+    return null;
+  }, [selectedId, plugins, market, marketById, filteredInstalled, filteredMarketplace]);
+
+  const kindLabel = (k: ExtensionKind) =>
+    k === "theme" ? t("ext.kindTheme") : k === "language" ? t("ext.kindLanguage") : t("ext.kindSource");
+
+  return (
+    <div className="ext-vscode-shell">
+      {/* Left Sidebar: Search + Installed + Marketplace */}
+      <aside className="ext-list-pane">
+        <div className="ext-list-top">
+          <div className="ext-search-row">
+            <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+              <SearchIcon size={14} className="search-icon" />
+              <input
+                className="field-input"
+                style={{ paddingLeft: 32 }}
+                placeholder={t("ext.searchPlaceholder")}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <button
+              className="ghost-btn icon-only"
+              disabled={loadingMarket}
+              onClick={() => void loadAll()}
+              title={t("ext.refresh")}
+            >
+              <RefreshIcon size={15} className={loadingMarket ? "spin" : ""} />
+            </button>
+          </div>
+
+          <div className="ext-filter-pills">
+            {(
+              [
+                ["all", t("ext.filterAll")],
+                ["source", t("ext.filterSource")],
+                ["theme", t("ext.filterTheme")],
+                ["language", t("ext.filterLanguage")],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                className={`ext-pill${kindFilter === k ? " active" : ""}`}
+                onClick={() => setKindFilter(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="ext-scroll">
+          {/* Installed accordion */}
+          <button className="ext-group-head" onClick={() => setInstalledOpen((o) => !o)}>
+            <span>{installedOpen ? "▾" : "▸"} {t("ext.installed")}</span>
+            <span className="ext-count-badge">{filteredInstalled.length}</span>
+          </button>
+          {installedOpen && (
+            <div className="ext-items">
+              {filteredInstalled.map((p) => {
+                const displayName = p.id === "local" ? t("ext.localName") : p.name;
+                const displayDesc = p.id === "local" ? t("ext.localDesc") : p.description;
+                const active = selected?.origin === "installed" && selected.plugin.id === p.id;
+                const hasUpdate = marketById.get(p.id)?.has_update;
+                return (
+                  <button
+                    key={p.id}
+                    className={`ext-row${active ? " active" : ""}`}
+                    onClick={() => { setSelectedId(p.id); setDetailTab("details"); }}
+                  >
+                    <ExtAvatar id={p.id} name={displayName} kind={p.kind ?? "source"} iconSvg={p.icon_svg ?? marketById.get(p.id)?.icon_svg} />
+                    <div className="ext-row-body">
+                      <div className="ext-row-title">
+                        <span>{displayName}</span>
+                        {hasUpdate && <span className="ext-dot-update" />}
+                      </div>
+                      <div className="ext-row-desc">{displayDesc}</div>
+                      <div className="ext-row-meta">
+                        <span>{p.author}</span>
+                        <span>· {p.id === "local" ? t("ext.alwaysOn") : p.enabled ? t("ext.enabledBadge") : t("ext.disabledBadge")}</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Marketplace accordion */}
+          <button className="ext-group-head" onClick={() => setMarketOpen((o) => !o)}>
+            <span>{marketOpen ? "▾" : "▸"} {t("ext.marketplace")}</span>
+            <span className="ext-count-badge">{filteredMarketplace.length}</span>
+          </button>
+          {marketOpen && (
+            <div className="ext-items">
+              {marketError ? (
+                <div className="ext-market-note">
+                  <p>{marketError}</p>
+                  <button className="btn" onClick={onOpenSettings}>
+                    <SettingsIcon size={13} />
+                    <span>{t("ext.openSettingsRegistry")}</span>
+                  </button>
+                </div>
+              ) : filteredMarketplace.length === 0 ? (
+                <div className="ext-market-note">
+                  <p>{loadingMarket ? "..." : t("ext.emptyMarket")}</p>
+                </div>
+              ) : (
+                filteredMarketplace.map((m) => {
+                  const active = selected?.origin === "marketplace" && selected.market.id === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      className={`ext-row${active ? " active" : ""}`}
+                      onClick={() => { setSelectedId(m.id); setDetailTab("details"); }}
+                    >
+                      <ExtAvatar id={m.id} name={m.name} kind={m.kind ?? "source"} iconSvg={m.icon_svg} />
+                      <div className="ext-row-body">
+                        <div className="ext-row-title">
+                          <span>{m.name}</span>
+                        </div>
+                        <div className="ext-row-desc">{m.description}</div>
+                        <div className="ext-row-meta">
+                          <span>{m.author}</span>
+                          <span>· v{m.version}</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Right Detail Pane */}
+      <section className="ext-detail-pane">
+        {!selected ? (
+          <div className="ext-detail-empty">
+            <PuzzleIcon size={32} />
+            <p>{t("ext.noSelection")}</p>
+          </div>
+        ) : (() => {
+          const isInst = selected.origin === "installed";
+          const id = isInst ? selected.plugin.id : selected.market.id;
+          const kind: ExtensionKind = isInst
+            ? (selected.plugin.kind ?? "source")
+            : (selected.market.kind ?? "source");
+          const name = id === "local" ? t("ext.localName") : (isInst ? selected.plugin.name : selected.market.name);
+          const desc = id === "local" ? t("ext.localDesc") : (isInst ? selected.plugin.description : selected.market.description);
+          const author = isInst ? selected.plugin.author : selected.market.author;
+          const version = isInst ? selected.plugin.version : selected.market.version;
+          const domains = isInst ? selected.plugin.domains : selected.market.domains;
+          const loginUrl = isInst
+            ? (selected.plugin.login_url ?? selected.market?.login_url ?? null)
+            : (selected.market.login_url ?? null);
+          const readmeText = isInst
+            ? (selected.plugin.readme ?? selected.market?.readme ?? null)
+            : (selected.market.readme ?? null);
+          const changelogText = isInst
+            ? (selected.plugin.changelog ?? selected.market?.changelog ?? null)
+            : (selected.market.changelog ?? null);
+          const themeVars = isInst
+            ? (selected.plugin.theme_vars ?? selected.market?.theme_vars ?? null)
+            : (selected.market.theme_vars ?? null);
+          const colorScheme = isInst
+            ? (selected.plugin.color_scheme ?? selected.market?.color_scheme ?? null)
+            : (selected.market.color_scheme ?? null);
+          const license = isInst
+            ? (selected.plugin.license ?? selected.market?.license ?? null)
+            : (selected.market.license ?? null);
+          const iconSvg = isInst
+            ? (selected.plugin.icon_svg ?? selected.market?.icon_svg ?? null)
+            : (selected.market.icon_svg ?? null);
+          const localeCode = isInst
+            ? (selected.plugin.locale_code ?? selected.market?.locale_code ?? null)
+            : (selected.market.locale_code ?? null);
+          const localeName = isInst
+            ? (selected.plugin.locale_name ?? selected.market?.locale_name ?? null)
+            : (selected.market.locale_name ?? null);
+          const localeDict = isInst
+            ? (selected.plugin.locale_dict ?? selected.market?.locale_dict ?? null)
+            : (selected.market.locale_dict ?? null);
+          const marketItem = isInst ? selected.market : selected.market;
+          const canSearch = isInst ? selected.plugin.capabilities.search : !!selected.market.search_prefix;
+          const canRecommend = isInst ? selected.plugin.capabilities.recommend : !!selected.market.search_prefix;
+          const canDownload = isInst ? selected.plugin.capabilities.download : kind === "source";
+
+          return (
+            <>
+              <div className="ext-detail-head">
+                <ExtAvatar id={id} name={name} kind={kind} iconSvg={iconSvg} large />
+                <div className="ext-detail-head-info">
+                  <div className="ext-detail-title-row">
+                    <h2>{name}</h2>
+                    <span className="pill-tag">v{version}</span>
+                    <span className="pill-tag">{kindLabel(kind)}</span>
+                    {id === "local" && <span className="pill-tag">{t("ext.defaultTag")}</span>}
+                  </div>
+                  <div className="ext-detail-author">
+                    {author}{license ? ` · ${license}` : ""}
+                  </div>
+                  <p className="ext-detail-desc">{desc}</p>
+
+                  <div className="ext-detail-actions">
+                    {isInst ? (
+                      <>
+                        {id === "local" ? (
+                          <button className="btn" disabled>
+                            <CheckIcon size={14} />
+                            <span>{t("ext.alwaysOn")}</span>
+                          </button>
+                        ) : (
+                          <button
+                            className={`btn ${selected.plugin.enabled ? "" : "accent"}`}
+                            onClick={() => void togglePlugin(id, !selected.plugin.enabled)}
+                          >
+                            <span>{selected.plugin.enabled ? t("ext.disable") : t("ext.enable")}</span>
+                          </button>
+                        )}
+                        {marketItem?.has_update && (
+                          <button
+                            className="btn accent"
+                            disabled={busyId === id}
+                            onClick={() => void handleInstallExt(marketItem)}
+                          >
+                            <RefreshIcon size={14} />
+                            <span>{busyId === id ? "..." : `${t("ext.update")} v${marketItem.version}`}</span>
+                          </button>
+                        )}
+                        {!BUILTIN_IDS.has(id) && (
+                          <button
+                            className="btn"
+                            disabled={busyId === id}
+                            onClick={() => void handleUninstallExt(id)}
+                          >
+                            <TrashIcon size={14} />
+                            <span>{busyId === id ? "..." : t("ext.uninstall")}</span>
+                          </button>
+                        )}
+                        {loginUrl && (
+                          <button
+                            className="btn"
+                            onClick={() => void openExternalUrl(loginUrl)}
+                          >
+                            <GlobeIcon size={14} />
+                            <span>{t("ext.openLoginPage")}</span>
+                          </button>
+                        )}
+                        {kind === "theme" && themeVars && (
+                          <>
+                            <button
+                              className="btn accent"
+                              onClick={() => applyCustomThemeVars(themeVars, colorScheme)}
+                            >
+                              <PaletteIcon size={14} />
+                              <span>{t("ext.applyTheme")}</span>
+                            </button>
+                            <button
+                              className="btn"
+                              onClick={() => clearCustomThemeVars()}
+                            >
+                              <span>{t("ext.revertTheme")}</span>
+                            </button>
+                          </>
+                        )}
+                        {kind === "language" && localeCode && localeName && localeDict && (
+                          <button
+                            className="btn accent"
+                            onClick={() => {
+                              registerLocale(localeCode, localeName, localeDict);
+                              setLang(localeCode);
+                            }}
+                          >
+                            <GlobeIcon size={14} />
+                            <span>{t("ext.applyLang")}</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <button
+                        className="btn accent"
+                        disabled={busyId === id}
+                        onClick={() => void handleInstallExt(selected.market)}
+                      >
+                        <DownloadIcon size={14} />
+                        <span>{busyId === id ? "..." : t("ext.install")}</span>
+                      </button>
+                    )}
+                  </div>
+                  {statusMsg && <div className="setting-desc" style={{ marginTop: 8 }}>{statusMsg}</div>}
+                </div>
+              </div>
+
+              <div className="ext-detail-tabs">
+                <button
+                  className={detailTab === "details" ? "active" : ""}
+                  onClick={() => setDetailTab("details")}
+                >
+                  {t("ext.tabDetails")}
+                </button>
+                <button
+                  className={detailTab === "features" ? "active" : ""}
+                  onClick={() => setDetailTab("features")}
+                >
+                  {t("ext.tabFeatures")}
+                </button>
+                <button
+                  className={detailTab === "changelog" ? "active" : ""}
+                  onClick={() => setDetailTab("changelog")}
+                >
+                  {t("ext.tabChangelog")}
+                </button>
+              </div>
+
+              <div className="ext-detail-body">
+                {detailTab === "details" ? (
+                  <>
+                    {isInst && loginUrl && (
+                      <div className="ext-auth-card">
+                        <div className="ext-auth-head">
+                          <div>
+                            <div className="setting-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <span>{t("ext.accountTitle")}</span>
+                              <span className="pill-tag">
+                                {extCookies !== "default" && extCookies !== "none"
+                                  ? t("ext.linkedAs", { browser: extCookies[0].toUpperCase() + extCookies.slice(1) })
+                                  : t("ext.notLinked")}
+                              </span>
+                            </div>
+                            <div className="setting-desc">
+                              {justInstalledId === id ? t("ext.justInstalledAuth") : t("ext.accountHint")}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="ext-auth-controls">
+                          <button
+                            className="btn accent"
+                            onClick={() => void openExternalUrl(loginUrl)}
+                          >
+                            <GlobeIcon size={14} />
+                            <span>{t("ext.openLoginPage")}</span>
+                          </button>
+                          <select
+                            className="setting-select"
+                            value={extCookies}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setExtCookies(v);
+                              setPref(`plugin.${id}.cookies_browser`, v);
+                              if (justInstalledId === id) setJustInstalledId("");
+                            }}
+                          >
+                            <option value="default">{t("ext.useDefaultBrowser")}</option>
+                            <option value="none">{t("ext.cookiesNone")}</option>
+                            <option value="edge">Microsoft Edge</option>
+                            <option value="chrome">Google Chrome</option>
+                            <option value="brave">Brave</option>
+                            <option value="firefox">Firefox</option>
+                          </select>
+                          {extCookies !== "default" && extCookies !== "none" && (
+                            <button
+                              className="btn"
+                              onClick={() => {
+                                setExtCookies("none");
+                                setPref(`plugin.${id}.cookies_browser`, "none");
+                              }}
+                            >
+                              {t("ext.disconnect")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {themeVars && (
+                      <div className="ext-detail-block" style={{ marginBottom: 18 }}>
+                        <h4>{t("ext.themePalette")}</h4>
+                        <div className="ext-domain-list">
+                          {Object.entries(themeVars).map(([k, v]) => (
+                            <span key={k} className="ext-domain-chip" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              <i style={{ width: 12, height: 12, borderRadius: "50%", background: v, display: "inline-block", border: "1px solid var(--border)" }} />
+                              <span>{k}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {readmeText ? (
+                      <pre className="ext-markdown-pre">{readmeText}</pre>
+                    ) : (
+                      <p className="ext-body-p">{desc}</p>
+                    )}
+                    {domains.length > 0 && (
+                      <div className="ext-detail-block">
+                        <h4>{t("ext.supportedDomains")}</h4>
+                        <div className="ext-domain-list">
+                          {domains.map((d) => (
+                            <span key={d} className="ext-domain-chip">{d}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : detailTab === "changelog" ? (
+                  <pre className="ext-markdown-pre">{changelogText || `v${version}`}</pre>
+                ) : (
+                  <ul className="ext-feat-list">
+                    <li><CheckIcon size={14} /> <span>{t("ext.featStream")}</span></li>
+                    {canSearch && <li><CheckIcon size={14} /> <span>{t("ext.featSearch")}</span></li>}
+                    {canRecommend && <li><CheckIcon size={14} /> <span>{t("ext.featRecommend")}</span></li>}
+                    {canDownload && <li><CheckIcon size={14} /> <span>{t("ext.featDownload")}</span></li>}
+                  </ul>
+                )}
+              </div>
+            </>
+          );
+        })()}
+      </section>
+    </div>
+  );
+}
