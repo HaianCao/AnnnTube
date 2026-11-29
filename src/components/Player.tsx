@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addHistory, fmtDuration, getProgress, saveProgress, setPref, streamUrl } from "../api";
+import { useI18n } from "../i18n";
+import { addHistory, fmtDuration, getProgress, saveProgress, setPref, streamUrl, subtitleUrl, thumbUrl } from "../api";
+import type { RemoteSubtitle } from "../types";
 import { WebGLCasRenderer, type CasParams } from "../webglCas";
 import type { WebGPUAnime4KRenderer } from "../webgpuAnime4k";
 import {
@@ -18,8 +20,26 @@ import {
 
 interface Props {
   path: string;
+  mediaKey?: string;
+  audioSrc?: string;
+  subtitles?: RemoteSubtitle[];
+  subtitlePath?: string;
+  thumbnail?: string | null;
   title: string;
+  onNext?: () => void;
+  nextTitle?: string;
+  onReloadStream?: () => void;
   onClose: () => void;
+}
+
+function srtToVttBlobUrl(text: string, isVtt: boolean): string {
+  const vtt = isVtt
+    ? text
+    : "WEBVTT\n\n" +
+      text
+        .replace(/\r+/g, "")
+        .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
+  return URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
 }
 
 // Realtime enhancement modes:
@@ -75,15 +95,33 @@ function loadMuted(): boolean {
   return false;
 }
 
-const ENHANCE_LABELS: Record<EnhanceMode, string> = {
-  off: "Nét: Tắt",
-  sharp: "Nét: Nhẹ",
-  vivid: "Nét: Mạnh",
-  anime4k: "Nét: Siêu nét",
-};
-
-export default function Player({ path, title, onClose }: Props) {
+export default function Player({
+  path,
+  mediaKey,
+  audioSrc,
+  subtitles,
+  subtitlePath,
+  thumbnail,
+  title,
+  onNext,
+  nextTitle,
+  onReloadStream,
+  onClose,
+}: Props) {
+  const { t } = useI18n();
+  const [mediaErr, setMediaErr] = useState(false);
+  useEffect(() => {
+    setMediaErr(false);
+  }, [path]);
+  const enhanceLabels: Record<EnhanceMode, string> = {
+    off: t("player.enhanceOff"),
+    sharp: t("player.enhanceSharp"),
+    vivid: t("player.enhanceVivid"),
+    anime4k: t("player.enhanceUltra"),
+  };
   const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const subInputRef = useRef<HTMLInputElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const previewSeekTimer = useRef<number | null>(null);
@@ -112,6 +150,70 @@ export default function Player({ path, title, onClose }: Props) {
   const [osd, setOsd] = useState<OsdState | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
   const [webgpuFailed, setWebgpuFailed] = useState<string>("");
+  const [localSubs, setLocalSubs] = useState<RemoteSubtitle[]>([]);
+  const [activeSub, setActiveSub] = useState<string>("off");
+  const [nextCountdown, setNextCountdown] = useState<number | null>(null);
+  const [isAudioOnly, setIsAudioOnly] = useState(false);
+  const [coverUrl, setCoverUrl] = useState("");
+
+  const allSubs = [...(subtitles ?? []), ...localSubs];
+
+  useEffect(() => {
+    setNextCountdown(null);
+    setShowResume(0);
+    setCur(0);
+    setDur(0);
+    setIsAudioOnly(false);
+    setLocalSubs((prev) => {
+      for (const s of prev) {
+        if (s.url.startsWith("blob:")) URL.revokeObjectURL(s.url);
+      }
+      return [];
+    });
+    if (!subtitlePath) {
+      setActiveSub("off");
+      return;
+    }
+    let alive = true;
+    void subtitleUrl(subtitlePath).then((u) => {
+      if (!alive) return;
+      const label = subtitlePath.split(/[/\\]/).pop() ?? "Phụ đề đã lưu";
+      setLocalSubs([{ lang: "saved", label, url: u }]);
+      setActiveSub(u);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [path, subtitlePath]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!thumbnail) {
+      setCoverUrl("");
+      return;
+    }
+    if (thumbnail.startsWith("http://") || thumbnail.startsWith("https://")) {
+      setCoverUrl(thumbnail);
+    } else {
+      void thumbUrl(thumbnail).then((u) => {
+        if (alive) setCoverUrl(u);
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [thumbnail]);
+
+  useEffect(() => {
+    if (nextCountdown == null) return;
+    if (nextCountdown <= 0) {
+      setNextCountdown(null);
+      onNext?.();
+      return;
+    }
+    const t = window.setTimeout(() => setNextCountdown((n) => (n != null ? n - 1 : null)), 1000);
+    return () => window.clearTimeout(t);
+  }, [nextCountdown, onNext]);
 
   const flashOsd = useCallback((icon: OsdIcon, text: string) => {
     setOsd({ icon, text });
@@ -119,11 +221,22 @@ export default function Player({ path, title, onClose }: Props) {
     osdTimer.current = window.setTimeout(() => setOsd(null), 750);
   }, []);
 
+  const isRemote = path.startsWith("http://") || path.startsWith("https://");
+  const storageKey = mediaKey ?? path;
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    a.volume = volume;
+    a.muted = muted;
+    a.playbackRate = rate;
+  }, [volume, muted, rate, audioSrc]);
+
   const persist = useCallback(() => {
     const v = videoRef.current;
     if (!v || !v.duration) return;
-    void saveProgress(path, v.currentTime, v.duration);
-  }, [path]);
+    void saveProgress(storageKey, v.currentTime, v.duration);
+  }, [storageKey]);
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -362,11 +475,11 @@ export default function Player({ path, title, onClose }: Props) {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const url = await streamUrl(path);
+      const url = isRemote ? path : await streamUrl(path);
       if (!alive) return;
       setSrc(url);
-      await addHistory(path).catch(() => undefined);
-      const pos = await getProgress(path).catch(() => 0);
+      await addHistory(storageKey).catch(() => undefined);
+      const pos = await getProgress(storageKey).catch(() => 0);
       if (!alive) return;
       if (pos > 3) {
         setShowResume(pos);
@@ -379,7 +492,7 @@ export default function Player({ path, title, onClose }: Props) {
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [path, isRemote, storageKey]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -394,7 +507,7 @@ export default function Player({ path, title, onClose }: Props) {
         v.muted = !v.muted;
         setMuted(v.muted);
         setPref(MUTED_KEY, v.muted ? "1" : "0");
-        flashOsd(v.muted ? "mute" : "vol", v.muted ? "Tắt tiếng" : "Bật tiếng");
+        flashOsd(v.muted ? "mute" : "vol", v.muted ? t("player.muted") : t("player.unmuted"));
       } else if (k === "f") {
         toggleFullscreen();
       } else if (k === "j") {
@@ -443,12 +556,13 @@ export default function Player({ path, title, onClose }: Props) {
   const handleSeekHover = (clientX: number) => {
     const bar = barRef.current;
     if (!bar || !dur) return;
-    if (!previewActive) setPreviewActive(true);
+    if (!isRemote && !previewActive) setPreviewActive(true);
     const rect = bar.getBoundingClientRect();
     const x = Math.min(rect.width, Math.max(0, clientX - rect.left));
     const time = (x / rect.width) * dur;
     setHoverSeek({ time, x, width: rect.width });
 
+    if (isRemote) return;
     const pv = previewVideoRef.current;
     if (!pv || pv.readyState < 1) return;
     if (Math.abs(time - lastPreviewSec.current) < 0.8) return;
@@ -493,6 +607,10 @@ export default function Player({ path, title, onClose }: Props) {
     const v = videoRef.current;
     if (!v) return;
     setCur(v.currentTime);
+    const a = audioRef.current;
+    if (a && audioSrc && Math.abs(a.currentTime - v.currentTime) > 0.25) {
+      a.currentTime = v.currentTime;
+    }
     if (saveTimer.current == null) {
       saveTimer.current = window.setTimeout(() => {
         saveTimer.current = null;
@@ -505,6 +623,7 @@ export default function Player({ path, title, onClose }: Props) {
     const v = videoRef.current;
     if (!v) return;
     setDur(v.duration || 0);
+    setIsAudioOnly(v.videoWidth === 0 || v.videoHeight === 0);
     v.volume = volume;
     v.muted = muted;
     v.playbackRate = rate;
@@ -527,7 +646,7 @@ export default function Player({ path, title, onClose }: Props) {
           }}
         >
           <ArrowLeftIcon size={16} />
-          <span>Quay lại</span>
+          <span>{t("player.back")}</span>
         </button>
         <h2 className="player-title">{title}</h2>
       </div>
@@ -540,6 +659,7 @@ export default function Player({ path, title, onClose }: Props) {
         }}
         onDoubleClick={handleBoxDoubleClick}
       >
+        {audioSrc && <audio ref={audioRef} src={audioSrc} preload="auto" style={{ display: "none" }} />}
         <video
           ref={videoRef}
           src={src || undefined}
@@ -552,29 +672,80 @@ export default function Player({ path, title, onClose }: Props) {
             opacity: enhance !== "off" && canvasReady && (!webglFailed || useAnime4K) ? 0 : 1,
           }}
           onClick={togglePlay}
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaying(true);
+            const a = audioRef.current;
+            const v = videoRef.current;
+            if (a && audioSrc && v) {
+              if (Math.abs(a.currentTime - v.currentTime) > 0.2) a.currentTime = v.currentTime;
+              void a.play().catch(() => undefined);
+            }
+          }}
           onPause={() => {
             setPlaying(false);
+            audioRef.current?.pause();
             persist();
           }}
-          onLoadedMetadata={onLoaded}
+          onSeeked={() => {
+            const a = audioRef.current;
+            const v = videoRef.current;
+            if (a && audioSrc && v) {
+              a.currentTime = v.currentTime;
+            }
+          }}
+          onWaiting={() => {
+            audioRef.current?.pause();
+          }}
+          onPlaying={() => {
+            const a = audioRef.current;
+            const v = videoRef.current;
+            if (a && audioSrc && v && !v.paused) {
+              if (Math.abs(a.currentTime - v.currentTime) > 0.2) a.currentTime = v.currentTime;
+              void a.play().catch(() => undefined);
+            }
+          }}
+          onLoadedMetadata={(e) => {
+            setMediaErr(false);
+            onLoaded();
+            void e;
+          }}
+          onError={() => {
+            if (src) setMediaErr(true);
+          }}
           onTimeUpdate={onTimeUpdate}
           onDurationChange={() => {
             const v = videoRef.current;
             if (v) setDur(v.duration || 0);
           }}
-          onEnded={persist}
+          onEnded={() => {
+            persist();
+            if (onNext) setNextCountdown(5);
+          }}
           playsInline
-        />
+        >
+          {activeSub !== "off" && (
+            <track key={activeSub} kind="subtitles" src={activeSub} label="Phụ đề" default />
+          )}
+        </video>
         <video
           ref={previewVideoRef}
-          src={previewActive && src ? src : undefined}
+          src={!isRemote && previewActive && src ? src : undefined}
           crossOrigin="anonymous"
           muted
           preload="metadata"
           onSeeked={drawPreviewFrame}
           style={{ position: "fixed", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
         />
+        {isAudioOnly && (
+          <div className="audio-cover-stage" onClick={togglePlay}>
+            {coverUrl ? (
+              <img src={coverUrl} alt="" className="audio-cover-img" referrerPolicy="no-referrer" />
+            ) : (
+              <div className="audio-cover-disc">♪</div>
+            )}
+            <div className="audio-cover-label">{title}</div>
+          </div>
+        )}
         {activeWebGLMode && !webglFailed && (
           <canvas
             ref={canvasRef}
@@ -592,9 +763,24 @@ export default function Player({ path, title, onClose }: Props) {
             }}
           />
         )}
+        {mediaErr && (
+          <div className="resume-banner">
+            <span>{t("player.streamErr")}</span>
+            {onReloadStream && (
+              <button
+                onClick={() => {
+                  setMediaErr(false);
+                  onReloadStream();
+                }}
+              >
+                {t("player.reloadStream")}
+              </button>
+            )}
+          </div>
+        )}
         {showResume > 3 && (
           <div className="resume-banner">
-            Đã tiếp tục từ {fmtDuration(showResume)}
+            {t("player.resumeFrom", { time: fmtDuration(showResume) })}
             <button onClick={() => setShowResume(0)}>OK</button>
             <button
               onClick={() => {
@@ -603,8 +789,24 @@ export default function Player({ path, title, onClose }: Props) {
                 setShowResume(0);
               }}
             >
-              Xem từ đầu
+              {t("player.fromStart")}
             </button>
+          </div>
+        )}
+        {nextCountdown != null && onNext && (
+          <div className="resume-banner">
+            <span>
+              {t("player.nextIn", { s: nextCountdown })}{nextTitle ? `: ${nextTitle}` : ""}
+            </span>
+            <button
+              onClick={() => {
+                setNextCountdown(null);
+                onNext();
+              }}
+            >
+              {t("player.playNow")}
+            </button>
+            <button onClick={() => setNextCountdown(null)}>{t("player.cancel")}</button>
           </div>
         )}
         {osd && (
@@ -686,16 +888,61 @@ export default function Player({ path, title, onClose }: Props) {
               {fmtDuration(cur)} / {fmtDuration(dur)}
             </span>
             <span style={{ flex: 1 }} />
+            <input
+              ref={subInputRef}
+              type="file"
+              accept=".srt,.vtt"
+              style={{ display: "none" }}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (!f) return;
+                const txt = await f.text();
+                const url = srtToVttBlobUrl(txt, f.name.toLowerCase().endsWith(".vtt"));
+                setLocalSubs((prev) => [...prev, { lang: "local", label: f.name, url }]);
+                setActiveSub(url);
+              }}
+            />
+            <select
+              className="ctl-btn"
+              style={{ maxWidth: 120 }}
+              value={activeSub}
+              onChange={(e) => {
+                if (e.target.value === "__pick__") {
+                  subInputRef.current?.click();
+                } else {
+                  setActiveSub(e.target.value);
+                }
+              }}
+              title="Phụ đề (CC / .srt / .vtt)"
+            >
+              <option value="off">{t("player.ccOff")}</option>
+              {allSubs.map((s, i) => (
+                <option key={`${s.lang}-${i}`} value={s.url}>
+                  CC: {s.label}
+                </option>
+              ))}
+              <option value="__pick__">{t("player.ccPick")}</option>
+            </select>
+            {onNext && (
+              <button
+                className="ctl-btn"
+                onClick={onNext}
+                title={nextTitle ? `${t("player.nextEp")}: ${nextTitle}` : t("player.nextEp")}
+              >
+                <span>{t("player.nextEp")} ⏭</span>
+              </button>
+            )}
             <button
               className={`ctl-btn ai-toggle${enhance !== "off" ? " on" : ""}${enhance === "anime4k" ? " ultra" : ""}`}
               onClick={(e) => {
                 e.currentTarget.blur();
                 cycleEnhance();
               }}
-              title="Chất lượng hình ảnh realtime: Tắt → Nhẹ → Mạnh → Siêu nét"
+              title="Realtime AI Enhance"
             >
               <SparklesIcon size={14} />
-              <span>{ENHANCE_LABELS[enhance]}</span>
+              <span>{enhanceLabels[enhance]}</span>
             </button>
             <button
               className="ctl-btn rate-btn"
@@ -721,7 +968,7 @@ export default function Player({ path, title, onClose }: Props) {
                 v.muted = !v.muted;
                 setMuted(v.muted);
                 setPref(MUTED_KEY, v.muted ? "1" : "0");
-                flashOsd(v.muted ? "mute" : "vol", v.muted ? "Tắt tiếng" : "Bật tiếng");
+                flashOsd(v.muted ? "mute" : "vol", v.muted ? t("player.muted") : t("player.unmuted"));
               }}
               title="Tắt tiếng (M)"
             >
@@ -747,14 +994,14 @@ export default function Player({ path, title, onClose }: Props) {
               }}
               className="vol-slider"
             />
-            <button className="ctl-btn" onClick={toggleFullscreen} title="Toàn màn hình (F)">
+            <button className="ctl-btn" onClick={toggleFullscreen} title={t("player.fullscreen")}>
               <FullscreenIcon size={17} />
             </button>
           </div>
         </div>
       </div>
       <p className="keys-hint">
-        Phím tắt: Space/K phát-dừng · J/L lùi-tiến 10s · ←/→ ±5s · 0–9 nhảy % · ↑/↓ âm lượng · M tắt tiếng · F toàn màn hình · Nhấp đúp trái/phải ±10s, giữa toàn màn hình
+        {t("player.shortcuts")}
       </p>
     </div>
   );
