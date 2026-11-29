@@ -1,6 +1,8 @@
 use crate::db::DbState;
 use crate::scanner::probe_duration;
-use crate::utils::{ffmpeg_path, ffprobe_path, now_ms, recycle_delete, run_output, silent_cmd};
+use crate::utils::{
+    ffmpeg_path, ffprobe_path, is_audio_only_path, now_ms, recycle_delete, run_output, silent_cmd,
+};
 use rusqlite::params;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -345,17 +347,17 @@ fn encode_segment(
         .map_err(|e| format!("Không khởi chạy được ffmpeg: {e}"))?;
     let pid = child.id();
     {
-        let mut guard = COMPRESS_PID.lock().unwrap();
+        let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(pid);
     }
     set_job_pid(app, &src.to_string_lossy(), Some(pid));
     {
-        let mut guard = COMPRESS_CHILD.lock().unwrap();
+        let mut guard = COMPRESS_CHILD.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(child);
     }
     let err_buf: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     {
-        let mut guard = COMPRESS_CHILD.lock().unwrap();
+        let mut guard = COMPRESS_CHILD.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ch) = guard.as_mut() {
             if let Some(mut err) = ch.stderr.take() {
                 let buf = err_buf.clone();
@@ -379,10 +381,12 @@ fn encode_segment(
         }
     }
     let mut took_child: Option<std::process::Child> = {
-        let mut guard = COMPRESS_CHILD.lock().unwrap();
+        let mut guard = COMPRESS_CHILD.lock().unwrap_or_else(|e| e.into_inner());
         guard.take()
     };
-    let child_ref = took_child.as_mut().unwrap();
+    let Some(child_ref) = took_child.as_mut() else {
+        return Err("Không lấy được tiến trình ffmpeg".to_string());
+    };
     if let Some(stdout) = child_ref.stdout.take() {
         let reader = BufReader::new(stdout);
         for line in reader.lines() {
@@ -408,9 +412,9 @@ fn encode_segment(
             }
         }
     }
-    let status = took_child.as_mut().unwrap().wait();
+    let status = child_ref.wait();
     {
-        let mut guard = COMPRESS_PID.lock().unwrap();
+        let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
         *guard = None;
     }
     set_job_pid(app, &src.to_string_lossy(), None);
@@ -447,7 +451,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
     COMPRESS_CANCELLED.store(false, Ordering::SeqCst);
     COMPRESS_WIPED.store(false, Ordering::SeqCst);
     {
-        let mut guard = COMPRESS_CHILD.lock().unwrap();
+        let mut guard = COMPRESS_CHILD.lock().unwrap_or_else(|e| e.into_inner());
         *guard = None;
     }
     set_job(&app, &src_str, "running", 0.0, None);
@@ -514,7 +518,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
             continue;
         }
         let pid = {
-            let guard = COMPRESS_PID.lock().unwrap();
+            let guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
             *guard
         };
         if let Some(pid) = pid {
@@ -524,7 +528,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
                 let deadline = std::time::Instant::now() + Duration::from_secs(120);
                 while std::time::Instant::now() < deadline {
                     let still = {
-                        let guard = COMPRESS_PID.lock().unwrap();
+                        let guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
                         *guard
                     };
                     if still.is_none() || COMPRESS_CANCELLED.load(Ordering::SeqCst) {
@@ -612,11 +616,49 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
         return;
     }
     if std::fs::rename(&tmp_out, &out).is_err() {
-        let _ = std::fs::copy(&tmp_out, &out);
+        if let Err(e) = std::fs::copy(&tmp_out, &out) {
+            set_job(
+                &app,
+                &src_str,
+                "error",
+                99.0,
+                Some(&format!(
+                    "Không lưu được file đích (kiểm tra dung lượng ổ đĩa): {e}"
+                )),
+            );
+            return;
+        }
         let _ = std::fs::remove_file(&tmp_out);
+    }
+    if !out.exists() {
+        set_job(
+            &app,
+            &src_str,
+            "error",
+            99.0,
+            Some("File sau nén không tồn tại, giữ nguyên file gốc"),
+        );
+        return;
     }
     let _ = std::fs::remove_dir_all(&work_dir);
     let _ = recycle_delete(&src);
+    let out_str = out.to_string_lossy().to_string();
+    if let Some(db) = app.try_state::<DbState>() {
+        if let Ok(conn) = db.0.lock() {
+            let _ = conn.execute(
+                "UPDATE OR IGNORE media_meta SET uri=?2 WHERE uri=?1",
+                params![src_str, out_str],
+            );
+            let _ = conn.execute(
+                "UPDATE OR IGNORE progress SET path=?2 WHERE path=?1",
+                params![src_str, out_str],
+            );
+            let _ = conn.execute(
+                "UPDATE history SET path=?2 WHERE path=?1",
+                params![src_str, out_str],
+            );
+        }
+    }
     set_job(&app, &src_str, "done", 100.0, None);
 }
 
@@ -625,10 +667,13 @@ pub fn start_compress(app: AppHandle, path: String, preset: String) -> Result<()
     if path.to_lowercase().ends_with(".annntube.mp4") {
         return Err("File này đã được nén trước đó".to_string());
     }
+    let src = PathBuf::from(&path);
+    if is_audio_only_path(&src) {
+        return Err("File âm thanh không cần nén video AV1".to_string());
+    }
     if COMPRESS_RUNNING.swap(true, Ordering::SeqCst) {
         return Err("Đang nén một video khác — chờ xong hoặc huỷ trước".to_string());
     }
-    let src = PathBuf::from(&path);
     if !src.exists() {
         COMPRESS_RUNNING.store(false, Ordering::SeqCst);
         return Err("File gốc không còn tồn tại".to_string());
@@ -710,10 +755,10 @@ fn is_ffmpeg_pid_alive(pid: u32) -> bool {
         else {
             return false;
         };
-        return String::from_utf8_lossy(&out.stdout)
+        String::from_utf8_lossy(&out.stdout)
             .trim()
             .to_lowercase()
-            .contains("ffmpeg");
+            .contains("ffmpeg")
     }
 }
 
@@ -744,7 +789,7 @@ fn mark_interrupted(app: &AppHandle, path: &str, note: &str) {
     set_job_pid(app, path, None);
     COMPRESS_PAUSED.store(false, Ordering::SeqCst);
     {
-        let mut guard = COMPRESS_PID.lock().unwrap();
+        let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
         *guard = None;
     }
     set_job(app, path, "cancelled", pct, Some(note));
@@ -804,7 +849,7 @@ pub fn cancel_compress(app: AppHandle, path: String, db: State<'_, DbState>) -> 
     COMPRESS_CANCELLED.store(true, Ordering::SeqCst);
     COMPRESS_PAUSED.store(false, Ordering::SeqCst);
     let pid = {
-        let mut guard = COMPRESS_PID.lock().unwrap();
+        let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
         guard.take()
     };
     if let Some(pid) = pid {
@@ -888,7 +933,7 @@ pub fn reconcile_jobs(app: &AppHandle) {
     for (path, pid, _status, pct) in stuck {
         match pid {
             Some(pid) if resume_live_pid(app, &path) == Some(pid as u32) => {
-                let mut guard = COMPRESS_PID.lock().unwrap();
+                let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
                 *guard = Some(pid as u32);
                 COMPRESS_PAUSED.store(true, Ordering::SeqCst);
                 set_job(app, &path, "paused", pct, None);
@@ -907,7 +952,7 @@ pub fn reconcile_jobs(app: &AppHandle) {
 pub fn kill_active_ffmpeg_on_exit() {
     COMPRESS_CANCELLED.store(true, Ordering::SeqCst);
     let pid = {
-        let guard = COMPRESS_PID.lock().unwrap();
+        let guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
         *guard
     };
     if let Some(pid) = pid {
