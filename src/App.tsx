@@ -598,48 +598,90 @@ export default function App() {
     return sorted;
   }, [localWithMeta, query, sortBy, filterBy]);
 
-  const continueList = useMemo(
-    () => filtered.filter((v) => v.progress > 0 && !v.watched),
+  const localShorts = useMemo(
+    () => filtered.filter((v) => v.duration > 0 && v.duration <= 62),
     [filtered],
   );
+  const localLongVideos = useMemo(
+    () => filtered.filter((v) => !(v.duration > 0 && v.duration <= 62)),
+    [filtered],
+  );
+  const allShortsFeed = useMemo<UnifiedMediaItem[]>(
+    () => [...localShorts.map(fromLocalVideo), ...shortRecs.map(fromRemoteSearch)],
+    [localShorts, shortRecs],
+  );
+  const nextVideo = useMemo(() => {
+    if (!playing || (playing.sourceId && playing.sourceId !== "local")) return null;
+    const ordered = [...localLongVideos].sort((a, b) =>
+      a.name.localeCompare(b.name, "vi", { numeric: true, sensitivity: "base" }),
+    );
+    const idx = ordered.findIndex((v) => v.path === playing.path);
+    return idx >= 0 && idx + 1 < ordered.length ? ordered[idx + 1] : null;
+  }, [playing, localLongVideos]);
+
+  const remoteAsVideos = useMemo<VideoItem[]>(
+    () =>
+      remoteMedia
+        .filter((m) => m.source_id !== "local")
+        .map((m) => ({
+          path: m.uri,
+          mediaKey: m.uri,
+          sourceId: m.source_id,
+          name: m.title,
+          description: m.description ?? undefined,
+          tagsText: m.tags ?? undefined,
+          subtitlePath: m.subtitle_path ?? undefined,
+          ext: m.source_id,
+          size: 0,
+          duration: m.duration,
+          modified: m.updated_at,
+          thumbnail: m.thumbnail,
+          progress: m.progress,
+          watched: m.watched,
+        })),
+    [remoteMedia],
+  );
+
+  const continueList = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const remoteCont = remoteAsVideos.filter(
+      (v) => v.progress > 0 && !v.watched && (!q || v.name.toLowerCase().includes(q)),
+    );
+    const localCont = filtered.filter((v) => v.progress > 0 && !v.watched);
+    return [...localCont, ...remoteCont].sort((a, b) => b.modified - a.modified);
+  }, [filtered, remoteAsVideos, query]);
 
   const historyList = useMemo(() => {
-    const byPath = new Map(videos.map((v) => [v.path, v]));
+    const byPath = new Map(localWithMeta.map((v) => [v.path, v]));
+    const byRemote = new Map(remoteAsVideos.map((v) => [v.path, v]));
     const q = query.trim().toLowerCase();
     return history
-      .map((h) => byPath.get(h.path))
+      .map((h) => byPath.get(h.path) ?? byRemote.get(h.path))
       .filter((v): v is VideoItem => !!v && (!q || v.name.toLowerCase().includes(q)));
-  }, [history, videos, query]);
+  }, [history, videos, remoteAsVideos, query]);
 
   const shown =
-    view === "continue" ? continueList : view === "history" ? historyList : filtered;
+    view === "continue"
+      ? continueList
+      : view === "history"
+        ? historyList
+        : view === "shorts"
+          ? localShorts
+          : localLongVideos;
 
-  const pickVideos = async () => {
-    const picked = await open({
-      multiple: true,
-      filters: [
-        {
-          name: "Video",
-          extensions: ["mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "3gp"],
-        },
-      ],
-    });
-    if (Array.isArray(picked) && picked.length > 0) {
-      await handleImportPaths(picked);
-    } else if (typeof picked === "string" && picked) {
-      await handleImportPaths([picked]);
-    }
+  const pickVideos = () => {
+    setImportModal({ paths: [] });
   };
 
   const handleDeleteVideo = async (item: VideoItem) => {
-    if (!confirm(`Đưa "${item.name}" vào Thùng rác? (Bạn vẫn có thể khôi phục từ Thùng rác Windows)`)) return;
+    if (!confirm(t("app.confirmDelete", { name: item.name }))) return;
     try {
       await deleteVideo(item.path);
       if (playing?.path === item.path) setPlaying(null);
       setRefreshKey((k) => k + 1);
-      showToast(`Đã chuyển "${item.name}" vào Thùng rác`);
+      showToast(t("app.toastDeleted", { name: item.name }));
     } catch (e) {
-      alert("Xoá video thất bại: " + String(e));
+      alert(String(e));
     }
   };
 
@@ -653,7 +695,7 @@ export default function App() {
   };
 
   const doReset = async () => {
-    if (!confirm("Đặt lại dữ liệu? Toàn bộ tiến độ xem, lịch sử và hàng đợi nén sẽ bị xoá. File video không bị động đến.")) return;
+    if (!confirm(t("app.confirmReset"))) return;
     try {
       await resetDatabase();
       setRefreshKey((k) => k + 1);
@@ -684,12 +726,58 @@ export default function App() {
         <div className="search-box">
           <SearchIcon size={16} className="search-icon" />
           <input
+            ref={searchInputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm kiếm video..."
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => window.setTimeout(() => setSearchFocused(false), 160)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setQuery(v);
+              setSearchFocused(true);
+              if (!v.trim()) {
+                setRemoteResults([]);
+                setRemoteError("");
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                void handleSearchEnter();
+              }
+            }}
+            placeholder={
+              hasAnyPlugin
+                ? t("topbar.searchOnlinePlaceholder")
+                : t("topbar.searchPlaceholder")
+            }
           />
+          {searchFocused && suggestions.length > 0 && (
+            <div className="search-suggest">
+              {suggestions.map((s) => (
+                <button
+                  key={s}
+                  className="search-suggest-item"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setQuery(s);
+                    void handleSearchEnter(s);
+                  }}
+                >
+                  <SearchIcon size={13} />
+                  <span>{s}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {query && (
-            <button className="search-clear" onClick={() => setQuery("")} title="Xoá tìm kiếm">
+            <button
+              className="search-clear"
+              onClick={() => {
+                setQuery("");
+                setRemoteResults([]);
+                setRemoteError("");
+              }}
+              title={t("topbar.clearSearch")}
+            >
               <CloseIcon size={14} />
             </button>
           )}
@@ -701,15 +789,15 @@ export default function App() {
             title="Chọn file video để sao chép vào thư viện"
           >
             <PlusIcon size={15} />
-            <span className="btn-label">Thêm video</span>
+            <span className="btn-label">{t("topbar.addVideo")}</span>
           </button>
           <button
             className="ghost-btn rescan-top-btn"
             onClick={() => setRefreshKey((k) => k + 1)}
-            title="Quét lại thư mục video"
+            title={t("topbar.rescan")}
           >
             <RefreshIcon size={15} className={loading ? "spin" : ""} />
-            <span className="btn-label">Quét lại</span>
+            <span className="btn-label">{t("topbar.rescan")}</span>
           </button>
           <div className="win-controls">
             <button
@@ -747,52 +835,66 @@ export default function App() {
         <aside className={`sidebar${sidebarOpen ? "" : " collapsed"}`}>
           <button
             className={view === "home" ? "side-item active" : "side-item"}
-            onClick={() => { setView("home"); setPlaying(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("home"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <HomeIcon size={18} />
-            <span>Trang chủ</span>
+            <span>{t("nav.home")}</span>
+          </button>
+          <button
+            className={view === "shorts" ? "side-item active" : "side-item"}
+            onClick={() => { setView("shorts"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+          >
+            <ShortsIcon size={18} />
+            <span>{t("nav.shorts")}</span>
           </button>
           <button
             className={view === "continue" ? "side-item active" : "side-item"}
-            onClick={() => { setView("continue"); setPlaying(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("continue"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <ClockPlayIcon size={18} />
-            <span>Tiếp tục xem</span>
+            <span>{t("nav.continue")}</span>
           </button>
           <button
             className={view === "all" ? "side-item active" : "side-item"}
-            onClick={() => { setView("all"); setPlaying(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("all"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <GridIcon size={18} />
-            <span>Tất cả video</span>
+            <span>{t("nav.all")}</span>
           </button>
           <button
             className={view === "history" ? "side-item active" : "side-item"}
-            onClick={() => { setView("history"); setPlaying(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("history"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <HistoryIcon size={18} />
-            <span>Lịch sử xem</span>
+            <span>{t("nav.history")}</span>
           </button>
           <button
             className={view === "queue" ? "side-item active" : "side-item"}
-            onClick={() => { setView("queue"); setPlaying(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("queue"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <CompressIcon size={18} />
-            <span>Chờ xử lý (nén)</span>
+            <span>{t("nav.queue")}</span>
           </button>
           <div className="side-divider" />
           <button
+            className={view === "extensions" ? "side-item active" : "side-item"}
+            onClick={() => { setView("extensions"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+          >
+            <PuzzleIcon size={18} />
+            <span>{t("nav.extensions")}</span>
+          </button>
+          <button
             className={view === "settings" ? "side-item active" : "side-item"}
-            onClick={() => { setView("settings"); setPlaying(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("settings"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <SettingsIcon size={18} />
-            <span>Cài đặt</span>
+            <span>{t("nav.settings")}</span>
           </button>
           <div className="side-note">
-            <div className="side-note-label">Thư mục đang quét</div>
+            <div className="side-note-label">{t("nav.scanningDir")}</div>
             <div className="side-path" title={root}>{root || "..."}</div>
             <div className="side-note-hint">
-              Thả video vào đây rồi bấm <b>Quét lại</b> là xem được ngay.
+              {t("nav.dropHint")}
             </div>
           </div>
         </aside>
@@ -800,11 +902,43 @@ export default function App() {
         <main className="main">
           {ffmpegMissing && (
             <div className="warn-banner">
-              <span>Không tìm thấy <b>ffmpeg / ffprobe</b> — không thể tạo thumbnail hoặc nén AV1. Hãy cài FFmpeg vào PATH hoặc đặt cạnh file .exe.</span>
-              <button onClick={() => setFfmpegMissing(false)}>Đóng</button>
+              <span>{t("app.ffmpegMissing")}</span>
+              <button onClick={() => setFfmpegMissing(false)}>{t("app.close")}</button>
             </div>
           )}
-          {view === "settings" && !playing ? (
+          {activeDownload && activeDownload.status === "running" && (
+            <div className="warn-banner" style={{ borderColor: "var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, var(--panel))" }}>
+              <span>{t("app.downloading")} <b>{activeDownload.title}</b> ({activeDownload.progress.toFixed(1)}%)</span>
+              <button onClick={() => void cancelDownload()}>{t("app.cancelDownload")}</button>
+            </div>
+          )}
+          {shortsFeed ? (
+            <ShortsPlayer
+              items={
+                shortsFeed.mode === "feed"
+                  ? allShortsFeed
+                  : shortsFeed.mode === "search"
+                    ? treeShorts
+                    : (shortsFeed.custom ?? [])
+              }
+              initialIndex={shortsFeed.index}
+              onClose={() => {
+                setShortsFeed(null);
+                setRefreshKey((k) => k + 1);
+              }}
+              onDownload={(u, t) => void downloadRemote(u, t)}
+              onReachEnd={() => {
+                if (shortsFeed.mode === "feed" && hasSearchPlugin && !shortRecsLoading) {
+                  void loadShortRecommendations(true);
+                }
+              }}
+            />
+          ) : view === "extensions" && !playing ? (
+            <ExtensionsPanel
+              onPluginsChanged={reloadPlugins}
+              onOpenSettings={() => setView("settings")}
+            />
+          ) : view === "settings" && !playing ? (
             <SettingsPanel
               theme={theme}
               onChangeTheme={setTheme}
@@ -816,39 +950,135 @@ export default function App() {
               onResetAll={() => void doReset()}
             />
           ) : view === "queue" && !playing ? (
-            <QueuePanel videos={filtered} onChanged={() => setRefreshKey((k) => k + 1)} />
+            <QueuePanel videos={localWithMeta} onChanged={() => setRefreshKey((k) => k + 1)} />
           ) : playing ? (
             <Player
               path={playing.path}
+              mediaKey={playing.mediaKey}
+              audioSrc={playing.audioSrc}
+              subtitles={playing.subtitles}
+              subtitlePath={playing.subtitlePath}
+              thumbnail={playing.thumbnail}
+              onReloadStream={
+                playing.sourceId && playing.sourceId !== "local" && playing.mediaKey
+                  ? () => void playRemoteUrl(playing.mediaKey!, playing.name)
+                  : undefined
+              }
               title={playing.name}
+              onNext={nextVideo ? () => setPlaying(nextVideo) : undefined}
+              nextTitle={nextVideo?.name}
               onClose={() => {
                 setPlaying(null);
                 setRefreshKey((k) => k + 1);
               }}
             />
+          ) : view === "shorts" && !playing ? (
+            <div className="shorts-page">
+              <div className="library-toolbar">
+                <h3 className="section-title">{t("lib.shortsLocal")}</h3>
+              </div>
+              {localShorts.length === 0 ? (
+                <div className="empty">
+                  <p>{t("lib.shortsEmptyLocal")}</p>
+                  {!hasSearchPlugin && (
+                    <button className="btn accent" style={{ marginTop: 10 }} onClick={() => setView("extensions")}>
+                      <PuzzleIcon size={14} />
+                      <span>{t("lib.openMarketplace")}</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid shorts-grid">
+                  {localShorts.map((v, idx) => (
+                    <Card
+                      key={v.path}
+                      item={v}
+                      onPlay={() => setShortsFeed({ mode: "feed", index: idx })}
+                      onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
+                    />
+                  ))}
+                </div>
+              )}
+              {hasSearchPlugin && (
+                <section className="remote-section">
+                  <div className="library-toolbar">
+                    <h3 className="section-title">{t("lib.shortsRecs")}</h3>
+                    <button
+                      className="ghost-btn"
+                      disabled={shortRecsLoading}
+                      onClick={() => void loadShortRecommendations()}
+                    >
+                      <RefreshIcon size={14} className={shortRecsLoading ? "spin" : ""} />
+                      <span>{shortRecsLoading ? "..." : t("lib.shortsRefresh")}</span>
+                    </button>
+                  </div>
+                  {shortRecsLoading && <div className="empty">...</div>}
+                  {!shortRecsLoading && shortRecs.length === 0 && (
+                    <div className="discover-empty-card">
+                      <SearchIcon size={24} />
+                      <h3>{t("lib.shortsEmptyTitle")}</h3>
+                      <p>{t("lib.shortsEmptyDesc")}</p>
+                      <button
+                        className="btn accent"
+                        onClick={() => {
+                          searchInputRef.current?.focus();
+                          searchInputRef.current?.select();
+                        }}
+                      >
+                        <SearchIcon size={14} />
+                        <span>{t("lib.searchNow")}</span>
+                      </button>
+                    </div>
+                  )}
+                  {!shortRecsLoading && shortRecs.length > 0 && (
+                    <div className="grid shorts-grid">
+                      {shortRecs.map((r, idx) => (
+                        <RemoteCard
+                          key={r.webpage_url}
+                          title={r.title}
+                          subtitle={r.plugin_name}
+                          thumbnail={r.thumbnail}
+                          duration={r.duration}
+                          isShort
+                          resolving={resolvingUrl === r.webpage_url}
+                          canDownload
+                          onPlay={() =>
+                            setShortsFeed({
+                              mode: "feed",
+                              index: localShorts.length + idx,
+                            })
+                          }
+                          onDownload={() => void downloadRemote(r.webpage_url, r.title)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
           ) : loading ? (
-            <div className="empty">Đang quét thư mục...</div>
+            <div className="empty">{t("lib.scanning")}</div>
           ) : error ? (
             <div className="empty error">Lỗi: {error}</div>
           ) : shown.length === 0 ? (
             <div className="empty">
               {view === "continue"
-                ? "Chưa có video nào xem dở. Mở một video lên xem một lúc rồi quay lại đây."
+                ? t("lib.emptyContinue")
                 : view === "history"
-                  ? "Chưa có lịch sử xem. Mở một video bất kỳ để bắt đầu ghi nhận."
-                  : "Chưa có video nào trong thư mục này. Hãy thả file video (.mp4, .mkv, .webm...) vào thư mục rồi bấm Quét lại."}
+                  ? t("lib.emptyHistory")
+                  : t("lib.emptyAll")}
             </div>
           ) : (
             <>
               {view === "home" && continueList.length > 0 && (
                 <section className="continue-row">
-                  <h3>Tiếp tục xem</h3>
+                  <h3>{t("lib.continue")}</h3>
                   <div className="grid">
                     {continueList.slice(0, 8).map((v) => (
                       <Card
                         key={v.path}
                         item={v}
-                        onPlay={() => setPlaying(v)}
+                        onPlay={() => openVideoItem(v)}
                         onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
                       />
                     ))}
@@ -858,12 +1088,12 @@ export default function App() {
               <div className="library-toolbar">
                 <h3 className="section-title">
                   {view === "continue"
-                    ? "Đang xem dở"
+                    ? t("lib.continue")
                     : view === "all"
-                      ? "Tất cả video"
+                      ? t("lib.all")
                       : view === "history"
-                        ? "Lịch sử xem gần đây"
-                        : "Mới cập nhật"}
+                        ? t("lib.history")
+                        : t("lib.recent")}
                 </h3>
                 {view === "history" ? (
                   <button
@@ -874,19 +1104,19 @@ export default function App() {
                     }}
                   >
                     <TrashIcon size={14} />
-                    <span>Xoá lịch sử</span>
+                    <span>{t("lib.clearHistory")}</span>
                   </button>
                 ) : (
                   <div className="toolbar-controls">
-                    <select value={filterBy} onChange={(e) => setFilterBy(e.target.value as FilterBy)} title="Lọc video">
-                      <option value="all">Tất cả</option>
-                      <option value="unwatched">Chưa xem xong</option>
-                      <option value="compressed">Đã nén AV1</option>
+                    <select value={filterBy} onChange={(e) => setFilterBy(e.target.value as FilterBy)}>
+                      <option value="all">{t("lib.filterAll")}</option>
+                      <option value="unwatched">{t("lib.filterUnwatched")}</option>
+                      <option value="compressed">{t("lib.filterCompressed")}</option>
                     </select>
-                    <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} title="Sắp xếp">
-                      <option value="recent">Mới nhất</option>
-                      <option value="name">Tên A → Z (theo tập)</option>
-                      <option value="duration">Thời lượng dài nhất</option>
+                    <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)}>
+                      <option value="recent">{t("lib.sortRecent")}</option>
+                      <option value="name">{t("lib.sortName")}</option>
+                      <option value="duration">{t("lib.sortDuration")}</option>
                     </select>
                   </div>
                 )}
@@ -896,7 +1126,7 @@ export default function App() {
                   <Card
                     key={v.path}
                     item={v}
-                    onPlay={() => setPlaying(v)}
+                    onPlay={() => openVideoItem(v)}
                     onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
                   />
                 ))}
@@ -907,7 +1137,7 @@ export default function App() {
                     className="ghost-btn"
                     onClick={() => setVisibleLimit((n) => n + 60)}
                   >
-                    Xem thêm ({shown.length - visibleLimit} video còn lại)
+                    {t("lib.loadMore", { n: shown.length - visibleLimit })}
                   </button>
                 </div>
               )}
