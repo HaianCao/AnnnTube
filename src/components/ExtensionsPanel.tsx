@@ -125,6 +125,161 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const [extCookies, setExtCookies] = useState<string>("default");
   const [justInstalledId, setJustInstalledId] = useState<string>("");
 
+  useEffect(() => {
+    if (!selectedId || selectedId === "local") {
+      setExtCookies("default");
+      return;
+    }
+    let alive = true;
+    void getSetting(`plugin.${selectedId}.cookies_browser`)
+      .then((v) => {
+        if (alive) setExtCookies(v || "default");
+      })
+      .catch(() => {
+        if (alive) setExtCookies("default");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedId]);
+
+  async function loadAll() {
+    setLoadingMarket(true);
+    setMarketError("");
+    try {
+      const p = await listPlugins();
+      setPlugins(p);
+      try {
+        const m = await fetchMarketplaceExtensions();
+        setMarket(m);
+      } catch {
+        setMarket([]);
+        setMarketError(t("ext.marketErr"));
+      }
+    } finally {
+      setLoadingMarket(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  async function ensureEngineForSource() {
+    const st = await getEngineStatus();
+    if (st.installed) return;
+    setStatusMsg(t("ext.preparingEngine"));
+    await installYtdlpEngine();
+  }
+
+  async function togglePlugin(id: string, next: boolean) {
+    await setPluginEnabled(id, next);
+    setPlugins((prev) => prev.map((p) => (p.id === id ? { ...p, enabled: next } : p)));
+    onPluginsChanged();
+  }
+
+  async function handleInstallExt(item: MarketplaceItem) {
+    setBusyId(item.id);
+    setStatusMsg("");
+    try {
+      if ((item.kind ?? "source") === "source") {
+        await ensureEngineForSource();
+      }
+      await installMarketplaceExtension({
+        schema_version: item.schema_version ?? 1,
+        min_app_version: item.min_app_version ?? "0.1.0",
+        id: item.id,
+        name: item.name,
+        version: item.version,
+        author: item.author,
+        license: item.license ?? "GPL-3.0",
+        homepage: item.homepage ?? null,
+        kind: item.kind ?? "source",
+        description: item.description,
+        tags: item.tags ?? [],
+        media_types: item.media_types ?? [],
+        color_scheme: item.color_scheme ?? null,
+        domains: item.domains,
+        search_prefix: item.search_prefix ?? null,
+        login_url: item.login_url ?? null,
+        icon_svg: item.icon_svg ?? null,
+        readme: item.readme ?? null,
+        changelog: item.changelog ?? null,
+        theme_vars: item.theme_vars ?? null,
+        locale_code: item.locale_code ?? null,
+        locale_name: item.locale_name ?? null,
+        locale_dict: item.locale_dict ?? null,
+      });
+      if ((item.kind ?? "source") === "theme" && item.theme_vars) {
+        applyCustomThemeVars(item.theme_vars, item.color_scheme);
+      }
+      if ((item.kind ?? "source") === "language" && item.locale_code && item.locale_name && item.locale_dict) {
+        registerLocale(item.locale_code, item.locale_name, item.locale_dict);
+        setLang(item.locale_code);
+      }
+      await loadAll();
+      setSelectedId(item.id);
+      if (item.login_url) setJustInstalledId(item.id);
+      onPluginsChanged();
+      setStatusMsg("");
+    } catch (e) {
+      setStatusMsg(String(e));
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function handleUninstallExt(id: string) {
+    setBusyId(id);
+    setStatusMsg("");
+    try {
+      await uninstallMarketplaceExtension(id);
+      await loadAll();
+      onPluginsChanged();
+    } catch (e) {
+      setStatusMsg(String(e));
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  const marketById = useMemo(() => new Map(market.map((m) => [m.id, m])), [market]);
+  const installedIds = useMemo(() => new Set(plugins.map((p) => p.id)), [plugins]);
+
+  const matchQuery = (
+    name: string,
+    desc: string,
+    domains: string[],
+    author: string,
+    kind: ExtensionKind,
+    tags: string[] = [],
+  ) => {
+    if (kindFilter !== "all" && kind !== kindFilter) return false;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return `${name} ${desc} ${author} ${domains.join(" ")} ${tags.join(" ")}`.toLowerCase().includes(q);
+  };
+
+  const filteredInstalled = useMemo(
+    () =>
+      plugins.filter((p) => {
+        const displayName = p.id === "local" ? t("ext.localName") : p.name;
+        const displayDesc = p.id === "local" ? t("ext.localDesc") : p.description;
+        return matchQuery(displayName, displayDesc, p.domains, p.author, p.kind ?? "source", p.tags ?? []);
+      }),
+    [plugins, query, kindFilter, t],
+  );
+
+  const filteredMarketplace = useMemo(
+    () =>
+      market.filter(
+        (m) =>
+          !installedIds.has(m.id) &&
+          matchQuery(m.name, m.description, m.domains, m.author, m.kind ?? "source", m.tags ?? []),
+      ),
+    [market, installedIds, query, kindFilter],
+  );
+
   const selected: SelectedItem | null = useMemo(() => {
     const inst = plugins.find((p) => p.id === selectedId);
     if (inst) return { origin: "installed", plugin: inst, market: marketById.get(inst.id) };
