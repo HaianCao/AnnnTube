@@ -1,16 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import Player from "./components/Player";
 import QueuePanel from "./components/QueuePanel";
 import SettingsPanel from "./components/SettingsPanel";
-import { applyTheme, loadTheme, type ThemeId } from "./theme";
+import { ExtensionsPanel } from "./components/ExtensionsPanel";
+import { ShortsPlayer } from "./components/ShortsPlayer";
+import { ImportModal } from "./components/ImportModal";
+import { RemoteCard } from "./components/RemoteCard";
+import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./theme";
+import { LANG_KEY, useI18n, type Lang } from "./i18n";
 import {
   BrandLogo,
   CheckIcon,
   ClockPlayIcon,
   CloseIcon,
   CompressIcon,
+  DownloadIcon,
   FilmIcon,
   FolderIcon,
   GridIcon,
@@ -19,10 +26,12 @@ import {
   MenuIcon,
   PlaySolidIcon,
   PlusIcon,
+  PuzzleIcon,
   RefreshIcon,
   RotateCcwIcon,
   SearchIcon,
   SettingsIcon,
+  ShortsIcon,
   TrashIcon,
   UploadCloudIcon,
   WinCloseIcon,
@@ -31,6 +40,7 @@ import {
   WinRestoreIcon,
 } from "./components/Icons";
 import {
+  cancelDownload,
   checkFfmpeg,
   clearHistory,
   clearProgress,
@@ -39,19 +49,37 @@ import {
   fmtDuration,
   fmtSize,
   getAppPaths,
+  getEngineStatus,
   getSetting,
-  importVideos,
+  installYtdlpEngine,
   listHistory,
+  listPlugins,
+  listRemoteMedia,
   markWatched,
+  pluginDownload,
+  pluginRecommendations,
+  pluginResolve,
+  pluginSearch,
+  remoteProxyUrl,
   resetDatabase,
   revealInFolder,
   scanVideos,
   setSetting,
   thumbUrl,
+  upsertMediaMeta,
 } from "./api";
-import type { HistoryEntry, VideoItem } from "./types";
+import {
+  balancedSearchTree,
+  fromLocalVideo,
+  fromRemoteSearch,
+  sourceLabel,
+  suggestQueries,
+  type MediaKind,
+  type UnifiedMediaItem,
+} from "./media/adapter";
+import type { DownloadEvent, HistoryEntry, PluginInfo, RemoteMediaMeta, RemoteVideoItem, VideoItem } from "./types";
 
-type View = "home" | "continue" | "all" | "history" | "queue" | "settings";
+type View = "home" | "shorts" | "continue" | "all" | "history" | "queue" | "extensions" | "settings";
 type SortBy = "recent" | "name" | "duration";
 type FilterBy = "all" | "unwatched" | "compressed";
 
@@ -60,9 +88,15 @@ function Thumb({ item }: { item: VideoItem }) {
   useEffect(() => {
     let alive = true;
     if (item.thumbnail) {
-      void thumbUrl(item.thumbnail).then((u) => {
-        if (alive) setUrl(u);
-      });
+      if (item.thumbnail.startsWith("http://") || item.thumbnail.startsWith("https://")) {
+        setUrl(item.thumbnail);
+      } else {
+        void thumbUrl(item.thumbnail).then((u) => {
+          if (alive) setUrl(u);
+        });
+      }
+    } else {
+      setUrl("");
     }
     return () => {
       alive = false;
@@ -79,6 +113,13 @@ function Thumb({ item }: { item: VideoItem }) {
 }
 
 export default function App() {
+  const { setLang, t } = useI18n();
+  useEffect(() => {
+    if (localStorage.getItem(LANG_KEY)) return;
+    getSetting(LANG_KEY).then((v) => {
+      if (v === "vi" || v === "en") setLang(v as Lang);
+    }).catch(() => {});
+  }, [setLang]);
   const [root, setRoot] = useState<string>("");
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -94,32 +135,281 @@ export default function App() {
   const [filterBy, setFilterBy] = useState<FilterBy>("all");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
   const [playing, setPlaying] = useState<VideoItem | null>(null);
+  const [shortsFeed, setShortsFeed] = useState<{ mode: "feed" | "search" | "single"; custom?: UnifiedMediaItem[]; index: number } | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [remoteMedia, setRemoteMedia] = useState<RemoteMediaMeta[]>([]);
   const [draggingOver, setDraggingOver] = useState(false);
   const [toast, setToast] = useState("");
   const [ffmpegMissing, setFfmpegMissing] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(60);
   const toastTimer = useRef<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchReqRef = useRef(0);
+  const resolveReqRef = useRef(0);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  const [remoteResults, setRemoteResults] = useState<RemoteVideoItem[]>([]);
+  const [remoteSearching, setRemoteSearching] = useState(false);
+  const [remoteError, setRemoteError] = useState("");
+  const [resolvingUrl, setResolvingUrl] = useState("");
+  const [activeDownload, setActiveDownload] = useState<DownloadEvent | null>(null);
+  const [kindFilter, setKindFilter] = useState<"all" | MediaKind>("all");
+  const [recs, setRecs] = useState<RemoteVideoItem[]>([]);
+  const [recsLoading, setRecsLoading] = useState(false);
+  const [shortRecs, setShortRecs] = useState<RemoteVideoItem[]>([]);
+  const [shortRecsLoading, setShortRecsLoading] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [importModal, setImportModal] = useState<{ paths?: string[]; editItem?: VideoItem | null } | null>(null);
+
+  const reloadPlugins = () => {
+    void listPlugins().then(setPlugins).catch(() => undefined);
+  };
+
+  useEffect(() => {
+    reloadPlugins();
+    const unlisten = listen<DownloadEvent>("download://update", (ev) => {
+      setActiveDownload(ev.payload);
+      if (ev.payload.status === "done") {
+        showToast(t("app.toastDlDone", { title: ev.payload.title }));
+        setRefreshKey((k) => k + 1);
+      } else if (ev.payload.status === "cancelled") {
+        showToast(t("app.toastDlCancel", { title: ev.payload.title }));
+      } else if (ev.payload.status === "error") {
+        showToast(t("app.toastDlError", { title: ev.payload.title }));
+      }
+    });
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  const hasSearchPlugin = plugins.some((p) => p.id !== "local" && p.enabled && p.capabilities.search);
+  const hasAnyPlugin = plugins.some((p) => p.id !== "local" && p.enabled);
+
+  const shortOnlyPlugins = useMemo(
+    () =>
+      new Set(
+        plugins
+          .filter((p) => p.media_types && p.media_types.length > 0 && p.media_types.every((m) => m === "short"))
+          .map((p) => p.id),
+      ),
+    [plugins],
+  );
+
+  const openVideoItem = (v: VideoItem) => {
+    const isShort =
+      (!!v.sourceId && shortOnlyPlugins.has(v.sourceId)) || (v.duration > 0 && v.duration <= 62);
+    if (isShort) {
+      const idx = allShortsFeed.findIndex((s) => s.key === (v.mediaKey ?? v.path));
+      if (idx >= 0) {
+        setShortsFeed({ mode: "feed", index: idx });
+      } else {
+        const single =
+          v.sourceId && v.sourceId !== "local"
+            ? fromRemoteSearch({
+                id: v.mediaKey ?? v.path,
+                plugin_id: v.sourceId,
+                plugin_name: sourceLabel(v.sourceId),
+                title: v.name,
+                webpage_url: v.mediaKey ?? v.path,
+                thumbnail: v.thumbnail,
+                duration: v.duration,
+                uploader: null,
+                media_kind: "short",
+                tags: [v.sourceId],
+                score: 1,
+              })
+            : fromLocalVideo(v);
+        setShortsFeed({ mode: "single", custom: [single], index: 0 });
+      }
+      return;
+    }
+    if (v.sourceId && v.sourceId !== "local") {
+      void playRemoteUrl(v.mediaKey ?? v.path, v.name);
+    } else {
+      setPlaying(v);
+    }
+  };
+
+  const loadRecommendations = async () => {
+    if (!hasSearchPlugin) {
+      setRecs([]);
+      return;
+    }
+    setRecsLoading(true);
+    try {
+      const list = await pluginRecommendations(12, "video");
+      setRecs(list);
+    } catch {
+      /* ignore silent feed failure */
+    } finally {
+      setRecsLoading(false);
+    }
+  };
+
+  const loadShortRecommendations = async (append = false) => {
+    if (!hasSearchPlugin) {
+      if (!append) setShortRecs([]);
+      return;
+    }
+    setShortRecsLoading(true);
+    try {
+      const list = await pluginRecommendations(12, "short");
+      if (append) {
+        setShortRecs((prev) => {
+          const seen = new Set(prev.map((x) => x.webpage_url));
+          return [...prev, ...list.filter((x) => !seen.has(x.webpage_url))];
+        });
+      } else {
+        setShortRecs(list);
+      }
+    } catch {
+      /* ignore silent feed failure */
+    } finally {
+      setShortRecsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (view === "home" && hasSearchPlugin && recs.length === 0 && !recsLoading) {
+      void loadRecommendations();
+    }
+    if (view === "shorts" && hasSearchPlugin && shortRecs.length === 0 && !shortRecsLoading) {
+      void loadShortRecommendations();
+    }
+  }, [view, hasSearchPlugin]);
+
+  const playRemoteUrl = async (url: string, fallbackTitle?: string) => {
+    const reqId = ++resolveReqRef.current;
+    setResolvingUrl(url);
+    showToast(t("app.toastResolving"));
+    try {
+      const eng = await getEngineStatus();
+      if (!eng.installed) {
+        showToast(t("ext.preparingEngine"));
+        await installYtdlpEngine();
+      }
+      const info = await pluginResolve(url);
+      if (reqId !== resolveReqRef.current) return;
+      const isShort =
+        shortOnlyPlugins.has(info.plugin_id) ||
+        /\/(shorts|reel|reels)\//i.test(info.webpage_url) ||
+        (info.duration > 0 && info.duration <= 62);
+      if (isShort) {
+        const single = fromRemoteSearch({
+          id: info.webpage_url,
+          plugin_id: info.plugin_id,
+          plugin_name: sourceLabel(info.plugin_id),
+          title: info.title || fallbackTitle || "Short",
+          webpage_url: info.webpage_url,
+          thumbnail: info.thumbnail,
+          duration: info.duration,
+          uploader: info.uploader,
+          media_kind: "short",
+          tags: [info.plugin_id],
+          score: 1,
+        });
+        setPlaying(null);
+        setShortsFeed({ mode: "single", custom: [single], index: 0 });
+        return;
+      }
+      const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent);
+      const proxiedAudio = info.audio_url
+        ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent)
+        : undefined;
+      const proxiedSubs = await Promise.all(
+        (info.subtitles ?? []).map(async (s) => ({
+          ...s,
+          url: await remoteProxyUrl(s.url, info.referer, info.user_agent),
+        })),
+      );
+      if (reqId !== resolveReqRef.current) return;
+      const finalTitle = info.title || fallbackTitle || "Video trực tuyến";
+      void upsertMediaMeta(
+        info.webpage_url,
+        info.plugin_id,
+        finalTitle,
+        info.thumbnail,
+        info.duration,
+      ).catch(() => undefined);
+      setPlaying({
+        path: proxied,
+        mediaKey: info.webpage_url,
+        sourceId: info.plugin_id,
+        name: finalTitle,
+        ext: info.plugin_id,
+        size: 0,
+        duration: info.duration,
+        modified: Date.now(),
+        thumbnail: info.thumbnail,
+        progress: 0,
+        watched: false,
+        audioSrc: proxiedAudio,
+        subtitles: proxiedSubs,
+      });
+    } catch (e) {
+      if (reqId === resolveReqRef.current) {
+        showToast(t("app.toastPlayErr", { err: String(e) }));
+      }
+    } finally {
+      if (reqId === resolveReqRef.current) {
+        setResolvingUrl("");
+      }
+    }
+  };
+
+  const downloadRemote = async (url: string, title?: string) => {
+    if (!root) {
+      showToast(t("app.toastNoRoot"));
+      return;
+    }
+    showToast(t("app.toastDlStart", { title: title ?? url }));
+    try {
+      await pluginDownload(url, root, title);
+    } catch (e) {
+      showToast(t("app.toastDlError", { title: String(e) }));
+    }
+  };
+
+  const handleSearchEnter = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? query).trim();
+    if (!q) return;
+    setSearchFocused(false);
+    if (q.startsWith("http://") || q.startsWith("https://")) {
+      await playRemoteUrl(q);
+      return;
+    }
+    if (!hasSearchPlugin) return;
+    const reqId = ++searchReqRef.current;
+    setRemoteSearching(true);
+    setRemoteError("");
+    try {
+      const res = await pluginSearch(q, 12);
+      if (reqId !== searchReqRef.current) return;
+      setRemoteResults(res);
+    } catch (e) {
+      if (reqId !== searchReqRef.current) return;
+      setRemoteError(String(e));
+      setRemoteResults([]);
+    } finally {
+      if (reqId === searchReqRef.current) {
+        setRemoteSearching(false);
+      }
+    }
+  };
 
   useEffect(() => {
     setVisibleLimit(60);
   }, [view, query, sortBy, filterBy, root]);
 
+  const initialThemeMount = useRef(true);
   useEffect(() => {
-    if (view !== "history") return;
-    let alive = true;
-    void listHistory()
-      .then((h) => {
-        if (alive) setHistory(h);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [view, refreshKey]);
-
-  useEffect(() => {
+    if (initialThemeMount.current) {
+      initialThemeMount.current = false;
+      document.documentElement.dataset.theme = theme;
+      restoreCustomThemeVars();
+      return;
+    }
     applyTheme(theme);
   }, [theme]);
 
@@ -132,48 +422,40 @@ export default function App() {
     }, 3000);
   };
 
-  const handleImportPaths = async (paths: string[]) => {
-    if (!root || paths.length === 0) return;
-    try {
-      const copied = await importVideos(paths, root);
-      if (copied.length > 0) {
-        showToast(`Đã sao chép ${copied.length} video vào thư viện`);
-        setRefreshKey((k) => k + 1);
-      } else {
-        showToast("Không có file video hợp lệ nào được chọn");
-      }
-    } catch (e) {
-      alert("Thêm video thất bại: " + String(e));
-    }
-  };
-
   useEffect(() => {
     const win = getCurrentWindow();
-    void win.isMaximized().then(setMaximized).catch(() => undefined);
+    let disposed = false;
+    void win.isMaximized().then((m) => { if (!disposed) setMaximized(m); }).catch(() => undefined);
     let unResize: (() => void) | undefined;
     let unDrop: (() => void) | undefined;
     void win.onResized(() => {
-      void win.isMaximized().then(setMaximized).catch(() => undefined);
+      void win.isMaximized().then((m) => { if (!disposed) setMaximized(m); }).catch(() => undefined);
     }).then((u) => {
-      unResize = u;
+      if (disposed) u();
+      else unResize = u;
     });
     void win.onDragDropEvent((event) => {
+      if (disposed) return;
       if (event.payload.type === "enter" || event.payload.type === "over") {
         setDraggingOver(true);
       } else if (event.payload.type === "leave") {
         setDraggingOver(false);
       } else if (event.payload.type === "drop") {
         setDraggingOver(false);
-        void handleImportPaths(event.payload.paths);
+        if (event.payload.paths.length > 0) {
+          setImportModal({ paths: event.payload.paths });
+        }
       }
     }).then((u) => {
-      unDrop = u;
+      if (disposed) u();
+      else unDrop = u;
     });
     return () => {
+      disposed = true;
       unResize?.();
       unDrop?.();
     };
-  }, [root]);
+  }, []);
 
   useEffect(() => {
     void checkFfmpeg().then((ok) => setFfmpegMissing(!ok)).catch(() => undefined);
@@ -205,13 +487,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (view !== "history") return;
     let alive = true;
-    void listHistory()
-      .then((h) => {
-        if (alive) setHistory(h);
+    void listRemoteMedia()
+      .then((m) => {
+        if (alive) setRemoteMedia(m);
       })
       .catch(() => undefined);
+    if (view === "history") {
+      void listHistory()
+        .then((h) => {
+          if (alive) setHistory(h);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       alive = false;
     };
@@ -238,19 +526,6 @@ export default function App() {
   }, [root, refreshKey]);
 
   useEffect(() => {
-    if (view !== "history") return;
-    let alive = true;
-    void listHistory()
-      .then((h) => {
-        if (alive) setHistory(h);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [view, refreshKey]);
-
-  useEffect(() => {
     if (!ctxMenu) return;
     const close = () => setCtxMenu(null);
     const onKey = (e: KeyboardEvent) => {
@@ -264,12 +539,52 @@ export default function App() {
     };
   }, [ctxMenu]);
 
+  const localWithMeta = useMemo(() => {
+    const metaByUri = new Map(remoteMedia.map((m) => [m.uri, m]));
+    return videos.map((v) => {
+      const m = metaByUri.get(v.path);
+      const autoSub = v.subtitle_path ?? undefined;
+      if (!m) {
+        return autoSub ? { ...v, subtitlePath: autoSub } : v;
+      }
+      return {
+        ...v,
+        name: m.title || v.name,
+        description: m.description ?? undefined,
+        tagsText: m.tags ?? undefined,
+        subtitlePath: m.subtitle_path ?? autoSub,
+      };
+    });
+  }, [videos, remoteMedia]);
+
+  const suggestions = useMemo(
+    () => suggestQueries(query, localWithMeta, remoteMedia, 6),
+    [query, localWithMeta, remoteMedia],
+  );
+
+  const treeResults = useMemo(() => {
+    const merged = balancedSearchTree(query, localWithMeta, remoteResults);
+    return kindFilter === "all" ? merged : merged.filter((m) => m.mediaKind === kindFilter);
+  }, [query, localWithMeta, remoteResults, kindFilter]);
+
+  const treeVideos = useMemo(
+    () => treeResults.filter((m) => m.mediaKind !== "short"),
+    [treeResults],
+  );
+  const treeShorts = useMemo(
+    () => treeResults.filter((m) => m.mediaKind === "short"),
+    [treeResults],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = videos.filter((v) => {
-      if (q && !v.name.toLowerCase().includes(q)) return false;
+    const list = localWithMeta.filter((v) => {
+      if (q) {
+        const hay = `${v.name} ${v.description ?? ""} ${v.tagsText ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       if (filterBy === "unwatched" && v.watched) return false;
-      if (filterBy === "compressed" && !v.path.endsWith(".annntube.mp4")) return false;
+      if (filterBy === "compressed" && !v.path.toLowerCase().endsWith(".annntube.mp4")) return false;
       return true;
     });
     const sorted = [...list];
@@ -281,7 +596,7 @@ export default function App() {
       sorted.sort((a, b) => b.modified - a.modified);
     }
     return sorted;
-  }, [videos, query, sortBy, filterBy]);
+  }, [localWithMeta, query, sortBy, filterBy]);
 
   const continueList = useMemo(
     () => filtered.filter((v) => v.progress > 0 && !v.watched),
