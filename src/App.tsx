@@ -1143,6 +1143,190 @@ export default function App() {
               )}
             </>
           )}
+          {!playing &&
+            view !== "extensions" &&
+            view !== "settings" &&
+            view !== "queue" &&
+            query.trim() &&
+            (hasSearchPlugin ||
+              (hasAnyPlugin &&
+                (query.trim().startsWith("http://") || query.trim().startsWith("https://")))) &&
+            !remoteSearching &&
+            remoteResults.length === 0 &&
+            !remoteError && (
+              <div style={{ marginTop: 14, display: "flex", justifyContent: "center" }}>
+                <button
+                  className="btn accent"
+                  onClick={() => void handleSearchEnter()}
+                >
+                  <SearchIcon size={14} />
+                  <span>
+                    {query.trim().startsWith("http://") || query.trim().startsWith("https://")
+                      ? t("lib.playUrlBtn")
+                      : t("lib.searchOnlineBtn", { q: query.trim() })}
+                  </span>
+                </button>
+              </div>
+            )}
+          {!playing &&
+            view !== "extensions" &&
+            view !== "settings" &&
+            view !== "queue" &&
+            (remoteSearching || remoteError || remoteResults.length > 0) && (
+              <section className="remote-section">
+                <div className="library-toolbar">
+                  <h3 className="section-title">{t("lib.treeTitle")}</h3>
+                  <div className="toolbar-controls">
+                    <button
+                      className={`btn ${kindFilter === "all" ? "accent" : ""}`}
+                      onClick={() => setKindFilter("all")}
+                    >
+                      {t("lib.filterAll")}
+                    </button>
+                    <button
+                      className={`btn ${kindFilter === "video" ? "accent" : ""}`}
+                      onClick={() => setKindFilter("video")}
+                    >
+                      {t("lib.treeLong")}
+                    </button>
+                    <button
+                      className={`btn ${kindFilter === "short" ? "accent" : ""}`}
+                      onClick={() => setKindFilter("short")}
+                    >
+                      {t("lib.treeShorts")}
+                    </button>
+                  </div>
+                </div>
+                {remoteSearching && <div className="empty">...</div>}
+                {remoteError && <div className="empty error">{remoteError}</div>}
+                {!remoteSearching && treeResults.length > 0 && (
+                  <>
+                    {treeVideos.length > 0 && (
+                      <>
+                        <h4 className="rec-sub-title">{t("lib.treeLong")} ({treeVideos.length})</h4>
+                        <div className="grid">
+                          {treeVideos.map((item: UnifiedMediaItem) => (
+                            <RemoteCard
+                              key={`${item.sourceId}:${item.key}`}
+                              title={item.title}
+                              subtitle={`${item.sourceName} · ${item.subtitle}`}
+                              thumbnail={item.thumbnail}
+                              duration={item.duration}
+                              resolving={resolvingUrl === item.key}
+                              canDownload={item.capabilities.canDownload}
+                              customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
+                              onPlay={() =>
+                                item.rawLocal
+                                  ? setPlaying(item.rawLocal)
+                                  : void playRemoteUrl(item.key, item.title)
+                              }
+                              onDownload={() => void downloadRemote(item.key, item.title)}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    {treeShorts.length > 0 && (
+                      <>
+                        <h4 className="rec-sub-title" style={{ marginTop: 20 }}>{t("lib.treeShorts")} ({treeShorts.length})</h4>
+                        <div className="grid shorts-grid">
+                          {treeShorts.map((item: UnifiedMediaItem, idx: number) => (
+                            <RemoteCard
+                              key={`${item.sourceId}:${item.key}`}
+                              title={item.title}
+                              subtitle={item.sourceName}
+                              thumbnail={item.thumbnail}
+                              duration={item.duration}
+                              isShort
+                              resolving={resolvingUrl === item.key}
+                              canDownload={item.capabilities.canDownload}
+                              customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
+                              onPlay={() => setShortsFeed({ mode: "search", index: idx })}
+                              onDownload={() => void downloadRemote(item.key, item.title)}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+          {!playing &&
+            view === "home" &&
+            !query.trim() &&
+            !hasSearchPlugin && (
+              <section className="remote-section">
+                <div className="discover-empty-card">
+                  <PuzzleIcon size={26} />
+                  <h3>{t("lib.expandTitle")}</h3>
+                  <p>
+                    {t("lib.expandDesc")}
+                  </p>
+                  <button
+                    className="btn accent"
+                    onClick={() => setView("extensions")}
+                  >
+                    <PuzzleIcon size={14} />
+                    <span>{t("lib.openMarketplace")}</span>
+                  </button>
+                </div>
+              </section>
+            )}
+          {!playing &&
+            view === "home" &&
+            !query.trim() &&
+            hasSearchPlugin &&
+            (recsLoading || recs.length > 0 ? (
+              <section className="remote-section">
+                <div className="library-toolbar">
+                  <h3 className="section-title">{t("lib.recsTitle")}</h3>
+                  <button
+                    className="ghost-btn"
+                    disabled={recsLoading}
+                    onClick={() => void loadRecommendations()}
+                  >
+                    <RefreshIcon size={14} className={recsLoading ? "spin" : ""} />
+                    <span>{recsLoading ? "..." : t("lib.refreshRecs")}</span>
+                  </button>
+                </div>
+                <div className="grid">
+                  {recs.map((r) => (
+                    <RemoteCard
+                      key={r.webpage_url}
+                      title={r.title}
+                      subtitle={`${r.plugin_name} · ${r.uploader ?? "Video"}`}
+                      thumbnail={r.thumbnail}
+                      duration={r.duration}
+                      resolving={resolvingUrl === r.webpage_url}
+                      canDownload
+                      onPlay={() => void playRemoteUrl(r.webpage_url, r.title)}
+                      onDownload={() => void downloadRemote(r.webpage_url, r.title)}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <section className="remote-section">
+                <div className="discover-empty-card">
+                  <SearchIcon size={28} />
+                  <h3>{t("lib.discoverTitle")}</h3>
+                  <p>
+                    {t("lib.discoverDesc")}
+                  </p>
+                  <button
+                    className="btn accent"
+                    onClick={() => {
+                      searchInputRef.current?.focus();
+                      searchInputRef.current?.select();
+                    }}
+                  >
+                    <SearchIcon size={14} />
+                    <span>{t("lib.searchNow")}</span>
+                  </button>
+                </div>
+              </section>
+            ))}
         </main>
       </div>
 
@@ -1158,52 +1342,79 @@ export default function App() {
           <button
             onClick={async () => {
               const item = ctxMenu.item;
+              const key = item.mediaKey ?? item.path;
               setCtxMenu(null);
               if (item.watched) {
-                await clearProgress(item.path);
+                await clearProgress(key);
               } else {
-                await markWatched(item.path, item.duration);
+                await markWatched(key, item.duration);
               }
               setRefreshKey((k) => k + 1);
             }}
           >
             {ctxMenu.item.watched ? <RotateCcwIcon size={15} /> : <CheckIcon size={15} />}
-            <span>{ctxMenu.item.watched ? "Đánh dấu chưa xem" : "Đánh dấu đã xem"}</span>
+            <span>{ctxMenu.item.watched ? t("ctx.markUnwatched") : t("ctx.markWatched")}</span>
           </button>
           {ctxMenu.item.progress > 0 && !ctxMenu.item.watched && (
             <button
               onClick={async () => {
                 const item = ctxMenu.item;
+                const key = item.mediaKey ?? item.path;
                 setCtxMenu(null);
-                await clearProgress(item.path);
+                await clearProgress(key);
                 setRefreshKey((k) => k + 1);
               }}
             >
               <TrashIcon size={15} />
-              <span>Xoá tiến độ xem</span>
+              <span>{t("ctx.clearProgress")}</span>
             </button>
           )}
-          <button
-            onClick={() => {
-              const path = ctxMenu.item.path;
-              setCtxMenu(null);
-              void revealInFolder(path);
-            }}
-          >
-            <FolderIcon size={15} />
-            <span>Mở thư mục chứa file</span>
-          </button>
-          <button
-            className="ctx-danger"
-            onClick={() => {
-              const item = ctxMenu.item;
-              setCtxMenu(null);
-              void handleDeleteVideo(item);
-            }}
-          >
-            <TrashIcon size={15} />
-            <span>Xoá video (Thùng rác)</span>
-          </button>
+          {ctxMenu.item.sourceId && ctxMenu.item.sourceId !== "local" ? (
+            <button
+              onClick={() => {
+                const item = ctxMenu.item;
+                setCtxMenu(null);
+                void downloadRemote(item.mediaKey ?? item.path, item.name);
+              }}
+            >
+              <DownloadIcon size={15} />
+              <span>{t("ctx.download")}</span>
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={() => {
+                  const item = ctxMenu.item;
+                  setCtxMenu(null);
+                  setImportModal({ editItem: item });
+                }}
+              >
+                <PlusIcon size={15} />
+                <span>{t("ctx.editMeta")}</span>
+              </button>
+              <button
+                onClick={() => {
+                  const path = ctxMenu.item.path;
+                  setCtxMenu(null);
+                  void revealInFolder(path);
+                }}
+              >
+                <FolderIcon size={15} />
+                <span>{t("ctx.reveal")}</span>
+              </button>
+              <button
+                className="ctx-danger"
+                onClick={() => {
+                  const item = ctxMenu.item;
+                  setCtxMenu(null);
+                  void handleDeleteVideo(item);
+                }}
+              >
+                <TrashIcon size={15} />
+                <span>{t("ctx.delete")}</span>
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -1211,10 +1422,24 @@ export default function App() {
         <div className="drop-overlay">
           <div className="drop-card">
             <UploadCloudIcon size={44} />
-            <div className="drop-title">Thả video vào đây</div>
-            <div className="drop-sub">File sẽ được sao chép an toàn vào thư mục thư viện của AnnnTube</div>
+            <div className="drop-title">{t("app.dropTitle")}</div>
+            <div className="drop-sub">{t("app.dropSub")}</div>
           </div>
         </div>
+      )}
+
+      {importModal && (
+        <ImportModal
+          defaultRoot={root}
+          initialPaths={importModal.paths}
+          editItem={importModal.editItem}
+          onClose={() => setImportModal(null)}
+          onCompleted={(msg) => {
+            setImportModal(null);
+            showToast(msg);
+            setRefreshKey((k) => k + 1);
+          }}
+        />
       )}
 
       {toast && <div className="app-toast">{toast}</div>}
@@ -1231,6 +1456,7 @@ function Card({
   onPlay: () => void;
   onMenu: (x: number, y: number) => void;
 }) {
+  const { t } = useI18n();
   const pct = Math.round(item.progress * 100);
   return (
     <div
@@ -1240,7 +1466,7 @@ function Card({
         e.preventDefault();
         onMenu(e.clientX, e.clientY);
       }}
-      title={item.path}
+      title={item.description || item.path}
     >
       <div className="thumb-wrap">
         <Thumb item={item} />
@@ -1250,10 +1476,10 @@ function Card({
         {item.duration > 0 && <span className="dur-badge">{fmtDuration(item.duration)}</span>}
         {item.watched && (
           <span className="watched-badge">
-            <CheckIcon size={11} /> Đã xem
+            <CheckIcon size={11} /> {t("card.watched")}
           </span>
         )}
-        {item.path.endsWith(".annntube.mp4") && <span className="compressed-badge">AV1</span>}
+        {item.path.toLowerCase().endsWith(".annntube.mp4") && <span className="compressed-badge">AV1</span>}
         {item.progress > 0 && !item.watched && (
           <div className="progress-track">
             <div className="progress-fill" style={{ width: `${pct}%` }} />
@@ -1263,7 +1489,9 @@ function Card({
       <div className="card-meta">
         <div className="card-title">{item.name}</div>
         <div className="card-sub">
-          {item.ext.toUpperCase()} · {fmtSize(item.size)} · {fmtDate(item.modified)}
+          {item.sourceId && item.sourceId !== "local"
+            ? `${sourceLabel(item.sourceId)} · ${fmtDate(item.modified)}`
+            : `${item.ext.toUpperCase()} · ${fmtSize(item.size)} · ${fmtDate(item.modified)}`}
           {item.progress > 0 && !item.watched ? ` · xem ${pct}%` : ""}
         </div>
       </div>
