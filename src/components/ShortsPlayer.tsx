@@ -47,8 +47,69 @@ export function ShortsPlayer({
   const audioRef = useRef<HTMLAudioElement>(null);
   const wheelLock = useRef(0);
   const touchY = useRef<number | null>(null);
+  const resolvedCache = useRef<Map<string, { src: string; audioSrc?: string; ts: number }>>(new Map());
+  const inflightCache = useRef<Map<string, Promise<{ src: string; audioSrc?: string }>>>(new Map());
 
   const current = items[safeIndex];
+  const nextItem = items[safeIndex + 1];
+
+  const putCache = (key: string, val: { src: string; audioSrc?: string }) => {
+    const map = resolvedCache.current;
+    map.delete(key);
+    map.set(key, { ...val, ts: Date.now() });
+    while (map.size > 30) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  };
+
+  const getCache = (key: string): { src: string; audioSrc?: string } | undefined => {
+    const entry = resolvedCache.current.get(key);
+    if (!entry) return undefined;
+    // Expire cached remote stream URLs after 30 minutes
+    if (Date.now() - entry.ts > 30 * 60 * 1000) {
+      resolvedCache.current.delete(key);
+      return undefined;
+    }
+    return entry;
+  };
+
+  const resolveMedia = useCallback(async (item: UnifiedMediaItem): Promise<{ src: string; audioSrc?: string }> => {
+    const cached = getCache(item.key);
+    if (cached) return cached;
+    const inflight = inflightCache.current.get(item.key);
+    if (inflight) return inflight;
+
+    const task: Promise<{ src: string; audioSrc?: string }> = (async () => {
+      if (item.sourceId === "local") {
+        const url = await streamUrl(item.key);
+        const res: { src: string; audioSrc?: string } = { src: url };
+        putCache(item.key, res);
+        return res;
+      }
+      const info = await pluginResolve(item.key);
+      const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent);
+      const proxiedAudio = info.audio_url
+        ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent)
+        : undefined;
+      void upsertMediaMeta(
+        info.webpage_url,
+        info.plugin_id,
+        info.title || item.title,
+        info.thumbnail,
+        info.duration,
+      ).catch(() => undefined);
+      const res = { src: proxied, audioSrc: proxiedAudio };
+      putCache(item.key, res);
+      return res;
+    })().finally(() => {
+      inflightCache.current.delete(item.key);
+    });
+
+    inflightCache.current.set(item.key, task);
+    return task;
+  }, []);
 
   const go = useCallback(
     (delta: number) => {
@@ -66,58 +127,58 @@ export function ShortsPlayer({
   useEffect(() => {
     if (!current) return;
     let alive = true;
-    setLoading(true);
-    setErr("");
-    setSrc("");
-    setAudioSrc(undefined);
-    setPaused(false);
-
-    (async () => {
-      try {
-        if (current.sourceId === "local") {
-          const url = await streamUrl(current.key);
+    if (safeIndex >= items.length - 2 && onReachEnd) {
+      onReachEnd();
+    }
+    const cached = getCache(current.key);
+    if (cached) {
+      setSrc(cached.src);
+      setAudioSrc(cached.audioSrc);
+      setLoading(false);
+      setErr("");
+      setPaused(false);
+      void addHistory(current.key).catch(() => undefined);
+    } else {
+      setLoading(true);
+      setErr("");
+      setSrc("");
+      setAudioSrc(undefined);
+      setPaused(false);
+      void resolveMedia(current)
+        .then((res) => {
           if (!alive) return;
-          setSrc(url);
+          setSrc(res.src);
+          setAudioSrc(res.audioSrc);
           void addHistory(current.key).catch(() => undefined);
-        } else {
-          const info = await pluginResolve(current.key);
-          if (!alive) return;
-          const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent);
-          const proxiedAudio = info.audio_url
-            ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent)
-            : undefined;
-          if (!alive) return;
-          setSrc(proxied);
-          setAudioSrc(proxiedAudio);
-          void upsertMediaMeta(
-            info.webpage_url,
-            info.plugin_id,
-            info.title || current.title,
-            info.thumbnail,
-            info.duration,
-          ).catch(() => undefined);
-          void addHistory(info.webpage_url).catch(() => undefined);
-        }
-      } catch (e) {
-        if (alive) setErr(String(e));
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
+        })
+        .catch((e) => {
+          if (alive) setErr(String(e));
+        })
+        .finally(() => {
+          if (alive) setLoading(false);
+        });
+    }
+
+    // Silently prefetch the next Short so swiping down is instantaneous
+    if (nextItem) {
+      void resolveMedia(nextItem).catch(() => undefined);
+    }
 
     return () => {
       alive = false;
     };
-  }, [current]);
+  }, [current, nextItem, resolveMedia]);
 
   useEffect(() => {
     const a = audioRef.current;
     if (a) a.muted = muted;
     if (videoRef.current) videoRef.current.muted = muted;
-  }, [muted]);
+  }, [muted, audioSrc, src]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "ArrowDown" || e.key === "j") {
         e.preventDefault();
         go(1);
@@ -173,15 +234,12 @@ export function ShortsPlayer({
           <ArrowLeftIcon size={16} />
           <span>{t("player.back")}</span>
         </button>
-        <span className="shorts-counter">
-          Short {safeIndex + 1} / {items.length}
-        </span>
       </div>
 
       <div className="shorts-stage">
         <div className="shorts-frame">
           {audioSrc && (
-            <audio ref={audioRef} src={audioSrc} loop preload="auto" style={{ display: "none" }} />
+            <audio ref={audioRef} src={audioSrc} loop muted={muted} preload="auto" style={{ display: "none" }} />
           )}
           {loading ? (
             <div className="shorts-status">{t("shorts.loading")}</div>
