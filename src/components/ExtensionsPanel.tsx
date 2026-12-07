@@ -13,6 +13,7 @@ import {
   uninstallMarketplaceExtension,
 } from "../api";
 import { applyCustomThemeVars, clearCustomThemeVars } from "../theme";
+import { MarkdownView } from "./MarkdownView";
 import type { ExtensionKind, MarketplaceItem, PluginInfo } from "../types";
 import {
   BrandLogo,
@@ -682,7 +683,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                       </div>
                     )}
                     {readmeText ? (
-                      <pre className="ext-markdown-pre">{readmeText}</pre>
+                      <MarkdownView content={readmeText} />
                     ) : (
                       <p className="ext-body-p">{desc}</p>
                     )}
@@ -698,7 +699,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     )}
                   </>
                 ) : detailTab === "changelog" ? (
-                  <pre className="ext-markdown-pre">{changelogText || `v${version}`}</pre>
+                  <MarkdownView content={changelogText || `## v${version}`} />
                 ) : (
                   <ul className="ext-feat-list">
                     <li><CheckIcon size={14} /> <span>{t("ext.featStream")}</span></li>
