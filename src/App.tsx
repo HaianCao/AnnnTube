@@ -1261,33 +1261,38 @@ export default function App() {
             />
           ) : view === "shorts" && !playing ? (
             <div className="shorts-page">
-              <div className="library-toolbar">
-                <h3 className="section-title">{t("lib.shortsLocal")}</h3>
-              </div>
-              {localShorts.length === 0 ? (
-                <div className="empty">
-                  <p>{t("lib.shortsEmptyLocal")}</p>
-                  {!hasSearchPlugin && (
-                    <button className="btn accent" style={{ marginTop: 10 }} onClick={() => setView("extensions")}>
-                      <PuzzleIcon size={14} />
-                      <span>{t("lib.openMarketplace")}</span>
-                    </button>
+              {(localShorts.length > 0 || !hasSearchPlugin) && (
+                <>
+                  <div className="library-toolbar">
+                    <h3 className="section-title">{t("lib.shortsLocal")}</h3>
+                  </div>
+                  {localShorts.length === 0 ? (
+                    <div className="empty">
+                      <p>{t("lib.shortsEmptyLocal")}</p>
+                      <button className="btn accent" style={{ marginTop: 10 }} onClick={() => setView("extensions")}>
+                        <PuzzleIcon size={14} />
+                        <span>{t("lib.openMarketplace")}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid shorts-grid">
+                      {localShorts.map((v, idx) => (
+                        <Card
+                          key={v.path}
+                          item={v}
+                          onPlay={() => setShortsFeed({ mode: "feed", index: idx })}
+                          onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
+                        />
+                      ))}
+                    </div>
                   )}
-                </div>
-              ) : (
-                <div className="grid shorts-grid">
-                  {localShorts.map((v, idx) => (
-                    <Card
-                      key={v.path}
-                      item={v}
-                      onPlay={() => setShortsFeed({ mode: "feed", index: idx })}
-                      onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
-                    />
-                  ))}
-                </div>
+                </>
               )}
               {hasSearchPlugin && (
-                <section className="remote-section">
+                <section
+                  className="remote-section"
+                  style={localShorts.length === 0 ? { marginTop: 0, paddingTop: 0, borderTop: "none" } : undefined}
+                >
                   <div className="library-toolbar">
                     <h3 className="section-title">{t("lib.shortsRecs")}</h3>
                     <button
@@ -1317,44 +1322,83 @@ export default function App() {
                       </button>
                     </div>
                   )}
-                  {!shortRecsLoading && shortRecs.length > 0 && (
-                    <div className="grid shorts-grid">
-                      {shortRecs.map((r, idx) => (
-                        <RemoteCard
-                          key={r.webpage_url}
-                          title={r.title}
-                          subtitle={r.plugin_name}
-                          thumbnail={r.thumbnail}
-                          duration={r.duration}
-                          isShort
-                          resolving={resolvingUrl === r.webpage_url}
-                          canDownload
-                          onPlay={() =>
-                            setShortsFeed({
-                              mode: "feed",
-                              index: localShorts.length + idx,
-                            })
-                          }
-                          onDownload={() => void downloadRemote(r.webpage_url, r.title)}
-                        />
-                      ))}
-                    </div>
-                  )}
+                  {!shortRecsLoading && shortRecs.length > 0 && (() => {
+                    const visibleShortRecs =
+                      shortRecsHasMore && shortRecs.length >= gridCols.short
+                        ? shortRecs.slice(0, Math.floor(shortRecs.length / gridCols.short) * gridCols.short)
+                        : shortRecs;
+                    return (
+                      <>
+                        <div
+                          className="grid shorts-grid"
+                          style={{ gridTemplateColumns: `repeat(${gridCols.short}, minmax(0, 1fr))` }}
+                        >
+                          {visibleShortRecs.map((r, idx) => (
+                            <RemoteCard
+                              key={r.webpage_url}
+                              title={r.title}
+                              subtitle={r.plugin_name}
+                              thumbnail={r.thumbnail}
+                              duration={r.duration}
+                              isShort
+                              resolving={resolvingUrl === r.webpage_url}
+                              canDownload
+                              onPlay={() =>
+                                setShortsFeed({
+                                  mode: "feed",
+                                  index: localShorts.length + idx,
+                                })
+                              }
+                              onDownload={() => void downloadRemote(r.webpage_url, r.title)}
+                            />
+                          ))}
+                        </div>
+                        {shortRecsLoadingMore && (
+                          <div className="load-more-wrap" style={{ marginTop: 20 }}>
+                            <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                              <RefreshIcon size={14} className="spin" />
+                              <span>...</span>
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </section>
               )}
             </div>
+          ) : remoteSearching || remoteError || remoteResults.length > 0 ? (
+            null
           ) : loading ? (
             <div className="empty">{t("lib.scanning")}</div>
           ) : error ? (
             <div className="empty error">Lỗi: {error}</div>
           ) : shown.length === 0 ? (
-            <div className="empty">
-              {view === "continue"
-                ? t("lib.emptyContinue")
-                : view === "history"
-                  ? t("lib.emptyHistory")
-                  : t("lib.emptyAll")}
-            </div>
+            view === "home" && !query.trim() && hasSearchPlugin ? (
+              continueList.length > 0 ? (
+                <section className="continue-row">
+                  <h3>{t("lib.continue")}</h3>
+                  <div className="grid">
+                    {continueList.slice(0, 8).map((v) => (
+                      <Card
+                        key={v.path}
+                        item={v}
+                        onPlay={() => openVideoItem(v)}
+                        onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : null
+            ) : (
+              <div className="empty">
+                {view === "continue"
+                  ? t("lib.emptyContinue")
+                  : view === "history"
+                    ? t("lib.emptyHistory")
+                    : t("lib.emptyAll")}
+              </div>
+            )
           ) : (
             <>
               {view === "home" && continueList.length > 0 && (
@@ -1418,19 +1462,10 @@ export default function App() {
                   />
                 ))}
               </div>
-              {shown.length > visibleLimit && (
-                <div className="load-more-wrap">
-                  <button
-                    className="ghost-btn"
-                    onClick={() => setVisibleLimit((n) => n + 60)}
-                  >
-                    {t("lib.loadMore", { n: shown.length - visibleLimit })}
-                  </button>
-                </div>
-              )}
             </>
           )}
           {!playing &&
+            !shortsFeed &&
             view !== "extensions" &&
             view !== "settings" &&
             view !== "queue" &&
@@ -1456,6 +1491,7 @@ export default function App() {
               </div>
             )}
           {!playing &&
+            !shortsFeed &&
             view !== "extensions" &&
             view !== "settings" &&
             view !== "queue" &&
@@ -1488,58 +1524,153 @@ export default function App() {
                 {remoteError && <div className="empty error">{remoteError}</div>}
                 {!remoteSearching && treeResults.length > 0 && (
                   <>
-                    {treeVideos.length > 0 && (
-                      <>
-                        <h4 className="rec-sub-title">{t("lib.treeLong")} ({treeVideos.length})</h4>
-                        <div className="grid">
-                          {treeVideos.map((item: UnifiedMediaItem) => (
-                            <RemoteCard
-                              key={`${item.sourceId}:${item.key}`}
-                              title={item.title}
-                              subtitle={`${item.sourceName} · ${item.subtitle}`}
-                              thumbnail={item.thumbnail}
-                              duration={item.duration}
-                              resolving={resolvingUrl === item.key}
-                              canDownload={item.capabilities.canDownload}
-                              customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
-                              onPlay={() =>
-                                item.rawLocal
-                                  ? setPlaying(item.rawLocal)
-                                  : void playRemoteUrl(item.key, item.title)
-                              }
-                              onDownload={() => void downloadRemote(item.key, item.title)}
-                            />
-                          ))}
-                        </div>
-                      </>
-                    )}
-                    {treeShorts.length > 0 && (
-                      <>
-                        <h4 className="rec-sub-title" style={{ marginTop: 20 }}>{t("lib.treeShorts")} ({treeShorts.length})</h4>
-                        <div className="grid shorts-grid">
-                          {treeShorts.map((item: UnifiedMediaItem, idx: number) => (
-                            <RemoteCard
-                              key={`${item.sourceId}:${item.key}`}
-                              title={item.title}
-                              subtitle={item.sourceName}
-                              thumbnail={item.thumbnail}
-                              duration={item.duration}
-                              isShort
-                              resolving={resolvingUrl === item.key}
-                              canDownload={item.capabilities.canDownload}
-                              customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
-                              onPlay={() => setShortsFeed({ mode: "search", index: idx })}
-                              onDownload={() => void downloadRemote(item.key, item.title)}
-                            />
-                          ))}
-                        </div>
-                      </>
+                    {(() => {
+                      const renderVideoCard = (item: UnifiedMediaItem) => (
+                        <RemoteCard
+                          key={`${item.sourceId}:${item.key}`}
+                          title={item.title}
+                          subtitle={`${item.sourceName} · ${item.subtitle}`}
+                          thumbnail={item.thumbnail}
+                          duration={item.duration}
+                          resolving={resolvingUrl === item.key}
+                          canDownload={item.capabilities.canDownload}
+                          customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
+                          onPlay={() =>
+                            item.rawLocal
+                              ? setPlaying(item.rawLocal)
+                              : void playRemoteUrl(item.key, item.title)
+                          }
+                          onDownload={() => void downloadRemote(item.key, item.title)}
+                        />
+                      );
+                      const renderShortCard = (item: UnifiedMediaItem, globalIdx: number) => (
+                        <RemoteCard
+                          key={`${item.sourceId}:${item.key}`}
+                          title={item.title}
+                          subtitle={item.sourceName}
+                          thumbnail={item.thumbnail}
+                          duration={item.duration}
+                          isShort
+                          resolving={resolvingUrl === item.key}
+                          canDownload={item.capabilities.canDownload}
+                          customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
+                          onPlay={() => setShortsFeed({ mode: "search", index: globalIdx })}
+                          onDownload={() => void downloadRemote(item.key, item.title)}
+                        />
+                      );
+
+                      if (kindFilter === "video") {
+                        const listV =
+                          remoteHasMore && treeVideos.length >= gridCols.video
+                            ? treeVideos.slice(0, Math.floor(treeVideos.length / gridCols.video) * gridCols.video)
+                            : treeVideos;
+                        return (
+                          <div
+                            className="grid"
+                            style={{ gridTemplateColumns: `repeat(${gridCols.video}, minmax(0, 1fr))` }}
+                          >
+                            {listV.map(renderVideoCard)}
+                          </div>
+                        );
+                      }
+                      if (kindFilter === "short") {
+                        const listS =
+                          remoteHasMore && treeShorts.length >= gridCols.short
+                            ? treeShorts.slice(0, Math.floor(treeShorts.length / gridCols.short) * gridCols.short)
+                            : treeShorts;
+                        return (
+                          <div
+                            className="grid shorts-grid"
+                            style={{ gridTemplateColumns: `repeat(${gridCols.short}, minmax(0, 1fr))` }}
+                          >
+                            {listS.map((it, i) => renderShortCard(it, i))}
+                          </div>
+                        );
+                      }
+
+                      // Responsive YouTube-style interleaved layout:
+                      // 2 full rows of videos (videoCols * 2) -> 1 single full row of Shorts (shortCols) — zero blank holes!
+                      const VIDEOS_PER_BLOCK = gridCols.video * 2;
+                      const SHORTS_PER_SHELF = gridCols.short;
+                      const sections: ReactNode[] = [];
+                      let vCursor = 0;
+                      let sCursor = 0;
+                      let blockIdx = 0;
+                      while (vCursor < treeVideos.length || sCursor < treeShorts.length) {
+                        const remainingV = treeVideos.length - vCursor;
+                        const fullV = Math.floor(remainingV / gridCols.video) * gridCols.video;
+                        const takeV =
+                          remainingV >= VIDEOS_PER_BLOCK
+                            ? VIDEOS_PER_BLOCK
+                            : !remoteHasMore
+                              ? remainingV
+                              : fullV > 0
+                                ? fullV
+                                : sections.length === 0 && treeShorts.length < SHORTS_PER_SHELF
+                                  ? remainingV
+                                  : 0;
+                        const vSlice = takeV > 0 ? treeVideos.slice(vCursor, vCursor + takeV) : [];
+                        if (vSlice.length > 0) {
+                          sections.push(
+                            <div
+                              key={`vblk-${blockIdx}`}
+                              className="grid"
+                              style={{
+                                gridTemplateColumns: `repeat(${gridCols.video}, minmax(0, 1fr))`,
+                                ...(blockIdx > 0 ? { marginTop: 22 } : {}),
+                              }}
+                            >
+                              {vSlice.map(renderVideoCard)}
+                            </div>,
+                          );
+                          vCursor += vSlice.length;
+                        }
+                        const remainingS = treeShorts.length - sCursor;
+                        const takeS =
+                          remainingS >= SHORTS_PER_SHELF
+                            ? SHORTS_PER_SHELF
+                            : !remoteHasMore
+                              ? remainingS
+                              : 0;
+                        const sSlice = takeS > 0 ? treeShorts.slice(sCursor, sCursor + takeS) : [];
+                        if (sSlice.length > 0) {
+                          const baseIdx = sCursor;
+                          sections.push(
+                            <div key={`sblk-${blockIdx}`} style={{ marginTop: 22 }}>
+                              <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <ShortsIcon size={15} />
+                                <span>{t("lib.treeShorts")}</span>
+                              </h4>
+                              <div
+                                className="grid shorts-grid"
+                                style={{ gridTemplateColumns: `repeat(${gridCols.short}, minmax(0, 1fr))` }}
+                              >
+                                {sSlice.map((it, i) => renderShortCard(it, baseIdx + i))}
+                              </div>
+                            </div>,
+                          );
+                          sCursor += sSlice.length;
+                        }
+                        if (vSlice.length === 0 && sSlice.length === 0) break;
+                        blockIdx++;
+                      }
+                      return sections;
+                    })()}
+
+                    {remoteLoadingMore && (
+                      <div className="load-more-wrap" style={{ marginTop: 20 }}>
+                        <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                          <RefreshIcon size={14} className="spin" />
+                          <span>...</span>
+                        </span>
+                      </div>
                     )}
                   </>
                 )}
               </section>
             )}
           {!playing &&
+            !shortsFeed &&
             view === "home" &&
             !query.trim() &&
             !hasSearchPlugin && (
@@ -1561,11 +1692,15 @@ export default function App() {
               </section>
             )}
           {!playing &&
+            !shortsFeed &&
             view === "home" &&
             !query.trim() &&
             hasSearchPlugin &&
             (recsLoading || recs.length > 0 ? (
-              <section className="remote-section">
+              <section
+                className="remote-section"
+                style={shown.length === 0 && continueList.length === 0 ? { marginTop: 0, paddingTop: 0, borderTop: "none" } : undefined}
+              >
                 <div className="library-toolbar">
                   <h3 className="section-title">{t("lib.recsTitle")}</h3>
                   <button
@@ -1577,21 +1712,114 @@ export default function App() {
                     <span>{recsLoading ? "..." : t("lib.refreshRecs")}</span>
                   </button>
                 </div>
-                <div className="grid">
-                  {recs.map((r) => (
-                    <RemoteCard
-                      key={r.webpage_url}
-                      title={r.title}
-                      subtitle={`${r.plugin_name} · ${r.uploader ?? "Video"}`}
-                      thumbnail={r.thumbnail}
-                      duration={r.duration}
-                      resolving={resolvingUrl === r.webpage_url}
-                      canDownload
-                      onPlay={() => void playRemoteUrl(r.webpage_url, r.title)}
-                      onDownload={() => void downloadRemote(r.webpage_url, r.title)}
-                    />
-                  ))}
-                </div>
+                {(() => {
+                  const recVideos = recs.filter((r) => r.media_kind !== "short");
+                  const recShorts = recs.filter((r) => r.media_kind === "short");
+                  const VIDEOS_PER_BLOCK = gridCols.video * 3;
+                  const SHORTS_PER_SHELF = gridCols.short;
+                  const sections: ReactNode[] = [];
+                  let vCursor = 0;
+                  let sCursor = 0;
+                  let blockIdx = 0;
+
+                  while (vCursor < recVideos.length || sCursor < recShorts.length) {
+                    const remainingV = recVideos.length - vCursor;
+                    const fullV = Math.floor(remainingV / gridCols.video) * gridCols.video;
+                    const takeV =
+                      remainingV >= VIDEOS_PER_BLOCK
+                        ? VIDEOS_PER_BLOCK
+                        : !recsHasMore
+                          ? remainingV
+                          : fullV > 0
+                            ? fullV
+                            : sections.length === 0 && recShorts.length < SHORTS_PER_SHELF
+                              ? remainingV
+                              : 0;
+                    const vSlice = takeV > 0 ? recVideos.slice(vCursor, vCursor + takeV) : [];
+                    if (vSlice.length > 0) {
+                      sections.push(
+                        <div
+                          key={`rv-${blockIdx}`}
+                          className="grid"
+                          style={{
+                            gridTemplateColumns: `repeat(${gridCols.video}, minmax(0, 1fr))`,
+                            ...(blockIdx > 0 ? { marginTop: 22 } : {}),
+                          }}
+                        >
+                          {vSlice.map((r) => (
+                            <RemoteCard
+                              key={r.webpage_url}
+                              title={r.title}
+                              subtitle={`${r.plugin_name} · ${r.uploader ?? "Video"}`}
+                              thumbnail={r.thumbnail}
+                              duration={r.duration}
+                              resolving={resolvingUrl === r.webpage_url}
+                              canDownload
+                              onPlay={() => void playRemoteUrl(r.webpage_url, r.title)}
+                              onDownload={() => void downloadRemote(r.webpage_url, r.title)}
+                            />
+                          ))}
+                        </div>,
+                      );
+                      vCursor += vSlice.length;
+                    }
+                    const remainingS = recShorts.length - sCursor;
+                    const takeS =
+                      remainingS >= SHORTS_PER_SHELF
+                        ? SHORTS_PER_SHELF
+                        : !recsHasMore
+                          ? remainingS
+                          : 0;
+                    const sSlice = takeS > 0 ? recShorts.slice(sCursor, sCursor + takeS) : [];
+                    if (sSlice.length > 0) {
+                      const baseIdx = sCursor;
+                      sections.push(
+                        <div key={`rs-${blockIdx}`} style={{ marginTop: 22 }}>
+                          <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <ShortsIcon size={15} />
+                            <span>{t("lib.treeShorts")}</span>
+                          </h4>
+                          <div
+                            className="grid shorts-grid"
+                            style={{ gridTemplateColumns: `repeat(${gridCols.short}, minmax(0, 1fr))` }}
+                          >
+                            {sSlice.map((r, i) => (
+                              <RemoteCard
+                                key={r.webpage_url}
+                                title={r.title}
+                                subtitle={r.plugin_name}
+                                thumbnail={r.thumbnail}
+                                duration={r.duration}
+                                isShort
+                                resolving={resolvingUrl === r.webpage_url}
+                                canDownload
+                                onPlay={() =>
+                                  setShortsFeed({
+                                    mode: "recs",
+                                    index: baseIdx + i,
+                                  })
+                                }
+                                onDownload={() => void downloadRemote(r.webpage_url, r.title)}
+                              />
+                            ))}
+                          </div>
+                        </div>,
+                      );
+                      sCursor += sSlice.length;
+                    }
+                    if (vSlice.length === 0 && sSlice.length === 0) break;
+                    blockIdx++;
+                  }
+                  return sections;
+                })()}
+                {recsLoadingMore && (
+                  <div className="load-more-wrap" style={{ marginTop: 20 }}>
+                    <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                      <RefreshIcon size={14} className="spin" />
+                      <span>...</span>
+                    </span>
+                  </div>
+                )}
               </section>
             ) : (
               <section className="remote-section">
