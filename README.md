@@ -26,8 +26,11 @@
 
 - **Quản lý thư viện & Nhập video an toàn**
   - Quét thư mục đa luồng, tự động tạo và lưu đệm ảnh thu nhỏ (thumbnail).
-  - Hỗ trợ chọn nhiều tệp hoặc kéo-thả trực tiếp vào ứng dụng để sao chép vào thư viện.
-  - Tìm kiếm nhanh, sắp xếp tự nhiên theo tập, lọc theo trạng thái (*Chưa xem*, *Đã nén AV1*), theo dõi *Tiếp tục xem* và *Lịch sử xem*.
+  - Chọn hoặc kéo-thả video (kèm phụ đề `.srt`/`.vtt`) để sao chép vào thư viện, tự đặt **Tiêu đề**, **Mô tả**, **Tags** phục vụ tìm kiếm.
+  - Cây tìm kiếm cân bằng giữa **Trong máy** và các **Plugin**, gợi ý từ khóa tự động, tách riêng **Video dài** và **Shorts** (lướt dọc liên tục).
+- **Chợ Extensions kiểu VS Code & Kiến trúc Gói mở rộng**
+  - Quản lý nguồn phát, giao diện (`theme`) và gói ngôn ngữ (`language`) qua Chợ Extensions 2 cột (`Details · Features · Changelog`) kết nối với kho Registry mở (`annntube-extensions`).
+  - Hỗ trợ phát trực tiếp lên tới **1080p** (kèm `✨ Nét` GPU), nguồn chỉ có âm thanh (SoundCloud), liên kết phiên đăng nhập trình duyệt riêng cho từng nền tảng (Facebook, TikTok, Bilibili, YouTube...), tự cài ngầm engine khi cần.
 - **Tăng nét hình ảnh theo thời gian thực (`✨ Nét` — không tốn thêm ổ cứng)**
   - **Nhẹ / Mạnh**: Xử lý trực tiếp trên GPU qua WebGL2 (khử nhiễu, làm nét thích ứng, khử răng cưa và cân chỉnh màu sắc).
   - **Siêu nét**: Upscale bằng mạng nơ-ron Anime4K trên WebGPU; tự động chuyển về WebGL2 hoặc CSS filter nếu GPU/driver không hỗ trợ WebGPU.
@@ -37,8 +40,8 @@
 - **Nén lưu trữ AV1 đa phần cứng**
   - Tự động phát hiện bộ mã hóa tối ưu trên máy: **NVIDIA NVENC** (`av1_nvenc`), **AMD AMF** (`av1_amf`), **Intel QSV** (`av1_qsv`), **Direct3D 12** (`av1_d3d12va`) hoặc dự phòng bằng **CPU** (`libsvtav1` / `libaom-av1`).
   - Chia đoạn xử lý hỗ trợ **Tạm dừng / Tiếp tục** và tự khôi phục khi tắt ứng dụng giữa chừng; tệp gốc được đưa vào Thùng rác để có thể khôi phục khi cần.
-- **Giao diện & Quản lý dung lượng**
-  - Hỗ trợ 5 giao diện (3 Dark, 2 Light), thanh điều hướng đóng/mở linh hoạt, co giãn responsive tới kích thước cửa sổ nhỏ (`340×480`).
+- **Giao diện, Đa ngôn ngữ & Quản lý dung lượng**
+  - Hỗ trợ 5 giao diện gốc (3 Dark, 2 Light) cộng thêm **Theme Extension** cài từ Chợ Extensions, **Đa ngôn ngữ (`Tiếng Việt` / `English` + gói ngôn ngữ cộng đồng)** đổi tức thì, co giãn responsive tới kích thước cửa sổ nhỏ (`340×480`).
   - Mục **Cài đặt** tích hợp thống kê dung lượng, dọn cache thumbnail, dọn tệp tạm và xóa nhanh các video dung lượng lớn.
 
 ---
@@ -85,17 +88,22 @@ AnnnTube/
 │   ├── theme.ts                # Hệ thống 5 Theme Mode (Dark / Light)
 │   ├── webglCas.ts             # Bộ lọc WebGL2 thời gian thực
 │   ├── webgpuAnime4k.ts        # Bộ lọc WebGPU Anime4K (tải theo nhu cầu)
+│   ├── media/adapter.ts        # Chuẩn hóa MediaItem & Cây tìm kiếm cân bằng
 │   └── components/
-│       ├── Player.tsx          # Trình phát video, preview, OSD & phím tắt
+│       ├── Player.tsx          # Trình phát video, phụ đề CC, tập tiếp theo, phím tắt
+│       ├── ShortsPlayer.tsx    # Trình phát Shorts dọc lướt liên tục
+│       ├── ImportModal.tsx     # Nhập video kèm tiêu đề, mô tả, tags & phụ đề
+│       ├── ExtensionsPanel.tsx # Quản lý Plugin đa nguồn & engine yt-dlp
 │       ├── QueuePanel.tsx      # Hàng đợi nén AV1 (Tạm dừng / Tiếp tục / Hủy)
 │       ├── SettingsPanel.tsx   # Cài đặt & quản lý dung lượng
 │       └── Icons.tsx           # Bộ biểu tượng SVG
 ├── src-tauri/src/              # Backend (Rust + Tauri v2 + SQLite)
 │   ├── lib.rs                  # Khởi tạo ứng dụng & đăng ký command
-│   ├── db.rs                   # Lưu trữ SQLite (tiến độ, lịch sử, cài đặt, tác vụ)
-│   ├── server.rs               # HTTP Range server nội bộ phục vụ phát video
-│   ├── scanner.rs              # Quét thư viện đa luồng, thumbnail & thống kê
+│   ├── db.rs                   # SQLite (tiến độ, lịch sử, metadata, cài đặt, tác vụ)
+│   ├── server.rs               # HTTP Range server nội bộ, proxy CORS & phụ đề /sub
+│   ├── scanner.rs              # Quét thư viện đa luồng, thumbnail & nhập tệp
 │   ├── compress.rs             # Nén AV1 đa phần cứng hỗ trợ tạm dừng/khôi phục
+│   ├── plugins/                # Hệ thống Plugin Adapter đa nguồn (Local, YT, FB, TT, Bili)
 │   └── utils.rs                # Định vị FFmpeg & thực thi tiến trình nền
 └── .github/workflows/          # CI đa nền tảng & đóng gói Release (Win/Mac/Linux)
 ```

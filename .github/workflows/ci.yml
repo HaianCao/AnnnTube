@@ -18,6 +18,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
+      - run: npm test
       - run: npm run build
 
   rust-lint:
@@ -36,7 +37,7 @@ jobs:
       - name: Prepare dummy dist for Tauri embed
         run: mkdir -p dist && touch dist/index.html
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   cross-platform:
     name: Test & Build (${{ matrix.os }})
