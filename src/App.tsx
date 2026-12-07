@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -135,7 +135,7 @@ export default function App() {
   const [filterBy, setFilterBy] = useState<FilterBy>("all");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
   const [playing, setPlaying] = useState<VideoItem | null>(null);
-  const [shortsFeed, setShortsFeed] = useState<{ mode: "feed" | "search" | "single"; custom?: UnifiedMediaItem[]; index: number } | null>(null);
+  const [shortsFeed, setShortsFeed] = useState<{ mode: "feed" | "search" | "recs" | "single"; custom?: UnifiedMediaItem[]; index: number } | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [remoteMedia, setRemoteMedia] = useState<RemoteMediaMeta[]>([]);
   const [draggingOver, setDraggingOver] = useState(false);
@@ -144,20 +144,64 @@ export default function App() {
   const [visibleLimit, setVisibleLimit] = useState(60);
   const toastTimer = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const searchReqRef = useRef(0);
   const resolveReqRef = useRef(0);
   const [refreshKey, setRefreshKey] = useState(0);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [remoteResults, setRemoteResults] = useState<RemoteVideoItem[]>([]);
   const [remoteSearching, setRemoteSearching] = useState(false);
+  const [remoteLoadingMore, setRemoteLoadingMore] = useState(false);
+  const [remoteHasMore, setRemoteHasMore] = useState(false);
   const [remoteError, setRemoteError] = useState("");
+  const remoteQueryRef = useRef("");
+  const remoteOffsetRef = useRef(0);
+  const remoteBusyRef = useRef(false);
+  const remoteHasMoreRef = useRef(false);
+  const remoteUrlsRef = useRef<Set<string>>(new Set());
+  const remoteEmptyStreak = useRef(0);
   const [resolvingUrl, setResolvingUrl] = useState("");
   const [activeDownload, setActiveDownload] = useState<DownloadEvent | null>(null);
   const [kindFilter, setKindFilter] = useState<"all" | MediaKind>("all");
   const [recs, setRecs] = useState<RemoteVideoItem[]>([]);
   const [recsLoading, setRecsLoading] = useState(false);
+  const [recsLoadingMore, setRecsLoadingMore] = useState(false);
+  const [recsHasMore, setRecsHasMore] = useState(false);
+  const recsOffsetRef = useRef(0);
+  const recsBusyRef = useRef(false);
+  const recsHasMoreRef = useRef(false);
+  const recsUrlsRef = useRef<Set<string>>(new Set());
   const [shortRecs, setShortRecs] = useState<RemoteVideoItem[]>([]);
   const [shortRecsLoading, setShortRecsLoading] = useState(false);
+  const [shortRecsLoadingMore, setShortRecsLoadingMore] = useState(false);
+  const [shortRecsHasMore, setShortRecsHasMore] = useState(false);
+  const shortRecsOffsetRef = useRef(0);
+  const shortRecsBusyRef = useRef(false);
+  const shortRecsHasMoreRef = useRef(false);
+  const shortRecsUrlsRef = useRef<Set<string>>(new Set());
+  const shortRecsEmptyStreak = useRef(0);
+  const checkAutoLoadRef = useRef<() => void>(() => {});
+  const [gridCols, setGridCols] = useState<{ video: number; short: number }>({ video: 4, short: 5 });
+
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const calc = () => {
+      const style = window.getComputedStyle(el);
+      const pad = parseFloat(style.paddingLeft || "24") + parseFloat(style.paddingRight || "24");
+      const inner = Math.max(240, el.clientWidth - pad);
+      const gap = window.innerWidth <= 720 ? 14 : 18;
+      const vMin = window.innerWidth <= 500 ? inner : window.innerWidth <= 720 ? 170 : 252;
+      const sMin = 150;
+      const vCols = Math.max(1, Math.floor((inner + gap) / (vMin + gap)));
+      const sCols = Math.max(2, Math.floor((inner + gap) / (sMin + gap)));
+      setGridCols((prev) => (prev.video === vCols && prev.short === sCols ? prev : { video: vCols, short: sCols }));
+    };
+    calc();
+    const ro = new ResizeObserver(calc);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [searchFocused, setSearchFocused] = useState(false);
   const [importModal, setImportModal] = useState<{ paths?: string[]; editItem?: VideoItem | null } | null>(null);
 
@@ -231,42 +275,132 @@ export default function App() {
     }
   };
 
-  const loadRecommendations = async () => {
+  const recsEmptyStreak = useRef(0);
+
+  const loadRecommendations = async (append = false) => {
     if (!hasSearchPlugin) {
-      setRecs([]);
+      if (!append) {
+        setRecs([]);
+        recsUrlsRef.current.clear();
+        recsHasMoreRef.current = false;
+        setRecsHasMore(false);
+      }
       return;
     }
-    setRecsLoading(true);
+    if (recsBusyRef.current) return;
+    if (append && !recsHasMoreRef.current) return;
+    recsBusyRef.current = true;
+    if (append) {
+      setRecsLoadingMore(true);
+    } else {
+      setRecsLoading(true);
+      recsOffsetRef.current = 0;
+      recsUrlsRef.current.clear();
+      recsHasMoreRef.current = false;
+      setRecsHasMore(false);
+      recsEmptyStreak.current = 0;
+    }
     try {
-      const list = await pluginRecommendations(12, "video");
-      setRecs(list);
+      const nextOff = append ? recsOffsetRef.current : 0;
+      const vidQuota = Math.max(9, Math.min(18, gridCols.video * 3));
+      const list = await pluginRecommendations(vidQuota, "all", nextOff);
+      if (append) {
+        const fresh = list.filter((x) => !recsUrlsRef.current.has(x.webpage_url));
+        for (const item of fresh) recsUrlsRef.current.add(item.webpage_url);
+        if (fresh.length > 0) {
+          setRecs((prev) => [...prev, ...fresh]);
+          recsEmptyStreak.current = 0;
+        } else {
+          recsEmptyStreak.current += 1;
+          if (recsEmptyStreak.current >= 3) {
+            recsHasMoreRef.current = false;
+            setRecsHasMore(false);
+          }
+        }
+        recsOffsetRef.current = nextOff + 6;
+      } else {
+        recsUrlsRef.current = new Set(list.map((x) => x.webpage_url));
+        setRecs(list);
+        recsOffsetRef.current = 6;
+        const more = list.length > 0;
+        recsHasMoreRef.current = more;
+        setRecsHasMore(more);
+      }
     } catch {
-      /* ignore silent feed failure */
+      if (append) {
+        recsEmptyStreak.current += 1;
+        if (recsEmptyStreak.current >= 3) {
+          recsHasMoreRef.current = false;
+          setRecsHasMore(false);
+        }
+      }
     } finally {
-      setRecsLoading(false);
+      recsBusyRef.current = false;
+      if (append) setRecsLoadingMore(false);
+      else setRecsLoading(false);
     }
   };
 
   const loadShortRecommendations = async (append = false) => {
     if (!hasSearchPlugin) {
-      if (!append) setShortRecs([]);
+      if (!append) {
+        setShortRecs([]);
+        shortRecsUrlsRef.current.clear();
+        shortRecsHasMoreRef.current = false;
+        setShortRecsHasMore(false);
+      }
       return;
     }
-    setShortRecsLoading(true);
+    if (shortRecsBusyRef.current) return;
+    if (append && !shortRecsHasMoreRef.current) return;
+    shortRecsBusyRef.current = true;
+    if (append) {
+      setShortRecsLoadingMore(true);
+    } else {
+      setShortRecsLoading(true);
+      shortRecsOffsetRef.current = 0;
+      shortRecsUrlsRef.current.clear();
+      shortRecsHasMoreRef.current = false;
+      setShortRecsHasMore(false);
+      shortRecsEmptyStreak.current = 0;
+    }
     try {
-      const list = await pluginRecommendations(12, "short");
+      const nextOff = append ? shortRecsOffsetRef.current : 0;
+      const list = await pluginRecommendations(15, "short", nextOff);
       if (append) {
-        setShortRecs((prev) => {
-          const seen = new Set(prev.map((x) => x.webpage_url));
-          return [...prev, ...list.filter((x) => !seen.has(x.webpage_url))];
-        });
+        const fresh = list.filter((x) => !shortRecsUrlsRef.current.has(x.webpage_url));
+        for (const item of fresh) shortRecsUrlsRef.current.add(item.webpage_url);
+        if (fresh.length > 0) {
+          setShortRecs((prev) => [...prev, ...fresh]);
+          shortRecsEmptyStreak.current = 0;
+        } else {
+          shortRecsEmptyStreak.current += 1;
+          if (shortRecsEmptyStreak.current >= 3) {
+            shortRecsHasMoreRef.current = false;
+            setShortRecsHasMore(false);
+          }
+        }
+        shortRecsOffsetRef.current = nextOff + 6;
       } else {
+        shortRecsUrlsRef.current = new Set(list.map((x) => x.webpage_url));
         setShortRecs(list);
+        shortRecsOffsetRef.current = 6;
+        const more = list.length > 0;
+        shortRecsHasMoreRef.current = more;
+        setShortRecsHasMore(more);
       }
     } catch {
-      /* ignore silent feed failure */
+      if (append) {
+        shortRecsEmptyStreak.current += 1;
+        if (shortRecsEmptyStreak.current >= 3) {
+          shortRecsHasMoreRef.current = false;
+          setShortRecsHasMore(false);
+        }
+      }
     } finally {
-      setShortRecsLoading(false);
+      shortRecsBusyRef.current = false;
+      if (append) setShortRecsLoadingMore(false);
+      else setShortRecsLoading(false);
     }
   };
 
@@ -381,22 +515,84 @@ export default function App() {
     }
     if (!hasSearchPlugin) return;
     const reqId = ++searchReqRef.current;
+    remoteQueryRef.current = q;
+    remoteBusyRef.current = true;
+    remoteOffsetRef.current = 0;
+    remoteUrlsRef.current.clear();
+    remoteHasMoreRef.current = false;
+    remoteEmptyStreak.current = 0;
     setRemoteSearching(true);
+    setRemoteLoadingMore(false);
+    setRemoteHasMore(false);
     setRemoteError("");
     try {
-      const res = await pluginSearch(q, 12);
+      const res = await pluginSearch(q, 16, 0);
       if (reqId !== searchReqRef.current) return;
+      remoteUrlsRef.current = new Set(res.map((x) => x.webpage_url));
       setRemoteResults(res);
+      remoteOffsetRef.current = 16;
+      const more = res.length >= 4;
+      remoteHasMoreRef.current = more;
+      setRemoteHasMore(more);
     } catch (e) {
       if (reqId !== searchReqRef.current) return;
       setRemoteError(String(e));
       setRemoteResults([]);
     } finally {
       if (reqId === searchReqRef.current) {
+        remoteBusyRef.current = false;
         setRemoteSearching(false);
       }
     }
   };
+
+  const loadMoreRemoteSearch = async () => {
+    const q = remoteQueryRef.current.trim();
+    if (!q || !hasSearchPlugin || remoteBusyRef.current || !remoteHasMoreRef.current) return;
+    if (remoteOffsetRef.current >= 400) {
+      remoteHasMoreRef.current = false;
+      setRemoteHasMore(false);
+      return;
+    }
+    const reqId = searchReqRef.current;
+    const nextOff = remoteOffsetRef.current;
+    remoteBusyRef.current = true;
+    setRemoteLoadingMore(true);
+    try {
+      const more = await pluginSearch(q, 12, nextOff);
+      if (reqId !== searchReqRef.current) return;
+      const fresh = more.filter((x) => !remoteUrlsRef.current.has(x.webpage_url));
+      for (const item of fresh) remoteUrlsRef.current.add(item.webpage_url);
+      if (fresh.length > 0) {
+        setRemoteResults((prev) => [...prev, ...fresh]);
+        remoteEmptyStreak.current = 0;
+      } else {
+        remoteEmptyStreak.current += 1;
+        if (remoteEmptyStreak.current >= 2 || more.length === 0) {
+          remoteHasMoreRef.current = false;
+          setRemoteHasMore(false);
+        }
+      }
+      remoteOffsetRef.current = nextOff + 12;
+    } catch {
+      remoteEmptyStreak.current += 1;
+      if (remoteEmptyStreak.current >= 2) {
+        remoteHasMoreRef.current = false;
+        setRemoteHasMore(false);
+      }
+    } finally {
+      if (reqId === searchReqRef.current) {
+        remoteBusyRef.current = false;
+        setRemoteLoadingMore(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (playing || shortsFeed) {
+      mainRef.current?.scrollTo({ top: 0 });
+    }
+  }, [playing, shortsFeed]);
 
   useEffect(() => {
     setVisibleLimit(60);
@@ -606,6 +802,10 @@ export default function App() {
     () => filtered.filter((v) => !(v.duration > 0 && v.duration <= 62)),
     [filtered],
   );
+  const recShortsUnified = useMemo<UnifiedMediaItem[]>(
+    () => recs.filter((r) => r.media_kind === "short").map(fromRemoteSearch),
+    [recs],
+  );
   const allShortsFeed = useMemo<UnifiedMediaItem[]>(
     () => [...localShorts.map(fromLocalVideo), ...shortRecs.map(fromRemoteSearch)],
     [localShorts, shortRecs],
@@ -668,6 +868,69 @@ export default function App() {
         : view === "shorts"
           ? localShorts
           : localLongVideos;
+
+  checkAutoLoadRef.current = () => {
+    const el = mainRef.current;
+    if (!el || playing || shortsFeed) return;
+    if (view === "extensions" || view === "settings" || view === "queue") return;
+    const distToBottom = el.scrollHeight - (el.scrollTop + el.clientHeight);
+    if (distToBottom > 1100) return;
+
+    // 1) Active online search results
+    if (remoteResults.length > 0 && !remoteSearching && remoteHasMoreRef.current && !remoteBusyRef.current) {
+      void loadMoreRemoteSearch();
+      return;
+    }
+    // 2) Shorts tab online feed
+    if (view === "shorts" && hasSearchPlugin && shortRecs.length > 0 && shortRecsHasMoreRef.current && !shortRecsBusyRef.current) {
+      void loadShortRecommendations(true);
+      return;
+    }
+    // 3) Home Multi-Source Recommendations
+    if (view === "home" && !query.trim() && hasSearchPlugin && recs.length > 0 && recsHasMoreRef.current && !recsBusyRef.current) {
+      void loadRecommendations(true);
+      return;
+    }
+    // 4) Local library pagination
+    if (shown.length > visibleLimit) {
+      setVisibleLimit((n) => n + 60);
+    }
+  };
+
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const onScroll = () => checkAutoLoadRef.current();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => checkAutoLoadRef.current());
+    return () => window.cancelAnimationFrame(id);
+  }, [
+    view,
+    playing,
+    shortsFeed,
+    query,
+    kindFilter,
+    recs.length,
+    recsLoading,
+    recsLoadingMore,
+    recsHasMore,
+    shortRecs.length,
+    shortRecsLoading,
+    shortRecsLoadingMore,
+    shortRecsHasMore,
+    remoteResults.length,
+    remoteSearching,
+    remoteLoadingMore,
+    remoteHasMore,
+    shown.length,
+    visibleLimit,
+    gridCols.video,
+    gridCols.short,
+  ]);
 
   const pickVideos = () => {
     setImportModal({ paths: [] });
@@ -735,7 +998,16 @@ export default function App() {
               setQuery(v);
               setSearchFocused(true);
               if (!v.trim()) {
+                searchReqRef.current += 1;
+                remoteQueryRef.current = "";
+                remoteOffsetRef.current = 0;
+                remoteBusyRef.current = false;
+                remoteHasMoreRef.current = false;
+                remoteUrlsRef.current.clear();
                 setRemoteResults([]);
+                setRemoteHasMore(false);
+                setRemoteSearching(false);
+                setRemoteLoadingMore(false);
                 setRemoteError("");
               }
             }}
@@ -772,8 +1044,17 @@ export default function App() {
             <button
               className="search-clear"
               onClick={() => {
+                searchReqRef.current += 1;
+                remoteQueryRef.current = "";
+                remoteOffsetRef.current = 0;
+                remoteBusyRef.current = false;
+                remoteHasMoreRef.current = false;
+                remoteUrlsRef.current.clear();
                 setQuery("");
                 setRemoteResults([]);
+                setRemoteHasMore(false);
+                setRemoteSearching(false);
+                setRemoteLoadingMore(false);
                 setRemoteError("");
               }}
               title={t("topbar.clearSearch")}
@@ -899,7 +1180,7 @@ export default function App() {
           </div>
         </aside>
 
-        <main className="main">
+        <main ref={mainRef} className="main">
           {ffmpegMissing && (
             <div className="warn-banner">
               <span>{t("app.ffmpegMissing")}</span>
@@ -919,7 +1200,9 @@ export default function App() {
                   ? allShortsFeed
                   : shortsFeed.mode === "search"
                     ? treeShorts
-                    : (shortsFeed.custom ?? [])
+                    : shortsFeed.mode === "recs"
+                      ? recShortsUnified
+                      : (shortsFeed.custom ?? [])
               }
               initialIndex={shortsFeed.index}
               onClose={() => {
@@ -928,8 +1211,12 @@ export default function App() {
               }}
               onDownload={(u, t) => void downloadRemote(u, t)}
               onReachEnd={() => {
-                if (shortsFeed.mode === "feed" && hasSearchPlugin && !shortRecsLoading) {
+                if (shortsFeed.mode === "feed" && hasSearchPlugin && !shortRecsLoading && !shortRecsLoadingMore) {
                   void loadShortRecommendations(true);
+                } else if (shortsFeed.mode === "recs" && hasSearchPlugin && !recsLoading && !recsLoadingMore) {
+                  void loadRecommendations(true);
+                } else if (shortsFeed.mode === "search" && hasSearchPlugin && !remoteSearching && !remoteLoadingMore) {
+                  void loadMoreRemoteSearch();
                 }
               }}
             />
