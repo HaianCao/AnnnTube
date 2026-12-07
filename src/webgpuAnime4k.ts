@@ -90,9 +90,10 @@ export class WebGPUAnime4KRenderer {
 
     const srcW = video.videoWidth;
     const srcH = video.videoHeight;
-    const scale = Math.min(2, Math.max(1.5, 1920 / srcW));
-    const targetW = Math.min(1920, Math.round(srcW * scale));
-    const targetH = Math.min(1080, Math.round(srcH * scale));
+    // Uniform scale capped by 1920x1080 so non-16:9 (ultrawide/vertical) videos never stretch!
+    const scale = Math.max(1, Math.min(2, 1920 / srcW, 1080 / srcH));
+    const targetW = Math.max(1, Math.round(srcW * scale));
+    const targetH = Math.max(1, Math.round(srcH * scale));
     canvas.width = targetW;
     canvas.height = targetH;
 
