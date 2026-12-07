@@ -121,6 +121,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         ctx: &PluginContext<'_>,
         query: &str,
         limit: u32,
+        offset: u32,
     ) -> Result<Vec<RemoteVideoItem>, String> {
         let Some(prefix) = &self.manifest.search_prefix else {
             return Ok(Vec::new());
@@ -135,6 +136,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             prefix,
             query,
             limit,
+            offset,
             short_only,
         )
     }

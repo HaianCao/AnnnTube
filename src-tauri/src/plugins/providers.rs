@@ -14,15 +14,22 @@ pub fn ytdlp_search(
     prefix: &str,
     query: &str,
     limit: u32,
+    offset: u32,
     short_only: bool,
 ) -> Result<Vec<RemoteVideoItem>, String> {
+    let start = offset.saturating_add(1);
+    let end = offset.saturating_add(limit);
     let mut cmd = silent_cmd(&ctx.ytdlp_bin);
     cmd.args([
         "--dump-json",
         "--flat-playlist",
         "--no-warnings",
         "--ignore-errors",
-        &format!("{prefix}{limit}:{query}"),
+        "--playlist-start",
+        &start.to_string(),
+        "--playlist-end",
+        &end.to_string(),
+        &format!("{prefix}{end}:{query}"),
     ]);
     apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
     let out = run_output_with_timeout(cmd, Duration::from_secs(20))
@@ -64,6 +71,16 @@ pub fn ytdlp_search(
         else {
             continue;
         };
+        let ie_key = v["ie_key"].as_str().unwrap_or("");
+        let lower_url = webpage_url.to_lowercase();
+        if ie_key.eq_ignore_ascii_case("YoutubeTab")
+            || lower_url.contains("/channel/")
+            || lower_url.contains("/playlist?")
+            || lower_url.contains("/@")
+            || lower_url.contains("/user/")
+        {
+            continue;
+        }
         let thumbnail = v["thumbnail"]
             .as_str()
             .map(String::from)

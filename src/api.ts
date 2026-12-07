@@ -113,10 +113,13 @@ export const uninstallMarketplaceExtension = (id: string) =>
 export const getEngineStatus = () => invoke<EngineStatus>("plugin_engine_status");
 export const installYtdlpEngine = () => invoke<EngineStatus>("install_ytdlp_engine");
 export const updateYtdlpEngine = () => invoke<EngineStatus>("update_ytdlp_engine");
-export const pluginSearch = (query: string, limit = 12) =>
-  invoke<RemoteVideoItem[]>("plugin_search", { query, limit });
-export const pluginRecommendations = (limit = 12, kind: "all" | "video" | "short" = "all") =>
-  invoke<RemoteVideoItem[]>("plugin_recommendations", { limit, kind });
+export const pluginSearch = (query: string, limit = 18, offset = 0) =>
+  invoke<RemoteVideoItem[]>("plugin_search", { query, limit, offset });
+export const pluginRecommendations = (
+  limit = 12,
+  kind: "all" | "video" | "short" = "all",
+  offset = 0,
+) => invoke<RemoteVideoItem[]>("plugin_recommendations", { limit, kind, offset });
 export const pluginResolve = (url: string) =>
   invoke<RemoteStreamInfo>("plugin_resolve", { url });
 export const pluginDownload = (url: string, destDir: string, title?: string) =>
