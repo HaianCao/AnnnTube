@@ -1,13 +1,11 @@
 use crate::compress::is_compress_running;
 use crate::db::{db_path, DbState};
-use crate::utils::{
-    check_ffmpeg_available, ffmpeg_path, ffprobe_path, recycle_delete, run_output, silent_cmd, EXTS,
-};
+use crate::platform::{self, MediaFile};
+use crate::utils::EXTS;
 use rusqlite::params;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, State};
 
@@ -23,6 +21,73 @@ pub struct VideoItem {
     pub subtitle_path: Option<String>,
     pub progress: f64,
     pub watched: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+}
+
+type ProbeCache = HashMap<String, (u64, i64, platform::MediaInfo)>;
+
+/// Probe results from earlier scans, keyed by path and valid while size and mtime match.
+fn load_probe_cache(conn: &rusqlite::Connection) -> ProbeCache {
+    let mut m = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT path, size, modified, info FROM probe_cache") {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        }) {
+            for (path, size, modified, info) in rows.flatten() {
+                if let Ok(info) = serde_json::from_str(&info) {
+                    m.insert(path, (size.max(0) as u64, modified, info));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Stores the scan's probe results and forgets files that are no longer in the library.
+fn save_probe_cache(
+    conn: &rusqlite::Connection,
+    root: &Path,
+    items: &[VideoItem],
+    fresh: &ProbeCache,
+) {
+    let Ok(tx) = conn.unchecked_transaction() else {
+        return;
+    };
+    for (path, (size, modified, info)) in fresh {
+        if let Ok(json) = serde_json::to_string(info) {
+            let _ = tx.execute(
+                "INSERT OR REPLACE INTO probe_cache(path,size,modified,info) VALUES(?1,?2,?3,?4)",
+                params![path, *size as i64, modified, json],
+            );
+        }
+    }
+    let present: std::collections::HashSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
+    let root_key = root.to_string_lossy().to_string();
+    if let Ok(mut stmt) = tx.prepare("SELECT path FROM probe_cache") {
+        let stale: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map(|rows| rows.flatten().collect::<Vec<_>>())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| {
+                !present.contains(p.as_str())
+                    && (p.starts_with(&root_key) || !Path::new(p).exists())
+            })
+            .collect();
+        drop(stmt);
+        for p in stale {
+            let _ = tx.execute("DELETE FROM probe_cache WHERE path=?1", params![p]);
+        }
+    }
+    let _ = tx.commit();
 }
 
 #[derive(Serialize)]
@@ -36,25 +101,10 @@ pub struct StorageStats {
     pub db_bytes: u64,
 }
 
-#[tauri::command]
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
 pub fn check_ffmpeg() -> bool {
-    check_ffmpeg_available()
-}
-
-pub fn probe_duration(path: &Path) -> f64 {
-    let mut c = silent_cmd(ffprobe_path());
-    c.args([
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-    ])
-    .arg(path);
-    run_output(c)
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .unwrap_or(0.0)
+    platform::capabilities().media_tools
 }
 
 fn hash_path_hex(p: &Path) -> String {
@@ -64,6 +114,12 @@ fn hash_path_hex(p: &Path) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("{hash:016x}")
+}
+
+/// File name of a video's thumbnail. The width is part of the name so thumbnails
+/// made at another size (older versions saved full-size frames) are made again.
+pub(crate) fn thumb_file_name(video: &Path) -> String {
+    format!("{}-w{}.jpg", hash_path_hex(video), platform::THUMB_WIDTH)
 }
 
 fn make_thumbnail(video: &Path, dur: f64, app_data: &Path) -> Option<String> {
@@ -76,8 +132,8 @@ fn make_thumbnail(video: &Path, dur: f64, app_data: &Path) -> Option<String> {
                 .unwrap_or(0)
         })
         .unwrap_or(0);
-    let name = format!("{}.jpg", hash_path_hex(video));
-    let out = app_data.join("thumbs").join(name);
+    let thumbs = app_data.join("thumbs");
+    let out = thumbs.join(thumb_file_name(video));
     if let Ok(meta) = std::fs::metadata(&out) {
         if meta
             .modified()
@@ -90,47 +146,15 @@ fn make_thumbnail(video: &Path, dur: f64, app_data: &Path) -> Option<String> {
             return Some(out.to_string_lossy().to_string());
         }
     }
-    let _ = std::fs::create_dir_all(out.parent()?);
-    let frac = if dur > 0.0 { 0.25 } else { 0.0 };
-    let seek = dur * frac;
-    let mut c = silent_cmd(ffmpeg_path());
-    c.args(["-y", "-v", "error"]);
-    if seek > 1.0 {
-        c.arg("-ss").arg(format!("{seek:.2}"));
-    }
-    c.arg("-i")
-        .arg(video)
-        .args(["-frames:v", "1", "-q:v", "4"])
-        .arg(&out);
-    let _ = c.stdout(Stdio::null()).stderr(Stdio::null()).status();
-    if out.exists() {
+    let _ = std::fs::create_dir_all(&thumbs);
+    // Full-size thumbnail from before the size was in the name.
+    let _ = std::fs::remove_file(thumbs.join(format!("{}.jpg", hash_path_hex(video))));
+    let seek = if dur > 0.0 { dur * 0.25 } else { 0.0 };
+    if platform::get().thumbnailer.extract_frame(video, seek, &out) {
         Some(out.to_string_lossy().to_string())
     } else {
         None
     }
-}
-
-pub fn is_temp_file(p: &Path) -> bool {
-    let s = p.to_string_lossy().to_lowercase();
-    s.ends_with(".crdownload")
-        || s.ends_with(".part")
-        || s.ends_with(".download")
-        || s.ends_with(".tmp")
-        || s.ends_with(".!qbes")
-}
-
-pub fn is_internal_path(p: &Path) -> bool {
-    for comp in p.components() {
-        let s = comp.as_os_str().to_string_lossy();
-        if s == ".annntube-work" || s.starts_with(".annntube-tmp") {
-            return true;
-        }
-    }
-    let lower = p.to_string_lossy().to_lowercase();
-    lower.ends_with(".annntube.mp4.part")
-        || lower.ends_with(".ai720.mp4.part")
-        || lower.ends_with(".ai1080.mp4.part")
-        || lower.contains(".annntube-tmp")
 }
 
 #[tauri::command]
@@ -163,60 +187,21 @@ pub async fn scan_videos(
         }
         m
     };
+    let cache = {
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        load_probe_cache(&conn)
+    };
 
-    tauri::async_runtime::spawn_blocking(move || {
-        struct Cand {
-            path: PathBuf,
-            ext: String,
-            size: u64,
-            modified: i64,
-        }
-        let mut cands: Vec<Cand> = Vec::new();
-        for entry in walkdir::WalkDir::new(&root_path)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| e.file_name().to_string_lossy() != ".annntube-work")
-        {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let p = entry.path().to_path_buf();
-            if is_temp_file(&p) || is_internal_path(&p) {
-                continue;
-            }
-            let ext = p
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if !EXTS.contains(&ext.as_str()) {
-                continue;
-            }
-            let meta = match entry.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
-            cands.push(Cand {
-                path: p,
-                ext,
-                size: meta.len(),
-                modified: meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0),
-            });
-        }
+    let scan_root = root_path.clone();
+    let (items, fresh) = tauri::async_runtime::spawn_blocking(move || {
+        let cands: Vec<MediaFile> = platform::get().storage.list_media_files(&scan_root);
 
         let threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
             .min(8);
         let mut items: Vec<VideoItem> = Vec::with_capacity(cands.len());
+        let mut fresh: ProbeCache = HashMap::new();
         std::thread::scope(|s| {
             let (tx, rx) = std::sync::mpsc::channel();
             let mut handles = Vec::new();
@@ -224,6 +209,7 @@ pub async fn scan_videos(
                 let tx = tx.clone();
                 let app_data = app_data.clone();
                 let progress = &progress;
+                let cache = &cache;
                 handles.push(s.spawn(move || {
                     let path_str = cand.path.to_string_lossy().to_string();
                     let mut name = cand
@@ -237,7 +223,15 @@ pub async fn scan_videos(
                             break;
                         }
                     }
-                    let dur = probe_duration(&cand.path);
+                    let cached = cache
+                        .get(&path_str)
+                        .filter(|(size, modified, _)| {
+                            *size == cand.size && *modified == cand.modified_ms
+                        })
+                        .map(|(_, _, info)| info.clone());
+                    let probed = cached.is_none();
+                    let info = cached.unwrap_or_else(|| platform::get().probe.info(&cand.path));
+                    let dur = info.duration;
                     let thumb = make_thumbnail(&cand.path, dur, &app_data);
                     let sibling_sub = ["srt", "vtt"]
                         .iter()
@@ -256,13 +250,23 @@ pub async fn scan_videos(
                         ext: cand.ext,
                         size: cand.size,
                         duration: dur,
-                        modified: cand.modified,
+                        modified: cand.modified_ms,
                         thumbnail: thumb,
                         subtitle_path: sibling_sub,
                         progress: ratio,
                         watched: ratio >= 0.95,
+                        width: info.width,
+                        height: info.height,
+                        video_codec: info.video_codec.clone(),
+                        audio_codec: info.audio_codec.clone(),
                     };
-                    let _ = tx.send(item);
+                    // Only cache successful probes, so a file that failed is retried next scan.
+                    let entry = (probed && info.duration > 0.0).then_some((
+                        cand.size,
+                        cand.modified_ms,
+                        info,
+                    ));
+                    let _ = tx.send((item, entry));
                 }));
                 if handles.len() >= threads {
                     for h in handles.drain(..) {
@@ -274,16 +278,24 @@ pub async fn scan_videos(
             for h in handles {
                 let _ = h.join();
             }
-            for item in rx {
+            for (item, entry) in rx {
+                if let Some(e) = entry {
+                    fresh.insert(item.path.clone(), e);
+                }
                 items.push(item);
             }
         });
 
         items.sort_by_key(|a| std::cmp::Reverse(a.modified));
-        Ok(items)
+        (items, fresh)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    if let Ok(conn) = db.0.lock() {
+        save_probe_cache(&conn, &root_path, &items, &fresh);
+    }
+    Ok(items)
 }
 
 fn dir_size(path: &Path) -> u64 {
@@ -299,7 +311,8 @@ fn dir_size(path: &Path) -> u64 {
         .sum()
 }
 
-#[tauri::command]
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
 pub fn storage_stats(root: String, app: AppHandle) -> Result<StorageStats, String> {
     let root_path = PathBuf::from(&root);
     let mut raw_bytes = 0u64;
@@ -307,38 +320,17 @@ pub fn storage_stats(root: String, app: AppHandle) -> Result<StorageStats, Strin
     let mut compressed_bytes = 0u64;
     let mut compressed_count = 0usize;
 
-    if root_path.exists() {
-        for entry in walkdir::WalkDir::new(&root_path)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| e.file_name().to_string_lossy() != ".annntube-work")
-            .flatten()
+    for f in platform::get().storage.list_media_files(&root_path) {
+        if f.path
+            .to_string_lossy()
+            .to_lowercase()
+            .ends_with(".annntube.mp4")
         {
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let p = entry.path();
-            if is_temp_file(p) || is_internal_path(p) {
-                continue;
-            }
-            let ext = p
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if !EXTS.contains(&ext.as_str()) {
-                continue;
-            }
-            let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            if p.to_string_lossy()
-                .to_lowercase()
-                .ends_with(".annntube.mp4")
-            {
-                compressed_bytes += len;
-                compressed_count += 1;
-            } else {
-                raw_bytes += len;
-                raw_count += 1;
-            }
+            compressed_bytes += f.size;
+            compressed_count += 1;
+        } else {
+            raw_bytes += f.size;
+            raw_count += 1;
         }
     }
 
@@ -361,7 +353,8 @@ pub fn storage_stats(root: String, app: AppHandle) -> Result<StorageStats, Strin
     })
 }
 
-#[tauri::command]
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
 pub fn clear_thumbs_cache(app: AppHandle) -> Result<(), String> {
     if let Some(d) = db_path(&app).parent().map(|p| p.join("thumbs")) {
         if d.exists() {
@@ -371,7 +364,8 @@ pub fn clear_thumbs_cache(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
 pub fn clear_work_cache(root: String) -> Result<(), String> {
     if is_compress_running() {
         return Err("Đang có tiến trình nén chạy — hãy tạm dừng hoặc huỷ trước".to_string());
