@@ -16,10 +16,11 @@
         "title": "AnnnTube",
         "width": 1080,
         "height": 680,
-        "minWidth": 340,
-        "minHeight": 480,
+        "minWidth": 320,
+        "minHeight": 180,
         "center": true,
-        "decorations": false
+        "decorations": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-gpu-mem-discardable-limit-mb=32"
       }
     ],
     "security": {
@@ -29,6 +30,12 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "AnnnTube",
+    "copyright": "Copyright (c) 2026 AnnnTube Contributors",
+    "category": "Video",
+    "shortDescription": "Desktop video player with realtime GPU enhancement and extensible multi-source plugins",
+    "license": "GPL-3.0-only",
+    "licenseFile": "../LICENSE",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
