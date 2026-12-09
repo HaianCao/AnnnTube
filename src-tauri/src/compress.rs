@@ -1,8 +1,6 @@
 use crate::db::DbState;
-use crate::scanner::probe_duration;
-use crate::utils::{
-    ffmpeg_path, ffprobe_path, is_audio_only_path, now_ms, recycle_delete, run_output, silent_cmd,
-};
+use crate::platform;
+use crate::utils::{ffmpeg_path, is_audio_only_path, now_ms, silent_cmd};
 use rusqlite::params;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -20,6 +18,88 @@ static COMPRESS_PID: Mutex<Option<u32>> = Mutex::new(None);
 static COMPRESS_WIPED: AtomicBool = AtomicBool::new(false);
 
 const SEG_SECS: f64 = 300.0;
+/// A tail shorter than this is not worth its own segment (and an encoder fed an
+/// empty input can hang instead of exiting).
+const MIN_TAIL_SECS: f64 = 0.5;
+/// ffmpeg reports progress every 0.5 s; this long without a report means it hung.
+const STALL_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Number of `SEG_SECS` segments needed to cover `dur` seconds.
+pub fn segment_count(dur: f64) -> u32 {
+    if !dur.is_finite() || dur <= 0.0 {
+        return 0;
+    }
+    let full = (dur / SEG_SECS).floor();
+    let tail = dur - full * SEG_SECS;
+    let n = if tail > MIN_TAIL_SECS {
+        full + 1.0
+    } else {
+        full
+    };
+    (n as u32).max(1)
+}
+
+/// Audio codecs an MP4 container can hold as-is; anything else is re-encoded to AAC.
+pub fn audio_args(codec: Option<&str>) -> Vec<&'static str> {
+    match codec {
+        None => vec!["-an"],
+        Some("aac" | "mp3" | "opus" | "ac3" | "eac3" | "flac" | "alac") => vec!["-c:a", "copy"],
+        Some(_) => vec!["-c:a", "aac", "-b:a", "160k"],
+    }
+}
+
+pub enum PumpOutcome {
+    Finished,
+    Cancelled,
+    Stalled,
+}
+
+/// Feeds each stdout line of `child` to `on_line` until the process closes its
+/// output, the job is cancelled, or nothing arrives for `stall` (time spent paused
+/// does not count). A stalled process is killed.
+pub fn pump_progress(
+    child: &mut std::process::Child,
+    stall: Duration,
+    cancelled: &dyn Fn() -> bool,
+    paused: &dyn Fn() -> bool,
+    mut on_line: impl FnMut(&str),
+) -> PumpOutcome {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let Some(stdout) = child.stdout.take() else {
+        return PumpOutcome::Finished;
+    };
+    let (tx, rx) = channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut last = std::time::Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(line) => {
+                last = std::time::Instant::now();
+                on_line(&line);
+            }
+            Err(RecvTimeoutError::Disconnected) => return PumpOutcome::Finished,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if cancelled() {
+            return PumpOutcome::Cancelled;
+        }
+        if paused() {
+            last = std::time::Instant::now();
+            continue;
+        }
+        if last.elapsed() > stall {
+            let _ = child.kill();
+            return PumpOutcome::Stalled;
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Av1Encoder {
@@ -72,6 +152,22 @@ pub fn detect_av1_encoder() -> Av1Encoder {
         }
         Av1Encoder::Libaom
     })
+}
+
+/// AMD's AV1 encoder pads the frame to a width that is a multiple of 64 and a
+/// height that is a multiple of 16, and only marks the padding as cropped in the
+/// bitstream. Browsers (and so the player) ignore that mark and show it as a black
+/// strip: 720x1280 came out 768 wide. Scale to aligned sizes first instead; the
+/// pixel aspect ratio is adjusted so the picture keeps its shape (sources without
+/// one are treated as square pixels).
+pub fn video_filter(encoder: Av1Encoder) -> Option<&'static str> {
+    match encoder {
+        Av1Encoder::Amf => Some(
+            "setsar=if(gt(sar\\,0)\\,sar\\,1),\
+             scale=w=max(64\\,trunc(iw/64)*64):h=max(16\\,round(ih/16)*16):flags=lanczos",
+        ),
+        _ => None,
+    }
 }
 
 pub fn encoder_args(encoder: Av1Encoder, bitrate_kbps: u32) -> Vec<String> {
@@ -260,29 +356,8 @@ pub fn parse_time_to_secs(t: &str) -> Option<f64> {
     Some(h * 3600.0 + m * 60.0 + s)
 }
 
-fn video_dims(path: &Path) -> (u32, u32) {
-    let mut c = silent_cmd(ffprobe_path());
-    c.args([
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height",
-        "-of",
-        "csv=p=0",
-    ])
-    .arg(path);
-    if let Some(out) = run_output(c) {
-        let mut it = out.trim().split(',');
-        let w = it
-            .next()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(1280);
-        let h = it.next().and_then(|s| s.trim().parse().ok()).unwrap_or(720);
-        return (w, h);
-    }
-    (1280, 720)
+fn probe_duration(path: &Path) -> f64 {
+    platform::get().probe.duration(path)
 }
 
 pub fn target_bitrate_kbps(preset: &str, width: u32, height: u32) -> u32 {
@@ -316,9 +391,9 @@ fn encode_segment(
     src: &Path,
     seg_out: &Path,
     start: f64,
-    seg_start_global: f64,
     total_dur: f64,
     bitrate_kbps: u32,
+    audio: &[&str],
 ) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
     let enc = detect_av1_encoder();
@@ -335,12 +410,16 @@ fn encode_segment(
         "-i",
     ])
     .arg(src)
-    .args(["-t", &format!("{SEG_SECS:.3}")])
-    .args(&enc_args)
-    .args(["-c:a", "copy", "-progress", "pipe:1"])
-    .arg(seg_out)
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    .args(["-t", &format!("{SEG_SECS:.3}")]);
+    if let Some(vf) = video_filter(enc) {
+        cmd.args(["-vf", vf]);
+    }
+    cmd.args(&enc_args)
+        .args(audio)
+        .args(["-progress", "pipe:1"])
+        .arg(seg_out)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     let child = cmd
         .spawn()
@@ -387,31 +466,26 @@ fn encode_segment(
     let Some(child_ref) = took_child.as_mut() else {
         return Err("Không lấy được tiến trình ffmpeg".to_string());
     };
-    if let Some(stdout) = child_ref.stdout.take() {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            let Ok(line) = line else { break };
-            if let Some(t) = line.strip_prefix("out_time=") {
-                if let Some(secs) = parse_time_to_secs(t.trim()) {
-                    if total_dur > 0.0 {
-                        let pct = ((seg_start_global + secs) / total_dur * 100.0).clamp(0.0, 100.0);
-                        let path_str = src.to_string_lossy();
-                        set_job(app, &path_str, "running", pct, None);
-                    }
+    let path_str = src.to_string_lossy().to_string();
+    let outcome = pump_progress(
+        child_ref,
+        STALL_TIMEOUT,
+        &|| COMPRESS_CANCELLED.load(Ordering::SeqCst),
+        &|| COMPRESS_PAUSED.load(Ordering::SeqCst),
+        |line| {
+            if let Some(secs) = line
+                .strip_prefix("out_time=")
+                .and_then(|t| parse_time_to_secs(t.trim()))
+            {
+                if total_dur > 0.0 {
+                    // Leave the last percent for joining, so 100% means finished.
+                    let pct = ((start + secs) / total_dur * 100.0).clamp(0.0, 99.0);
+                    set_job(app, &path_str, "running", pct, None);
                 }
             }
-            if COMPRESS_CANCELLED.load(Ordering::SeqCst) {
-                break;
-            }
-            if COMPRESS_PAUSED.load(Ordering::SeqCst) {
-                while COMPRESS_PAUSED.load(Ordering::SeqCst)
-                    && !COMPRESS_CANCELLED.load(Ordering::SeqCst)
-                {
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-            }
-        }
-    }
+        },
+    );
+    let stalled = matches!(outcome, PumpOutcome::Stalled);
     let status = child_ref.wait();
     {
         let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
@@ -421,6 +495,12 @@ fn encode_segment(
     COMPRESS_PAUSED.store(false, Ordering::SeqCst);
     if COMPRESS_CANCELLED.load(Ordering::SeqCst) {
         return Err("cancelled".to_string());
+    }
+    if stalled {
+        return Err(format!(
+            "ffmpeg không phản hồi quá {} giây nên đã bị dừng. Bấm Nén tiếp để thử lại từ đoạn này",
+            STALL_TIMEOUT.as_secs()
+        ));
     }
     std::thread::sleep(Duration::from_millis(120));
     if !matches!(status, Ok(s) if s.success()) {
@@ -456,7 +536,8 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
     }
     set_job(&app, &src_str, "running", 0.0, None);
 
-    let dur = probe_duration(&src);
+    let info = platform::get().probe.info(&src);
+    let dur = info.duration;
     if dur <= 0.0 {
         set_job(
             &app,
@@ -467,9 +548,10 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
         );
         return;
     }
-    let (w, h) = video_dims(&src);
+    let (w, h) = (info.width.unwrap_or(1280), info.height.unwrap_or(720));
     let kbps = target_bitrate_kbps(&preset, w, h);
-    let n_segs = ((dur + SEG_SECS - 1.0) / SEG_SECS).ceil() as u32;
+    let n_segs = segment_count(dur);
+    let audio = audio_args(info.audio_codec.as_deref());
 
     let work_key: String = stem
         .chars()
@@ -549,7 +631,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
             }
         }
         let start = i as f64 * SEG_SECS;
-        match encode_segment(&app, &src, &seg, start, start, dur, kbps) {
+        match encode_segment(&app, &src, &seg, start, dur, kbps, &audio) {
             Ok(()) => {}
             Err(e) if e == "cancelled" => {
                 let _ = std::fs::remove_file(&seg);
@@ -641,7 +723,11 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
         return;
     }
     let _ = std::fs::remove_dir_all(&work_dir);
-    let _ = recycle_delete(&src);
+    // Drops `.annntube-work` too once no other job uses it (fails while not empty).
+    if let Some(parent) = work_dir.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+    let trashed = platform::get().storage.move_to_trash(&src);
     let out_str = out.to_string_lossy().to_string();
     if let Some(db) = app.try_state::<DbState>() {
         if let Ok(conn) = db.0.lock() {
@@ -659,11 +745,26 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
             );
         }
     }
-    set_job(&app, &src_str, "done", 100.0, None);
+    crate::db::record_managed_file(&app, &out_str);
+    if trashed {
+        crate::db::remove_managed_file(&app, &src_str);
+        set_job(&app, &src_str, "done", 100.0, None);
+    } else {
+        // The copy is saved; only the clean-up of the original failed (often because
+        // it is open in the player). Say so instead of silently keeping both.
+        set_job(
+            &app,
+            &src_str,
+            "done",
+            100.0,
+            Some("Đã nén xong nhưng chưa chuyển được file gốc vào Thùng rác (có thể đang mở). Bạn có thể tự xoá file gốc"),
+        );
+    }
 }
 
 #[tauri::command]
 pub fn start_compress(app: AppHandle, path: String, preset: String) -> Result<(), String> {
+    platform::require(platform::capabilities().compress, "Nén AV1")?;
     if path.to_lowercase().ends_with(".annntube.mp4") {
         return Err("File này đã được nén trước đó".to_string());
     }
@@ -877,6 +978,10 @@ pub fn cancel_compress(app: AppHandle, path: String, db: State<'_, DbState>) -> 
         .collect();
     let work_dir = dir.join(".annntube-work").join(&work_key);
     let _ = std::fs::remove_dir_all(&work_dir);
+    // Drops `.annntube-work` too once no other job uses it (fails while not empty).
+    if let Some(parent) = work_dir.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
     let out = dir.join(format!("{stem}.annntube.mp4"));
     if out.exists() {
         let done =
@@ -970,6 +1075,98 @@ mod tests {
         assert_eq!(parse_time_to_secs("00:01:30.50"), Some(90.5));
         assert_eq!(parse_time_to_secs("01:00:00.00"), Some(3600.0));
         assert_eq!(parse_time_to_secs("invalid"), None);
+    }
+
+    #[test]
+    fn segment_count_covers_the_video_without_empty_segments() {
+        // The old formula gave 2 for a 60 s clip; the empty 2nd segment hung the encoder.
+        assert_eq!(segment_count(59.86), 1);
+        assert_eq!(segment_count(300.0), 1);
+        assert_eq!(
+            segment_count(300.3),
+            1,
+            "a sub-second tail is not a segment"
+        );
+        assert_eq!(segment_count(301.0), 2);
+        assert_eq!(segment_count(26_568.6), 89);
+        assert_eq!(segment_count(0.2), 1);
+        assert_eq!(segment_count(0.0), 0);
+        assert_eq!(segment_count(f64::NAN), 0);
+    }
+
+    #[test]
+    fn amf_output_is_scaled_to_aligned_sizes() {
+        assert_eq!(
+            video_filter(Av1Encoder::Amf),
+            Some(
+                "setsar=if(gt(sar\\,0)\\,sar\\,1),scale=w=max(64\\,trunc(iw/64)*64):h=max(16\\,round(ih/16)*16):flags=lanczos"
+            )
+        );
+        assert_eq!(video_filter(Av1Encoder::SvtAv1), None);
+    }
+
+    #[test]
+    fn audio_is_copied_only_when_mp4_can_hold_it() {
+        assert_eq!(audio_args(Some("aac")), vec!["-c:a", "copy"]);
+        assert_eq!(audio_args(Some("opus")), vec!["-c:a", "copy"]);
+        assert_eq!(
+            audio_args(Some("vorbis")),
+            vec!["-c:a", "aac", "-b:a", "160k"]
+        );
+        assert_eq!(
+            audio_args(Some("pcm_s16le")),
+            vec!["-c:a", "aac", "-b:a", "160k"]
+        );
+        assert_eq!(audio_args(None), vec!["-an"]);
+    }
+
+    #[cfg(windows)]
+    fn silent_child(secs: u32, print: bool) -> std::process::Child {
+        let script = if print {
+            format!("1..{secs} | % {{ Write-Output \"out_time=00:00:0$_.0\"; Start-Sleep -Milliseconds 200 }}")
+        } else {
+            format!("Start-Sleep -Seconds {secs}")
+        };
+        silent_cmd("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_silent_process_is_killed_as_stalled() {
+        let mut child = silent_child(30, false);
+        let t = std::time::Instant::now();
+        let out = pump_progress(
+            &mut child,
+            Duration::from_secs(2),
+            &|| false,
+            &|| false,
+            |_| {},
+        );
+        assert!(matches!(out, PumpOutcome::Stalled));
+        assert!(t.elapsed() < Duration::from_secs(10));
+        assert!(child.wait().is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn progress_lines_reach_the_callback_and_finish() {
+        let mut child = silent_child(5, true);
+        let mut seen = Vec::new();
+        let out = pump_progress(
+            &mut child,
+            Duration::from_secs(10),
+            &|| false,
+            &|| false,
+            |l| seen.extend(l.strip_prefix("out_time=").and_then(parse_time_to_secs)),
+        );
+        let _ = child.wait();
+        assert!(matches!(out, PumpOutcome::Finished));
+        assert_eq!(seen, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
     }
 
     #[test]
