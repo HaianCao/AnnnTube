@@ -1,6 +1,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "opus", "ogg", "flac", "wav"];
@@ -16,6 +17,20 @@ pub fn is_audio_only_path(path: &Path) -> bool {
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     AUDIO_EXTS.contains(&ext.as_str())
+}
+
+/// Shared HTTP client (redirects limited to 5, no overall timeout so streams
+/// can run indefinitely; set per-request timeouts where needed).
+pub fn http_client() -> &'static reqwest::blocking::Client {
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(None::<Duration>)
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new())
+    })
 }
 
 pub fn now_ms() -> i64 {
@@ -134,6 +149,8 @@ pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Ou
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = out_handle.join();
+                let _ = err_handle.join();
                 return Err(e.to_string());
             }
         }
@@ -148,61 +165,32 @@ pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Ou
     })
 }
 
-pub fn recycle_delete(path: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        let p = path.to_string_lossy().replace('\'', "''");
-        let script = format!(
-            "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{p}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
-        );
-        let ok = silent_cmd("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok && !path.exists() {
-            return true;
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let p = path.to_string_lossy().replace('"', "\\\"");
-        let script = format!("tell application \"Finder\" to delete POSIX file \"{p}\"");
-        let ok = silent_cmd("osascript")
-            .args(["-e", &script])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok && !path.exists() {
-            return true;
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        for (cmd, args) in [("gio", &["trash"][..]), ("trash-put", &[][..])] {
-            let ok = silent_cmd(cmd)
-                .args(args)
-                .arg(path)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if ok && !path.exists() {
-                return true;
-            }
-        }
-    }
-    // Do NOT silently fall back to permanent deletion when Trash fails.
-    false
-}
-
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stale_engine_copies_are_removed() {
+        let dir = std::env::temp_dir().join(format!("annntube-stale-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("yt-dlp.exe");
+        for name in [
+            "yt-dlp.exe",
+            "yt-dlp.exe.old-1",
+            "yt-dlp.exe.old-2",
+            "other.exe.old-1",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        remove_stale_copies(&dest);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["other.exe.old-1", "yt-dlp.exe"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]
@@ -212,5 +200,151 @@ mod tests {
         assert!(is_audio_only_path(Path::new("podcast.m4a")));
         assert!(!is_audio_only_path(Path::new("movie.mp4")));
         assert!(!is_audio_only_path(Path::new("clip.mkv")));
+    }
+}
+
+/// Downloads `url` into `dest` through a temp file so a failed download never
+/// leaves a truncated executable behind. `on_progress` gets the bytes received
+/// so far and the total size when the server sends one.
+pub fn download_to_file(
+    url: &str,
+    dest: &Path,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), String> {
+    use std::io::Write;
+    let mut resp = http_client()
+        .get(url)
+        .timeout(Duration::from_secs(600))
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?;
+    let total = resp.content_length();
+    let tmp = dest.with_extension("download");
+    let result = (|| {
+        let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut got = 0u64;
+        on_progress(0, total);
+        loop {
+            let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            got += n as u64;
+            on_progress(got, total);
+        }
+        if total.is_some_and(|t| t != got) {
+            return Err(format!(
+                "tải thiếu dữ liệu ({got}/{} byte)",
+                total.unwrap_or(0)
+            ));
+        }
+        drop(file);
+        if dest.exists() && std::fs::remove_file(dest).is_err() {
+            // Windows cannot delete a program that is running (yt-dlp during a
+            // search) but can rename it; `remove_stale_copies` deletes it later.
+            let old = dest.with_file_name(format!(
+                "{}.old-{}",
+                dest.file_name().unwrap_or_default().to_string_lossy(),
+                now_ms()
+            ));
+            std::fs::rename(dest, &old).map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Deletes the copies `download_to_file` set aside because they were running.
+pub fn remove_stale_copies(dest: &Path) {
+    let (Some(dir), Some(name)) = (dest.parent(), dest.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.old-", name.to_string_lossy());
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            if e.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// Payload of the download progress events (`engine-download`,
+/// `update-download`) that the progress corner of the window shows.
+#[derive(Clone, serde::Serialize)]
+pub struct DownloadProgress {
+    /// "progress", "done" or "error".
+    pub phase: &'static str,
+    pub received: u64,
+    pub total: Option<u64>,
+    pub error: Option<String>,
+    /// What is downloaded, when the event is shared (an extension's name).
+    pub label: Option<String>,
+}
+
+/// Sends download progress to the window, at most about five times a second.
+pub struct ProgressEmitter {
+    app: tauri::AppHandle,
+    event: &'static str,
+    last: Option<Instant>,
+    received: u64,
+    total: Option<u64>,
+    label: Option<String>,
+}
+
+impl ProgressEmitter {
+    pub fn new(app: &tauri::AppHandle, event: &'static str) -> Self {
+        Self {
+            app: app.clone(),
+            event,
+            last: None,
+            received: 0,
+            total: None,
+            label: None,
+        }
+    }
+
+    pub fn with_label(mut self, label: &str) -> Self {
+        self.label = Some(label.to_string());
+        self
+    }
+
+    pub fn update(&mut self, received: u64, total: Option<u64>) {
+        self.received = received;
+        self.total = total;
+        if self
+            .last
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(200))
+        {
+            return;
+        }
+        self.last = Some(Instant::now());
+        self.emit("progress", None);
+    }
+
+    pub fn finish(&mut self, error: Option<&String>) {
+        match error {
+            Some(e) => self.emit("error", Some(e.clone())),
+            None => self.emit("done", None),
+        }
+    }
+
+    fn emit(&self, phase: &'static str, error: Option<String>) {
+        use tauri::Emitter;
+        let _ = self.app.emit(
+            self.event,
+            DownloadProgress {
+                phase,
+                received: self.received,
+                total: self.total,
+                error,
+                label: self.label.clone(),
+            },
+        );
     }
 }
