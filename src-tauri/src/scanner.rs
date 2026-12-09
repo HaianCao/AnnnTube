@@ -377,46 +377,168 @@ pub fn clear_work_cache(root: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn import_videos(paths: Vec<String>, root: String) -> Result<Vec<String>, String> {
+/// Result of an import: what ended up in the library and what was left out.
+#[derive(Serialize, Debug, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    /// Library paths of the imported videos (already-in-library files included).
+    pub imported: Vec<String>,
+    /// File names that were skipped (unsupported type or unreadable).
+    pub skipped: Vec<String>,
+}
+
+fn canonical(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+fn is_supported_media(p: &Path) -> bool {
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    EXTS.contains(&ext.as_str())
+}
+
+/// First free `stem.ext`, `stem (1).ext`, ... in `dir`.
+pub(crate) fn unique_dest(dir: &Path, file_name: &std::ffi::OsStr) -> PathBuf {
+    let first = dir.join(file_name);
+    if !first.exists() {
+        return first;
+    }
+    let as_path = Path::new(file_name);
+    let stem = as_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "video".into());
+    let ext = as_path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (1u32..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
+}
+
+/// Copies through a temp name the scanner ignores, so a half-copied file never
+/// shows up in the library and a failed copy leaves nothing behind.
+fn copy_atomic(src: &Path, dest: &Path) -> Result<(), String> {
+    let mut tmp_name = dest.as_os_str().to_owned();
+    tmp_name.push(".annntube-tmp");
+    let tmp = PathBuf::from(tmp_name);
+    let result = std::fs::copy(src, &tmp)
+        .map_err(|e| format!("Không sao chép được {}: {e}", src.display()))
+        .and_then(|_| {
+            // `fs::copy` keeps the source's modified time; stamp the copy with the
+            // import time so "Recently added" sorting puts it first.
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&tmp) {
+                let _ = f.set_modified(std::time::SystemTime::now());
+            }
+            std::fs::rename(&tmp, dest)
+                .map_err(|e| format!("Không hoàn tất sao chép {}: {e}", src.display()))
+        });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Imports files and folders into `root` (the library folder or a subfolder of it).
+///
+/// - Folders are imported recursively into `root/<folder name>/...`, keeping
+///   their structure.
+/// - Files already inside `root` are kept where they are instead of copied again.
+/// - Unsupported files are reported in `skipped` instead of failing the import.
+pub fn import_videos_inner(paths: Vec<String>, root: String) -> Result<ImportReport, String> {
     let root_path = PathBuf::from(&root);
     std::fs::create_dir_all(&root_path).map_err(|e| format!("Không tạo được thư mục: {e}"))?;
-    let mut copied = Vec::new();
+    let root_canon = canonical(&root_path);
+    let mut report = ImportReport::default();
+
+    // (source file, destination folder)
+    let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new();
     for raw in paths {
         let src = PathBuf::from(&raw);
-        if !src.is_file() {
+        if src.is_dir() {
+            let src_canon = canonical(&src);
+            if src_canon.starts_with(&root_canon) {
+                // Already part of the library: the scanner picks it up as-is.
+                report.imported.extend(
+                    platform::walk_media_files(&src)
+                        .into_iter()
+                        .map(|f| f.path.to_string_lossy().to_string()),
+                );
+                continue;
+            }
+            let folder_name = src
+                .file_name()
+                .map(|n| n.to_os_string())
+                .unwrap_or_else(|| "Imported".into());
+            let base = root_path.join(folder_name);
+            for f in platform::walk_media_files(&src) {
+                let rel_parent = f
+                    .path
+                    .parent()
+                    .and_then(|p| p.strip_prefix(&src).ok())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default();
+                jobs.push((f.path, base.join(rel_parent)));
+            }
             continue;
         }
-        let ext = src
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if !EXTS.contains(&ext.as_str()) {
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| raw.clone());
+        if !src.is_file() || !is_supported_media(&src) {
+            report.skipped.push(name);
             continue;
         }
-        let stem = src
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "video".to_string());
-        let mut dest = root_path.join(format!("{stem}.{ext}"));
-        if src == dest {
-            copied.push(dest.to_string_lossy().to_string());
+        if canonical(&src).starts_with(&root_canon) {
+            report.imported.push(src.to_string_lossy().to_string());
             continue;
         }
-        let mut n = 1u32;
-        while dest.exists() {
-            dest = root_path.join(format!("{stem} ({n}).{ext}"));
-            n += 1;
-        }
-        std::fs::copy(&src, &dest)
-            .map_err(|e| format!("Không sao chép được {}: {e}", src.display()))?;
-        copied.push(dest.to_string_lossy().to_string());
+        jobs.push((src, root_path.clone()));
     }
-    Ok(copied)
+
+    for (src, dir) in jobs {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Không tạo được thư mục: {e}"))?;
+        let Some(file_name) = src.file_name() else {
+            continue;
+        };
+        let dest = unique_dest(&dir, file_name);
+        copy_atomic(&src, &dest)?;
+        report.imported.push(dest.to_string_lossy().to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    report
+        .imported
+        .retain(|p| seen.insert(canonical(Path::new(p))));
+    Ok(report)
 }
 
 #[tauri::command]
-pub fn import_subtitle(sub_path: String, video_path: String) -> Result<String, String> {
+pub async fn import_videos(
+    app: AppHandle,
+    paths: Vec<String>,
+    root: String,
+) -> Result<ImportReport, String> {
+    // Copying can take minutes for large files: keep it off the UI thread.
+    let report = tauri::async_runtime::spawn_blocking(move || import_videos_inner(paths, root))
+        .await
+        .map_err(|e| e.to_string())??;
+    for dest in &report.imported {
+        crate::db::record_managed_file(&app, dest);
+    }
+    Ok(report)
+}
+
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
+pub fn import_subtitle(
+    app: AppHandle,
+    sub_path: String,
+    video_path: String,
+) -> Result<String, String> {
     let src = PathBuf::from(&sub_path);
     let vpath = PathBuf::from(&video_path);
     if !src.is_file() {
@@ -438,77 +560,55 @@ pub fn import_subtitle(sub_path: String, video_path: String) -> Result<String, S
     if src != dest {
         std::fs::copy(&src, &dest).map_err(|e| format!("Không sao chép được phụ đề: {e}"))?;
     }
-    Ok(dest.to_string_lossy().to_string())
+    let dest_str = dest.to_string_lossy().to_string();
+    crate::db::record_managed_file(&app, &dest_str);
+    Ok(dest_str)
 }
 
-#[tauri::command]
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
 pub fn delete_video(path: String, app: AppHandle, db: State<'_, DbState>) -> Result<(), String> {
     let p = PathBuf::from(&path);
-    if p.exists() && !recycle_delete(&p) {
-        return Err("Không xoá được file video".to_string());
-    }
-    let thumb_name = format!(
-        "{}.jpg",
-        path.bytes()
-            .map(|b| if b.is_ascii_alphanumeric() {
-                b as char
-            } else {
-                '_'
-            })
-            .collect::<String>()
-    );
-    if let Some(thumb) = db_path(&app)
-        .parent()
-        .map(|d| d.join("thumbs").join(thumb_name))
-    {
-        let _ = std::fs::remove_file(thumb);
-    }
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
-    if let Ok(Some(sub)) = conn.query_row(
-        "SELECT subtitle_path FROM media_meta WHERE uri=?1",
-        params![path],
-        |r| r.get::<_, Option<String>>(0),
-    ) {
-        let sp = PathBuf::from(&sub);
-        if sp.is_file() && sp.parent() == p.parent() {
-            let _ = recycle_delete(&sp);
+    if p.exists() {
+        platform::require(platform::capabilities().trash, "Xoá vào Thùng rác")?;
+        if !platform::get().storage.move_to_trash(&p) {
+            return Err("Không xoá được file video".to_string());
         }
     }
-    for table in ["progress", "history", "jobs"] {
-        let _ = conn.execute(&format!("DELETE FROM {table} WHERE path=?1"), params![path]);
+    if let Some(thumbs) = db_path(&app).parent().map(|d| d.join("thumbs")) {
+        let _ = std::fs::remove_file(thumbs.join(thumb_file_name(&p)));
+        let _ = std::fs::remove_file(thumbs.join(format!("{}.jpg", hash_path_hex(&p))));
     }
-    let _ = conn.execute("DELETE FROM media_meta WHERE uri=?1", params![path]);
+    let mut deleted_sub: Option<String> = None;
+    {
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        if let Ok(Some(sub)) = conn.query_row(
+            "SELECT subtitle_path FROM media_meta WHERE uri=?1",
+            params![path],
+            |r| r.get::<_, Option<String>>(0),
+        ) {
+            let sp = PathBuf::from(&sub);
+            if sp.is_file() && sp.parent() == p.parent() {
+                let _ = platform::get().storage.move_to_trash(&sp);
+                deleted_sub = Some(sub);
+            }
+        }
+        for table in ["progress", "history", "jobs"] {
+            let _ = conn.execute(&format!("DELETE FROM {table} WHERE path=?1"), params![path]);
+        }
+        let _ = conn.execute("DELETE FROM media_meta WHERE uri=?1", params![path]);
+    }
+    crate::db::remove_managed_file(&app, &path);
+    if let Some(sub) = deleted_sub {
+        crate::db::remove_managed_file(&app, &sub);
+    }
     Ok(())
 }
 
-#[tauri::command]
-pub fn reveal_in_folder(path: String) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{path}"))
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .args(["-R", &path])
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let dir = Path::new(&path)
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("."));
-        std::process::Command::new("xdg-open")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
+pub fn reveal_in_folder(app: AppHandle, path: String) -> Result<(), String> {
+    platform::reveal_in_folder(&app, Path::new(&path))
 }
 
 #[cfg(test)]
@@ -516,25 +616,19 @@ mod tests {
     use super::*;
     use crate::utils::now_ms;
 
-    #[test]
-    fn internal_and_temp_paths_detected() {
-        assert!(is_temp_file(Path::new("movie.mp4.part")));
-        assert!(is_temp_file(Path::new("clip.crdownload")));
-        assert!(!is_temp_file(Path::new("movie.mp4")));
-
-        assert!(is_internal_path(
-            &Path::new("v")
-                .join(".annntube-work")
-                .join("a")
-                .join("seg-0000.mp4")
-        ));
-        assert!(is_internal_path(
-            &Path::new("v").join("movie.annntube.mp4.part")
-        ));
-        assert!(!is_internal_path(
-            &Path::new("v").join("movie.annntube.mp4")
-        ));
-        assert!(!is_internal_path(&Path::new("v").join("my-seg-clip.mp4")));
+    fn names(paths: &[String], root: &Path) -> Vec<String> {
+        let mut v: Vec<String> = paths
+            .iter()
+            .map(|p| {
+                Path::new(p)
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        v.sort();
+        v
     }
 
     #[test]
@@ -543,24 +637,100 @@ mod tests {
         let src_dir = tmp.join("src");
         let dst_dir = tmp.join("dst");
         std::fs::create_dir_all(&src_dir).unwrap();
-        let src = src_dir.join("ep1.mp4");
+        let src = src_dir.join("Êm tai.mp4");
         std::fs::write(&src, b"dummy").unwrap();
+        let old_time =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(90 * 24 * 3600);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&src)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+        let arg = vec![src.to_string_lossy().to_string()];
+        let dst = dst_dir.to_string_lossy().to_string();
 
-        let r1 = import_videos(
-            vec![src.to_string_lossy().to_string()],
+        let r1 = import_videos_inner(arg.clone(), dst.clone()).unwrap();
+        assert_eq!(names(&r1.imported, &dst_dir), vec!["Êm tai.mp4"]);
+        let r2 = import_videos_inner(arg, dst).unwrap();
+        assert_eq!(names(&r2.imported, &dst_dir), vec!["Êm tai (1).mp4"]);
+        assert_eq!(
+            std::fs::read(dst_dir.join("Êm tai (1).mp4")).unwrap(),
+            b"dummy"
+        );
+        let age = std::fs::metadata(dst_dir.join("Êm tai.mp4"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap_or_default();
+        assert!(age.as_secs() < 60, "copy is stamped with the import time");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn import_folders_recursively_and_reports_skipped_files() {
+        let tmp = std::env::temp_dir().join(format!("annntube_import_dir_{}", now_ms()));
+        let album = tmp.join("src").join("Album");
+        std::fs::create_dir_all(album.join("Phần 2")).unwrap();
+        std::fs::write(album.join("a.mp4"), b"a").unwrap();
+        std::fs::write(album.join("Phần 2").join("b.MKV"), b"b").unwrap();
+        std::fs::write(album.join("notes.txt"), b"x").unwrap();
+        let stray = tmp.join("src").join("cover.jpg");
+        std::fs::write(&stray, b"x").unwrap();
+        let dst_dir = tmp.join("lib");
+
+        let r = import_videos_inner(
+            vec![
+                album.to_string_lossy().to_string(),
+                stray.to_string_lossy().to_string(),
+                tmp.join("missing.mp4").to_string_lossy().to_string(),
+            ],
             dst_dir.to_string_lossy().to_string(),
         )
         .unwrap();
-        assert_eq!(r1.len(), 1);
-        assert!(Path::new(&r1[0]).ends_with("ep1.mp4"));
+        assert_eq!(
+            names(&r.imported, &dst_dir),
+            vec!["Album/Phần 2/b.MKV", "Album/a.mp4"]
+        );
+        assert_eq!(r.skipped, vec!["cover.jpg", "missing.mp4"]);
+        // No temp files left behind, and the scanner sees exactly the two videos.
+        let found = crate::platform::walk_media_files(&dst_dir);
+        assert_eq!(found.len(), 2);
+        let leftovers = walkdir::WalkDir::new(&dst_dir)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("annntube-tmp"))
+            .count();
+        assert_eq!(leftovers, 0);
 
-        let r2 = import_videos(
-            vec![src.to_string_lossy().to_string()],
-            dst_dir.to_string_lossy().to_string(),
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn import_keeps_files_already_in_library() {
+        let tmp = std::env::temp_dir().join(format!("annntube_import_in_{}", now_ms()));
+        let lib = tmp.join("lib");
+        std::fs::create_dir_all(lib.join("sub")).unwrap();
+        let inside = lib.join("sub").join("c.mp4");
+        std::fs::write(&inside, b"c").unwrap();
+
+        let r = import_videos_inner(
+            vec![
+                inside.to_string_lossy().to_string(),
+                lib.join("sub").to_string_lossy().to_string(),
+            ],
+            lib.to_string_lossy().to_string(),
         )
         .unwrap();
-        assert_eq!(r2.len(), 1);
-        assert!(Path::new(&r2[0]).ends_with("ep1 (1).mp4"));
+        assert_eq!(r.imported.len(), 1, "file and its folder count once");
+        assert!(Path::new(&r.imported[0]).ends_with("c.mp4"));
+        assert_eq!(
+            crate::platform::walk_media_files(&lib).len(),
+            1,
+            "no duplicate copy"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
