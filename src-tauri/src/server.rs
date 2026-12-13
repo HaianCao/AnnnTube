@@ -913,4 +913,224 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn remote_proxy_forwards_range_and_headers_without_curl() {
+        start_server();
+        let port = PORT.load(Ordering::SeqCst);
+        let tok = auth_token();
+
+        // Fake upstream CDN: echoes back what it received in the body.
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_port = upstream.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut s, _) = upstream.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+            let ok = req.contains("range: bytes=2-5")
+                && req.contains("referer: https://example.com/")
+                && req.contains("user-agent: annn-test");
+            let body = if ok { "2345" } else { "BAD!" };
+            let resp = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Length: 4\r\nContent-Range: bytes 2-5/16\r\nX-Secret: nope\r\nConnection: close\r\n\r\n{body}"
+            );
+            s.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let enc = |v: &str| {
+            percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
+        };
+        let upstream_url = format!("http://127.0.0.1:{up_port}/v.mp4");
+        let raw = format!(
+            "GET /remote?t={tok}&u={}&r={}&ua={} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2-5\r\n\r\n",
+            enc(&upstream_url),
+            enc("https://example.com/"),
+            enc("annn-test"),
+        );
+        let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        handle.join().unwrap();
+
+        assert!(resp.starts_with("HTTP/1.1 206"), "{resp}");
+        let lower = resp.to_lowercase();
+        assert!(lower.contains("content-range: bytes 2-5/16"));
+        assert!(lower.contains("access-control-allow-origin: *"));
+        assert!(!lower.contains("x-secret"));
+        assert!(resp.ends_with("2345"), "{resp}");
+    }
+
+    #[test]
+    fn open_ranges_are_fetched_in_chunks() {
+        start_server();
+        let port = PORT.load(Ordering::SeqCst);
+        let tok = auth_token();
+        let file: Vec<u8> = (0..20u8).collect();
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_port = upstream.local_addr().unwrap().port();
+        let data = file.clone();
+        std::thread::spawn(move || {
+            for s in upstream.incoming() {
+                let mut s = s.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let range = req
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range: bytes="))
+                    .map(|r| r.trim().to_string());
+                let resp = match range.as_deref().and_then(|r| r.split_once('-')) {
+                    // Like YouTube: open ranges and ranges past the end are refused.
+                    Some((a, b)) if !b.is_empty() && b.parse::<usize>().unwrap() < data.len() => {
+                        let a: usize = a.parse().unwrap();
+                        let b: usize = b.parse().unwrap();
+                        let mut out = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\nConnection: close\r\n\r\n",
+                            b + 1 - a,
+                            data.len()
+                        )
+                        .into_bytes();
+                        out.extend_from_slice(&data[a..=b]);
+                        out
+                    }
+                    _ => {
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    }
+                };
+                let _ = s.write_all(&resp);
+            }
+        });
+        let enc = |v: &str| {
+            percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
+        };
+        let upstream_url = format!("http://127.0.0.1:{up_port}/v.m4s");
+        for _ in 0..2 {
+            let raw = format!(
+                "GET /remote?t={tok}&u={} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=3-\r\n\r\n",
+                enc(&upstream_url)
+            );
+            let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+            s.write_all(raw.as_bytes()).unwrap();
+            let mut resp = Vec::new();
+            let _ = s.read_to_end(&mut resp);
+            let text = String::from_utf8_lossy(&resp).to_string();
+            assert!(text.starts_with("HTTP/1.1 206"), "{text}");
+            assert!(text.contains("Content-Range: bytes 3-19/20"), "{text}");
+            let body = &resp[resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..];
+            assert_eq!(body, &file[3..]);
+        }
+        assert_eq!(open_range_start(Some("bytes=0-99")), None);
+        assert_eq!(open_range_start(None), Some(0));
+    }
+
+    #[test]
+    fn session_headers_reach_only_allowed_hosts() {
+        start_server();
+        let port = PORT.load(Ordering::SeqCst);
+        let tok = auth_token();
+        let fetch = |session: &str| -> String {
+            let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+            let up_port = upstream.local_addr().unwrap().port();
+            let handle = std::thread::spawn(move || {
+                let (mut s, _) = upstream.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                req
+            });
+            let u = percent_encoding::utf8_percent_encode(
+                &format!("http://127.0.0.1:{up_port}/v.mp4"),
+                percent_encoding::NON_ALPHANUMERIC,
+            )
+            .to_string();
+            let raw = format!(
+                "GET /remote?t={tok}&u={u}&s={session} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-1\r\n\r\n"
+            );
+            let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+            s.write_all(raw.as_bytes()).unwrap();
+            let mut resp = String::new();
+            let _ = s.read_to_string(&mut resp);
+            handle.join().unwrap()
+        };
+        let headers = vec![
+            ("Origin".to_string(), "https://site.example".to_string()),
+            ("Cookie".to_string(), "sid=secret".to_string()),
+        ];
+        let elsewhere =
+            register_stream_session(headers.clone(), vec!["site.example".into()]).unwrap();
+        let req = fetch(&elsewhere);
+        assert!(req.contains("origin: https://site.example"), "{req}");
+        assert!(!req.contains("sid=secret"), "{req}");
+        let here = register_stream_session(headers, vec!["127.0.0.1".into()]).unwrap();
+        let req = fetch(&here);
+        assert!(req.contains("cookie: sid=secret"), "{req}");
+        assert!(register_stream_session(vec![], vec![]).is_none());
+    }
+
+    #[test]
+    fn proxy_links_keep_the_media_extension() {
+        assert_eq!(
+            proxy_name_hint("https://a.com/x/seg-1.TS?sig=1"),
+            "/media.ts"
+        );
+        assert_eq!(
+            proxy_name_hint("https://a.com/live/index.m3u8"),
+            "/media.m3u8"
+        );
+        assert_eq!(proxy_name_hint("https://a.com/videoplayback?x=1"), "");
+        assert_eq!(proxy_name_hint("https://a.com/a.b/c"), "");
+        assert!(proxy_name_hint_ok("media.ts"));
+        assert!(!proxy_name_hint_ok("../x"));
+        assert!(!proxy_name_hint_ok(""));
+    }
+
+    #[test]
+    fn playlists_point_back_at_the_proxy() {
+        let base = reqwest::Url::parse("https://cdn.example.com/v/1080/index.m3u8?sig=a").unwrap();
+        let body = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"/k/key.bin\"\n#EXTINF:3.0,\n0.m4s\n\n#EXTINF:3.0,\nhttps://other.example.com/1.m4s\n#EXT-X-ENDLIST\n";
+        let out = rewrite_playlist(
+            body,
+            &base,
+            Some("https://example.com/"),
+            None,
+            Some("00112233aabbccdd"),
+        );
+        let enc = |v: &str| {
+            percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
+        };
+        assert!(out.starts_with("#EXTM3U\n"));
+        assert!(out.contains("URI=\"http://127.0.0.1:"));
+        assert!(out.contains(&enc("https://cdn.example.com/v/1080/init.mp4")));
+        assert!(out.contains(&enc("https://cdn.example.com/k/key.bin")));
+        assert!(out.contains(&enc("https://cdn.example.com/v/1080/0.m4s")));
+        assert!(out.contains(&enc("https://other.example.com/1.m4s")));
+        assert!(out.contains(&format!("&r={}", enc("https://example.com/"))));
+        assert!(!out.contains("#EXTINF:3.0,\n#EXT"));
+        assert!(out.ends_with("#EXT-X-ENDLIST\n"));
+        assert!(out.contains("&s=00112233aabbccdd"));
+        assert!(url_path_is_playlist("https://a.b/x/index.M3U8?sig=1"));
+        assert!(!url_path_is_playlist("https://a.b/x.mp4?f=.m3u8"));
+    }
+
+    #[test]
+    fn remote_proxy_rejects_non_http_urls() {
+        start_server();
+        let port = PORT.load(Ordering::SeqCst);
+        let tok = auth_token();
+        let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+        s.write_all(
+            format!("GET /remote?t={tok}&u=file%3A%2F%2F%2Fetc%2Fpasswd HTTP/1.1\r\n\r\n")
+                .as_bytes(),
+        )
+        .unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(resp.starts_with("HTTP/1.1 403"));
+    }
 }
