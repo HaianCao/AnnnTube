@@ -518,104 +518,271 @@ fn handle_client(mut stream: TcpStream) {
     }
 }
 
+const MAX_PLAYLIST_BYTES: u64 = 8 * 1024 * 1024;
+const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
+const FIRST_PROBE_BYTES: u64 = 64 * 1024;
+
+/// Where a request with no end wants to start: `bytes=N-`, or no Range at all.
+fn open_range_start(range: Option<&str>) -> Option<u64> {
+    let Some(r) = range else {
+        return Some(0);
+    };
+    let (start, end) = r.trim().strip_prefix("bytes=")?.split_once('-')?;
+    if !end.trim().is_empty() {
+        return None;
+    }
+    start.trim().parse().ok()
+}
+
+/// `bytes A-B/TOTAL` → (B, TOTAL).
+fn content_range_end_total(v: &str) -> Option<(u64, u64)> {
+    let (span, total) = v.trim().strip_prefix("bytes ")?.split_once('/')?;
+    let (_, end) = span.split_once('-')?;
+    Some((end.trim().parse().ok()?, total.trim().parse().ok()?))
+}
+
+/// Answers an open range from `start` with one response, fetched upstream in
+/// bounded chunks. False when the first chunk is refused too; nothing has been
+/// written then.
+fn stream_in_chunks(
+    send: &dyn Fn(Option<&str>) -> Option<reqwest::blocking::Response>,
+    start: u64,
+    ranged: bool,
+    stream: &mut TcpStream,
+) -> bool {
+    let range = |from: u64, to: u64| {
+        send(Some(&format!("bytes={from}-{to}"))).filter(|r| r.status().as_u16() == 206)
+    };
+    // A chunk reaching past the end is refused too (YouTube, Bilibili), and
+    // the size is not known yet: a small first piece tells it.
+    let Some(mut first) = range(start, start + CHUNK_BYTES - 1)
+        .or_else(|| range(start, start + FIRST_PROBE_BYTES - 1))
+        .or_else(|| range(start, start))
+    else {
+        return false;
+    };
+    let Some((mut end, total)) = first
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(content_range_end_total)
+    else {
+        return false;
+    };
+    let ctype = first
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(sanitize_header_value)
+        .unwrap_or_else(|| "application/octet-stream".into());
+    if ctype.to_ascii_lowercase().contains("mpegurl") {
+        // A playlist without .m3u8 in its path: it is rewritten whole instead.
+        return false;
+    }
+    let mut head = if ranged {
+        format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{}/{total}\r\n",
+            total.saturating_sub(1)
+        )
+    } else {
+        "HTTP/1.1 200 OK\r\n".to_string()
+    };
+    head.push_str(&format!(
+        "Content-Type: {ctype}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        total.saturating_sub(start)
+    ));
+    if stream.write_all(head.as_bytes()).is_err() || first.copy_to(stream).is_err() {
+        return true;
+    }
+    // Stops when the player hangs up, as it does on every seek.
+    while end + 1 < total {
+        let from = end + 1;
+        let Some(mut next) = range(from, (from + CHUNK_BYTES - 1).min(total - 1)) else {
+            break;
+        };
+        let Some((e, _)) = next
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(content_range_end_total)
+        else {
+            break;
+        };
+        if next.copy_to(stream).is_err() {
+            break;
+        }
+        end = e;
+    }
+    let _ = stream.flush();
+    true
+}
+
+fn url_path_is_playlist(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.to_ascii_lowercase().ends_with(".m3u8")
+}
+
+/// Points every address in an HLS playlist (segments, keys, init sections,
+/// variant playlists) back at this proxy, absolute and with the same headers,
+/// since the player would otherwise resolve relative ones against the proxy.
+fn rewrite_playlist(
+    body: &str,
+    base: &reqwest::Url,
+    referer: Option<&str>,
+    user_agent: Option<&str>,
+    session: Option<&str>,
+) -> String {
+    let proxy = |u: &str| -> String {
+        match base.join(u.trim()) {
+            Ok(abs) if matches!(abs.scheme(), "http" | "https") => remote_proxy_url(
+                abs.to_string(),
+                referer.map(String::from),
+                user_agent.map(String::from),
+                session.map(String::from),
+            ),
+            _ => u.to_string(),
+        }
+    };
+    let mut out = String::with_capacity(body.len() * 2);
+    for line in body.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+        } else if !t.starts_with('#') {
+            out.push_str(&proxy(t));
+        } else if let Some(i) = line.find("URI=\"") {
+            let start = i + 5;
+            match line[start..].find('"') {
+                Some(len) => {
+                    out.push_str(&line[..start]);
+                    out.push_str(&proxy(&line[start..start + len]));
+                    out.push_str(&line[start + len..]);
+                }
+                None => out.push_str(line),
+            }
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 fn stream_remote_proxy(
     remote_url: &str,
+    is_head: bool,
     range_hdr: Option<&str>,
     referer: Option<&str>,
     user_agent: Option<&str>,
+    session_id: Option<&str>,
     stream: &mut TcpStream,
 ) {
-    use crate::utils::silent_cmd;
-    use std::io::{BufRead, BufReader};
-    use std::process::Stdio;
-
-    let mut cmd = silent_cmd("curl");
-    cmd.args([
-        "-s",
-        "-L",
-        "-D",
-        "-",
-        "--connect-timeout",
-        "10",
-        "--max-redirs",
-        "5",
-    ]);
-    if let Some(r) = range_hdr {
-        cmd.args(["-H", &format!("Range: {r}")]);
-    }
-    if let Some(rf) = referer {
-        cmd.args(["-H", &format!("Referer: {rf}")]);
-    }
-    if let Some(ua) = user_agent {
-        cmd.args(["-H", &format!("User-Agent: {ua}")]);
-    }
-    cmd.arg(remote_url)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-
-    let Ok(mut child) = cmd.spawn() else {
-        let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
-        return;
-    };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        return;
-    };
-
-    let mut reader = BufReader::new(stdout);
-    let mut status_code: u16;
-    let mut headers: Vec<(String, String)> = Vec::new();
-
-    loop {
-        headers.clear();
-        let mut status_line = String::new();
-        if reader.read_line(&mut status_line).unwrap_or(0) == 0 {
-            let _ = child.kill();
-            return;
+    let client = crate::utils::http_client();
+    let session = stream_session(session_id);
+    let extra: Vec<(String, String)> = session
+        .as_ref()
+        .map(|s| {
+            crate::plugins::headers::for_url(&s.headers, &s.credential_hosts, remote_url)
+                .into_iter()
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    // A playlist is rewritten whole, so it is never fetched in parts.
+    let playlist_url = url_path_is_playlist(remote_url);
+    let range_hdr = if playlist_url { None } else { range_hdr };
+    let send = |range: Option<&str>| {
+        let mut req = if is_head {
+            client.head(remote_url)
+        } else {
+            client.get(remote_url)
+        };
+        for (name, value) in &extra {
+            let clean = sanitize_header_value(value);
+            if !clean.is_empty() {
+                req = req.header(name.as_str(), clean);
+            }
         }
-        status_code = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(200);
-
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                break;
-            }
-            let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
-            if trimmed.is_empty() {
-                break;
-            }
-            if let Some((k, v)) = trimmed.split_once(':') {
-                let kl = k.trim().to_lowercase();
-                if matches!(
-                    kl.as_str(),
-                    "content-type" | "content-length" | "content-range" | "accept-ranges"
-                ) {
-                    headers.push((k.trim().to_string(), v.trim().to_string()));
+        for (name, value) in [
+            ("Range", range),
+            ("Referer", referer),
+            ("User-Agent", user_agent),
+        ] {
+            if let Some(v) = value {
+                let clean = sanitize_header_value(v);
+                if !clean.is_empty() {
+                    req = req.header(name, clean);
                 }
             }
         }
+        req.send().ok()
+    };
 
-        if !(300..400).contains(&status_code) {
-            break;
+    // A range with no end is fetched in bounded chunks: YouTube slows such
+    // requests to a crawl and Bilibili refuses them, while every server that
+    // supports ranges serves bounded ones at full speed. Servers that answer
+    // without ranges get the plain request below.
+    let open_start = if playlist_url || is_head {
+        None
+    } else {
+        open_range_start(range_hdr)
+    };
+    if let Some(start) = open_start {
+        if stream_in_chunks(&send, start, range_hdr.is_some(), stream) {
+            return;
         }
     }
 
-    let reason = if status_code == 206 {
-        "Partial Content"
-    } else {
-        "OK"
+    let Some(mut resp) = send(range_hdr) else {
+        let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+        return;
     };
-    let mut head = format!("HTTP/1.1 {status_code} {reason}\r\nAccess-Control-Allow-Origin: *\r\n");
-    let mut has_accept_ranges = false;
-    for (k, v) in &headers {
-        if k.eq_ignore_ascii_case("accept-ranges") {
-            has_accept_ranges = true;
+
+    let is_playlist = playlist_url
+        || resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.to_ascii_lowercase().contains("mpegurl"));
+    if is_playlist && resp.status().is_success() && !is_head {
+        let base = resp.url().clone();
+        let mut body = String::new();
+        let read = resp
+            .take(MAX_PLAYLIST_BYTES)
+            .read_to_string(&mut body)
+            .is_ok();
+        if read && body.trim_start().starts_with("#EXTM3U") {
+            let out = rewrite_playlist(&body, &base, referer, user_agent, session_id);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+                out.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(out.as_bytes());
+        } else {
+            let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
         }
-        head.push_str(&format!("{k}: {v}\r\n"));
+        return;
+    }
+
+    let status = resp.status();
+    let reason = status.canonical_reason().unwrap_or("OK");
+    let mut head = format!(
+        "HTTP/1.1 {} {reason}\r\nAccess-Control-Allow-Origin: *\r\n",
+        status.as_u16()
+    );
+    let mut has_accept_ranges = false;
+    for name in [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+    ] {
+        if let Some(v) = resp.headers().get(name).and_then(|v| v.to_str().ok()) {
+            if name == "accept-ranges" {
+                has_accept_ranges = true;
+            }
+            head.push_str(&format!("{name}: {}\r\n", sanitize_header_value(v)));
+        }
     }
     if !has_accept_ranges {
         head.push_str("Accept-Ranges: bytes\r\n");
@@ -623,11 +790,11 @@ fn stream_remote_proxy(
     head.push_str("Connection: close\r\n\r\n");
 
     if stream.write_all(head.as_bytes()).is_ok() {
-        let _ = std::io::copy(&mut reader, stream);
+        if !is_head {
+            let _ = resp.copy_to(stream);
+        }
         let _ = stream.flush();
     }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 pub fn start_server() {
@@ -649,6 +816,14 @@ pub fn start_server() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_token_is_long_and_stable() {
+        let t = auth_token();
+        assert_eq!(t.len(), 32);
+        assert!(t.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(t, auth_token());
+    }
 
     #[test]
     fn url_decode_handles_utf8_and_spaces() {
