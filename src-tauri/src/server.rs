@@ -1,25 +1,29 @@
 use crate::utils::EXTS;
+use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 static PORT: AtomicUsize = AtomicUsize::new(0);
 static TOKEN: OnceLock<String> = OnceLock::new();
 static THUMBS_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+/// The secret every request to this server must carry. Other programs and web
+/// pages can reach 127.0.0.1 too, so it has to be unguessable: it comes from
+/// the OS random keys that seed std's `RandomState` (128 bits), not from the
+/// clock or the process id.
 fn auth_token() -> &'static str {
     TOKEN.get_or_init(|| {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let pid = std::process::id() as u128;
-        let addr = (&PORT as *const AtomicUsize) as usize as u128;
-        let mixed = nanos ^ (pid << 32) ^ (addr.wrapping_mul(0x9e3779b97f4a7c15));
-        format!("{mixed:016x}")
+        use std::hash::{BuildHasher, Hasher};
+        let word = |salt: u64| {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(salt);
+            h.finish()
+        };
+        format!("{:016x}{:016x}", word(1), word(2))
     })
 }
 
@@ -50,12 +54,16 @@ pub fn remote_proxy_url(
     url: String,
     referer: Option<String>,
     user_agent: Option<String>,
+    session: Option<String>,
 ) -> String {
     let port = PORT.load(Ordering::SeqCst);
     let tok = auth_token();
     let enc =
         percent_encoding::utf8_percent_encode(&url, percent_encoding::NON_ALPHANUMERIC).to_string();
-    let mut out = format!("http://127.0.0.1:{port}/remote?t={tok}&u={enc}");
+    let mut out = format!(
+        "http://127.0.0.1:{port}/remote{}?t={tok}&u={enc}",
+        proxy_name_hint(&url)
+    );
     if let Some(r) = referer.filter(|s| !s.is_empty()) {
         let er = percent_encoding::utf8_percent_encode(&r, percent_encoding::NON_ALPHANUMERIC)
             .to_string();
@@ -66,7 +74,92 @@ pub fn remote_proxy_url(
             .to_string();
         out.push_str(&format!("&ua={eua}"));
     }
+    if let Some(sid) = session.filter(|s| is_session_id(s)) {
+        out.push_str(&format!("&s={sid}"));
+    }
     out
+}
+
+/// `/media.<ext>` when the target's path ends in a media extension, so tools
+/// that judge a link by its extension (ffmpeg's HLS reader refuses segments
+/// without a known one) see the same one through the proxy. The server
+/// ignores the name.
+fn proxy_name_hint(url: &str) -> String {
+    let Ok(u) = reqwest::Url::parse(url) else {
+        return String::new();
+    };
+    let last = u.path().rsplit('/').next().unwrap_or("");
+    match last.rsplit_once('.') {
+        Some((_, ext))
+            if (1..=6).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            format!("/media.{}", ext.to_ascii_lowercase())
+        }
+        _ => String::new(),
+    }
+}
+
+fn proxy_name_hint_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+}
+
+/// Headers a resolved stream needs (see `plugins::headers`), kept here so they
+/// never travel in a URL. A proxy URL names its session with `s=`.
+struct StreamSession {
+    headers: Vec<(String, String)>,
+    credential_hosts: Vec<String>,
+}
+
+const MAX_SESSIONS: usize = 256;
+
+type Sessions = Mutex<VecDeque<(String, Arc<StreamSession>)>>;
+
+fn sessions() -> &'static Sessions {
+    static S: OnceLock<Sessions> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+fn is_session_id(s: &str) -> bool {
+    s.len() == 16 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Keeps `headers` for later proxy requests and returns the session's id, or
+/// None when there is nothing to keep. Old sessions are dropped past
+/// `MAX_SESSIONS`.
+pub fn register_stream_session(
+    headers: Vec<(String, String)>,
+    credential_hosts: Vec<String>,
+) -> Option<String> {
+    if headers.is_empty() {
+        return None;
+    }
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_usize(COUNTER.fetch_add(1, Ordering::SeqCst));
+    let id = format!("{:016x}", h.finish());
+    let mut list = sessions().lock().ok()?;
+    while list.len() >= MAX_SESSIONS {
+        list.pop_front();
+    }
+    list.push_back((
+        id.clone(),
+        Arc::new(StreamSession {
+            headers,
+            credential_hosts,
+        }),
+    ));
+    Some(id)
+}
+
+fn stream_session(id: Option<&str>) -> Option<Arc<StreamSession>> {
+    let id = id.filter(|s| is_session_id(s))?;
+    let list = sessions().lock().ok()?;
+    list.iter().find(|(k, _)| k == id).map(|(_, s)| s.clone())
 }
 
 #[tauri::command]
@@ -80,7 +173,7 @@ pub fn subtitle_url(path: String) -> String {
 
 fn convert_srt_to_vtt(srt: &str) -> String {
     let mut out = String::from("WEBVTT\n\n");
-    for line in srt.replace('\r', "").lines() {
+    for line in srt.trim_start_matches('\u{FEFF}').replace('\r', "").lines() {
         if line.contains("-->") {
             out.push_str(&line.replace(',', "."));
         } else {
@@ -89,6 +182,12 @@ fn convert_srt_to_vtt(srt: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+fn sanitize_header_value(v: &str) -> String {
+    v.chars()
+        .filter(|&c| c != '\r' && c != '\n' && c != '\0')
+        .collect()
 }
 
 pub fn url_decode(s: &str) -> String {
@@ -237,7 +336,10 @@ fn handle_client(mut stream: TcpStream) {
 
     let is_file = path_part == "/file";
     let is_thumb = path_part == "/thumb";
-    let is_remote = path_part == "/remote";
+    let is_remote = path_part == "/remote"
+        || path_part
+            .strip_prefix("/remote/")
+            .is_some_and(proxy_name_hint_ok);
     let is_sub = path_part == "/sub";
     if !is_file && !is_thumb && !is_remote && !is_sub {
         respond(404, &[], b"not found", &mut stream);
@@ -260,7 +362,7 @@ fn handle_client(mut stream: TcpStream) {
             return;
         };
         let vtt = if ext == "vtt" {
-            raw
+            raw.trim_start_matches('\u{FEFF}').to_string()
         } else {
             convert_srt_to_vtt(&raw)
         };
@@ -284,11 +386,14 @@ fn handle_client(mut stream: TcpStream) {
         }
         let referer = query_param(query, "r");
         let ua = query_param(query, "ua");
+        let session = query_param(query, "s");
         stream_remote_proxy(
             &remote_url,
+            is_head,
             range_hdr.as_deref(),
             referer.as_deref(),
             ua.as_deref(),
+            session.as_deref(),
             &mut stream,
         );
         return;
