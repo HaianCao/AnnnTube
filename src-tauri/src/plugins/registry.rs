@@ -1,9 +1,7 @@
 use super::{PluginCapabilities, PluginContext, PluginInfo, RemoteVideoItem, SourcePlugin};
-use crate::utils::silent_cmd;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use tauri::{AppHandle, Manager};
 
 pub const DEFAULT_REGISTRY_URL: &str =
@@ -66,6 +64,202 @@ pub struct PluginManifest {
     pub locale_name: Option<String>,
     #[serde(default)]
     pub locale_dict: Option<HashMap<String, String>>,
+    /// JS plugins: where to download the script from.
+    #[serde(default)]
+    pub main_url: Option<String>,
+    /// JS plugins: SHA-256 (hex) of the script, checked before install.
+    #[serde(default)]
+    pub main_sha256: Option<String>,
+    /// JS plugins: `network`, `storage`.
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    /// JS plugins: extra hosts (APIs, CDNs) reachable with `network`, besides `domains`.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// `desktop`, `mobile`; empty means every platform.
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    /// How the app drives yt-dlp for this source. Everything a site needs that
+    /// differs from plain yt-dlp lives here, so the app itself stays generic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ytdlp: Option<YtdlpOptions>,
+    /// Rules that turn a thumbnail URL into a smaller one for cards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub card_thumbnail_rules: Vec<ThumbnailRule>,
+    /// Added to a search to find this site's Shorts, e.g. `" #shorts"`. Without
+    /// it no separate Shorts search is made; Shorts still come from the normal
+    /// results (by duration or the markers below).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_search_suffix: Option<String>,
+    /// A link containing one of these is a Short, e.g. `"/shorts/"`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub short_url_contains: Vec<String>,
+    /// A title containing one of these (any case) is a Short, e.g. `"#shorts"`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub short_title_contains: Vec<String>,
+    /// Headers the proxy adds when fetching this source's streams, for sites
+    /// that check `Origin`, a cookie or a key (see `super::headers`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub stream_headers: std::collections::BTreeMap<String, String>,
+}
+
+/// Site-specific yt-dlp settings declared by a source extension.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct YtdlpOptions {
+    /// How many times a link the site refuses (403) is resolved before giving
+    /// up; 1 (the default) takes the first answer without checking it.
+    #[serde(default)]
+    pub resolve_attempts: Option<u32>,
+    /// A page that lists only Shorts, searched when the app asks for Shorts,
+    /// e.g. `https://www.youtube.com/hashtag/{hashtag}/shorts`. `{query}` is
+    /// the search text; `{hashtag}` is it as one hashtag (letters and digits).
+    /// Everything found there is a Short. When it finds nothing, the search
+    /// falls back to `short_search_suffix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shorts_url_template: Option<String>,
+    /// How many `{hashtag}` pages to try for one topic (1–6, default 1): the
+    /// whole topic, then each two neighbouring words, then single words
+    /// (longest first), stopping at the first page with Shorts. Topics are
+    /// often a few words of a title, which together are rarely a real hashtag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shorts_hashtag_tries: Option<u32>,
+    /// A yt-dlp format selector replacing the app's own (`STREAM_FORMAT`),
+    /// for sites whose usual pick does not play.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// yt-dlp options added on every other attempt, for sites where one of
+    /// two extraction paths gives links the site refuses. Only options in
+    /// `ALLOWED_RETRY_ARGS`.
+    #[serde(default)]
+    pub retry_args: Vec<String>,
+    /// Link to a result when yt-dlp gives only its id, e.g.
+    /// `https://www.example.com/watch?v={id}`.
+    #[serde(default)]
+    pub watch_url_template: Option<String>,
+    /// Thumbnail of a result when yt-dlp gives none, with `{id}` as above.
+    #[serde(default)]
+    pub thumbnail_template: Option<String>,
+    /// Search results from these yt-dlp extractors (`ie_key`) are left out,
+    /// e.g. channel or playlist pages.
+    #[serde(default)]
+    pub skip_extractors: Vec<String>,
+    /// Search results whose link contains one of these are left out.
+    #[serde(default)]
+    pub skip_url_contains: Vec<String>,
+}
+
+/// Rewrites a thumbnail URL: `pattern` is a regular expression and
+/// `replace` may use `$1`... for its groups. Applied by the interface.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ThumbnailRule {
+    pub pattern: String,
+    pub replace: String,
+    /// Also rewrite thumbnails of Shorts (portrait images); off by default.
+    #[serde(default)]
+    pub shorts: bool,
+}
+
+/// yt-dlp options an extension may ask for on retries. Kept to options that
+/// only change how a site is read, never where files go or what runs.
+pub const ALLOWED_RETRY_ARGS: &[&str] = &[
+    "--no-js-runtimes",
+    "--force-ipv4",
+    "--force-ipv6",
+    "--no-cache-dir",
+];
+
+const MAX_RESOLVE_ATTEMPTS: u32 = 5;
+
+impl YtdlpOptions {
+    /// Two by default: a link the site refuses right away is fetched once more.
+    pub fn resolve_attempts(&self) -> u32 {
+        self.resolve_attempts
+            .unwrap_or(2)
+            .clamp(1, MAX_RESOLVE_ATTEMPTS)
+    }
+}
+
+/// How this source marks its Shorts (see `classify_media_kind`).
+pub fn short_markers(m: &PluginManifest) -> super::ShortMarkers {
+    super::ShortMarkers {
+        url_contains: m.short_url_contains.clone(),
+        title_contains: m.short_title_contains.clone(),
+    }
+}
+
+/// Fills `{id}` in a template; None when the id has characters a link should
+/// not get from it.
+pub fn fill_id_template(template: &str, id: &str) -> Option<String> {
+    let safe = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    safe.then(|| template.replace("{id}", id))
+}
+
+impl PluginManifest {
+    pub fn is_js(&self) -> bool {
+        self.main_url.is_some()
+    }
+
+    pub fn supports_current_platform(&self) -> bool {
+        let current = if crate::platform::capabilities().desktop {
+            "desktop"
+        } else {
+            "mobile"
+        };
+        self.platforms.is_empty() || self.platforms.iter().any(|p| p == current)
+    }
+}
+
+/// Builds the UI-facing info shared by every manifest-backed adapter.
+pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
+    PluginInfo {
+        schema_version: m.schema_version,
+        min_app_version: m.min_app_version.clone(),
+        id: m.id.clone(),
+        name: m.name.clone(),
+        version: m.version.clone(),
+        author: m.author.clone(),
+        license: m.license.clone(),
+        homepage: m.homepage.clone(),
+        kind: m.kind.clone(),
+        description: m.description.clone(),
+        tags: m.tags.clone(),
+        media_types: m.media_types.clone(),
+        color_scheme: m.color_scheme.clone(),
+        domains: m.domains.clone(),
+        login_url: m.login_url.clone(),
+        icon_svg: m.icon_svg.clone(),
+        readme: m.readme.clone(),
+        changelog: m.changelog.clone(),
+        theme_vars: m.theme_vars.clone(),
+        locale_code: m.locale_code.clone(),
+        locale_name: m.locale_name.clone(),
+        locale_dict: m.locale_dict.clone(),
+        enabled: true,
+        runtime: if m.kind == "source" { "ytdlp" } else { "none" }.into(),
+        needs_engine: m.kind == "source",
+        permissions: m.permissions.clone(),
+        hosts: m.hosts.clone(),
+        card_thumbnail_rules: m.card_thumbnail_rules.clone(),
+        short_search_suffix: m.short_search_suffix.clone(),
+        short_url_contains: m.short_url_contains.clone(),
+        short_title_contains: m.short_title_contains.clone(),
+        capabilities: PluginCapabilities {
+            search: m.kind == "source" && m.search_prefix.is_some(),
+            recommend: m.kind == "source" && m.search_prefix.is_some(),
+            resolve: m.kind == "source",
+            download: m.kind == "source",
+            shorts: m.kind == "source"
+                && m.search_prefix.is_some()
+                && (m.short_search_suffix.is_some()
+                    || m.ytdlp
+                        .as_ref()
+                        .is_some_and(|o| o.shorts_url_template.is_some())),
+        },
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -75,6 +269,25 @@ pub struct MarketplaceItem {
     pub installed: bool,
     pub installed_version: Option<String>,
     pub has_update: bool,
+    /// The update reaches further than the installed version (see
+    /// `widens_access`), so it is not installed automatically.
+    pub update_needs_review: bool,
+    /// False when the plugin does not run on this platform.
+    pub compatible: bool,
+}
+
+/// Whether `new` may reach more than `old`: it turns into a script plugin, or
+/// asks for a permission, host or domain the installed version does not have.
+/// Such an update waits for the user to install it by hand.
+pub fn widens_access(old: &PluginManifest, new: &PluginManifest) -> bool {
+    if !new.is_js() {
+        return false;
+    }
+    let more = |a: &[String], b: &[String]| b.iter().any(|x| !a.contains(x));
+    !old.is_js()
+        || more(&old.permissions, &new.permissions)
+        || more(&old.hosts, &new.hosts)
+        || more(&old.domains, &new.domains)
 }
 
 pub struct DynamicYtdlpAdapter {
@@ -83,37 +296,7 @@ pub struct DynamicYtdlpAdapter {
 
 impl SourcePlugin for DynamicYtdlpAdapter {
     fn info(&self) -> PluginInfo {
-        PluginInfo {
-            schema_version: self.manifest.schema_version,
-            min_app_version: self.manifest.min_app_version.clone(),
-            id: self.manifest.id.clone(),
-            name: self.manifest.name.clone(),
-            version: self.manifest.version.clone(),
-            author: self.manifest.author.clone(),
-            license: self.manifest.license.clone(),
-            homepage: self.manifest.homepage.clone(),
-            kind: self.manifest.kind.clone(),
-            description: self.manifest.description.clone(),
-            tags: self.manifest.tags.clone(),
-            media_types: self.manifest.media_types.clone(),
-            color_scheme: self.manifest.color_scheme.clone(),
-            domains: self.manifest.domains.clone(),
-            login_url: self.manifest.login_url.clone(),
-            icon_svg: self.manifest.icon_svg.clone(),
-            readme: self.manifest.readme.clone(),
-            changelog: self.manifest.changelog.clone(),
-            theme_vars: self.manifest.theme_vars.clone(),
-            locale_code: self.manifest.locale_code.clone(),
-            locale_name: self.manifest.locale_name.clone(),
-            locale_dict: self.manifest.locale_dict.clone(),
-            enabled: true,
-            capabilities: PluginCapabilities {
-                search: self.manifest.kind == "source" && self.manifest.search_prefix.is_some(),
-                recommend: self.manifest.kind == "source" && self.manifest.search_prefix.is_some(),
-                resolve: self.manifest.kind == "source",
-                download: self.manifest.kind == "source",
-            },
-        }
+        manifest_info(&self.manifest)
     }
 
     fn search(
@@ -128,17 +311,44 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         };
         let short_only = !self.manifest.media_types.is_empty()
             && self.manifest.media_types.iter().all(|m| m == "short");
-        super::providers::ytdlp_search(
-            ctx,
-            &self.manifest.id,
-            &self.manifest.name,
-            &self.manifest.domains[0],
-            prefix,
-            query,
-            limit,
-            offset,
-            short_only,
-        )
+        let opts = self.manifest.ytdlp.clone().unwrap_or_default();
+        let markers = short_markers(&self.manifest);
+        let run = |target: &str, all_short: bool| {
+            super::providers::ytdlp_search(
+                ctx,
+                &self.manifest.id,
+                &self.manifest.name,
+                &opts,
+                &markers,
+                target,
+                limit,
+                offset,
+                short_only || all_short,
+            )
+        };
+        let end = offset.saturating_add(limit);
+        let by_prefix = |q: &str| format!("{prefix}{end}:{q}");
+        if ctx.want != super::WantKind::Short {
+            return run(&by_prefix(query), false);
+        }
+        // Shorts: the extension's Shorts-only pages first (one after another,
+        // up to its tries), then its Shorts search.
+        if let Some(t) = opts.shorts_url_template.as_deref() {
+            let tries = opts.shorts_hashtag_tries.unwrap_or(1);
+            for url in shorts_page_links(t, query, tries) {
+                let found = run(&url, true).unwrap_or_default();
+                if !found.is_empty() {
+                    return Ok(found);
+                }
+            }
+        }
+        let q = match &self.manifest.short_search_suffix {
+            Some(sfx) if !query.to_lowercase().contains(&sfx.trim().to_lowercase()) => {
+                format!("{query}{sfx}")
+            }
+            _ => query.to_string(),
+        };
+        run(&by_prefix(&q), false)
     }
 }
 
