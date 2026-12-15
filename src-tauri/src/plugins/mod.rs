@@ -1,3 +1,6 @@
+pub mod details;
+pub mod headers;
+pub mod js;
 pub mod providers;
 pub mod registry;
 
@@ -33,6 +36,30 @@ pub struct PluginCapabilities {
     pub recommend: bool,
     pub resolve: bool,
     pub download: bool,
+    /// Can search for Shorts on their own (`WantKind::Short`), so the app asks
+    /// it separately instead of picking Shorts out of a normal search.
+    #[serde(default)]
+    pub shorts: bool,
+}
+
+/// What kind of media the app is asking a source for. The source decides what
+/// fits and marks each result's `media_kind`; the app trusts that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WantKind {
+    #[default]
+    Any,
+    Video,
+    Short,
+}
+
+impl WantKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WantKind::Any => "all",
+            WantKind::Video => "video",
+            WantKind::Short => "short",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -60,6 +87,18 @@ pub struct PluginInfo {
     pub locale_name: Option<String>,
     pub locale_dict: Option<std::collections::HashMap<String, String>>,
     pub enabled: bool,
+    /// `builtin`, `ytdlp`, `js` or `none` (themes, languages).
+    pub runtime: String,
+    /// Needs the yt-dlp engine for playback/download.
+    pub needs_engine: bool,
+    pub permissions: Vec<String>,
+    pub hosts: Vec<String>,
+    /// See `registry::ThumbnailRule`.
+    pub card_thumbnail_rules: Vec<registry::ThumbnailRule>,
+    /// See the fields of the same name in `registry::PluginManifest`.
+    pub short_search_suffix: Option<String>,
+    pub short_url_contains: Vec<String>,
+    pub short_title_contains: Vec<String>,
     pub capabilities: PluginCapabilities,
 }
 
@@ -84,18 +123,72 @@ pub struct RemoteVideoItem {
     pub media_kind: String, // "video" | "short"
     pub tags: Vec<String>,
     pub score: f32,
+    #[serde(flatten)]
+    pub details: details::MediaDetails,
 }
 
-pub fn classify_media_kind(url: &str, title: &str, duration: f64, short_only: bool) -> String {
+/// How a source marks its Shorts, from its extension.
+#[derive(Clone, Debug, Default)]
+pub struct ShortMarkers {
+    pub url_contains: Vec<String>,
+    pub title_contains: Vec<String>,
+}
+
+impl ShortMarkers {
+    pub fn of(info: &PluginInfo) -> Self {
+        ShortMarkers {
+            url_contains: info.short_url_contains.clone(),
+            title_contains: info.short_title_contains.clone(),
+        }
+    }
+}
+
+/// Each installed source's Shorts rules: (Shorts only, markers), by id.
+pub fn short_rules(app: &AppHandle) -> std::collections::HashMap<String, (bool, ShortMarkers)> {
+    all_adapters(app)
+        .iter()
+        .map(|a| {
+            let info = a.info();
+            let short_only =
+                !info.media_types.is_empty() && info.media_types.iter().all(|m| m == "short");
+            (info.id.clone(), (short_only, ShortMarkers::of(&info)))
+        })
+        .collect()
+}
+
+/// `classify_media_kind` with the rules of the source `source_id`, or only the
+/// duration when that source is not installed.
+pub fn classify_for_source(
+    rules: &std::collections::HashMap<String, (bool, ShortMarkers)>,
+    source_id: &str,
+    url: &str,
+    title: &str,
+    duration: f64,
+) -> String {
+    let none = (false, ShortMarkers::default());
+    let (short_only, markers) = rules.get(source_id).unwrap_or(&none);
+    classify_media_kind(url, title, duration, *short_only, markers)
+}
+
+/// A Short is anything from a Shorts-only source, anything up to 62 seconds,
+/// or what the source's extension marks as one.
+pub fn classify_media_kind(
+    url: &str,
+    title: &str,
+    duration: f64,
+    short_only: bool,
+    markers: &ShortMarkers,
+) -> String {
     let u = url.to_lowercase();
     let t = title.to_lowercase();
+    let has = |text: &str, list: &[String]| {
+        list.iter()
+            .any(|m| !m.trim().is_empty() && text.contains(&m.to_lowercase()))
+    };
     if short_only
-        || u.contains("/shorts/")
-        || u.contains("/reel/")
-        || u.contains("/reels/")
-        || t.contains("#shorts")
-        || t.contains("#short")
         || (duration > 0.0 && duration <= 62.0)
+        || has(&u, &markers.url_contains)
+        || has(&t, &markers.title_contains)
     {
         "short".into()
     } else {
@@ -132,6 +225,9 @@ pub struct RemoteSubtitle {
 #[derive(Serialize, Clone, Debug)]
 pub struct RemoteStreamInfo {
     pub plugin_id: String,
+    /// "video" or "short", set by `plugin_resolve` from the source's extension.
+    #[serde(default)]
+    pub media_kind: String,
     pub title: String,
     pub stream_url: String,
     pub audio_url: Option<String>,
@@ -142,12 +238,35 @@ pub struct RemoteStreamInfo {
     pub thumbnail: Option<String>,
     pub duration: f64,
     pub uploader: Option<String>,
+    pub tags: Vec<String>,
+    #[serde(flatten)]
+    pub details: details::MediaDetails,
+    /// Extra headers the streams need, already checked (see `headers`). They
+    /// stay in the app: `plugin_resolve` hands them to the proxy as a session.
+    #[serde(skip)]
+    pub stream_headers: Vec<(String, String)>,
+    /// The proxy session carrying `stream_headers`; pass it to `remote_proxy_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_session: Option<String>,
 }
 
 pub struct PluginContext<'a> {
     pub app: &'a AppHandle,
     pub ytdlp_bin: PathBuf,
     pub cookies_browser: String,
+    /// Extra yt-dlp options for this attempt (see `ResolvePolicy`).
+    pub extra_args: Vec<String>,
+    /// What a search or recommendation is for.
+    pub want: WantKind,
+}
+
+/// How a source wants a link resolved again when the site refuses it.
+#[derive(Clone, Debug, Default)]
+pub struct ResolvePolicy {
+    /// Attempts in all; 1 takes the first answer without checking it.
+    pub attempts: u32,
+    /// Options added on every other attempt.
+    pub retry_args: Vec<String>,
 }
 
 fn extract_url_host(url: &str) -> Option<String> {
