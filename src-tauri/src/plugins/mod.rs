@@ -1239,14 +1239,10 @@ pub fn list_plugins(app: AppHandle, db: State<'_, DbState>) -> Vec<PluginInfo> {
         .collect()
 }
 
-#[tauri::command]
-pub async fn fetch_marketplace_extensions(
-    app: AppHandle,
-    db: State<'_, DbState>,
-) -> Result<Vec<registry::MarketplaceItem>, String> {
-    let reg_url = {
-        let conn = db.0.lock().map_err(|e| e.to_string())?;
-        conn.query_row(
+fn registry_url(db: &DbState) -> Result<String, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    Ok(conn
+        .query_row(
             "SELECT value FROM settings WHERE key='plugin.registry_url'",
             [],
             |r| r.get::<_, String>(0),
@@ -1254,12 +1250,19 @@ pub async fn fetch_marketplace_extensions(
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| registry::DEFAULT_REGISTRY_URL.to_string())
-    };
-    let installed_map: std::collections::HashMap<String, String> =
+        .unwrap_or_else(|| registry::DEFAULT_REGISTRY_URL.to_string()))
+}
+
+#[tauri::command]
+pub async fn fetch_marketplace_extensions(
+    app: AppHandle,
+    db: State<'_, DbState>,
+) -> Result<Vec<registry::MarketplaceItem>, String> {
+    let reg_url = registry_url(&db)?;
+    let installed_map: std::collections::HashMap<String, registry::PluginManifest> =
         registry::load_installed_manifests_from(&registry::plugins_dir(&app))
             .into_iter()
-            .map(|m| (m.id, m.version))
+            .map(|m| (m.id.clone(), m))
             .collect();
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -1267,16 +1270,17 @@ pub async fn fetch_marketplace_extensions(
         Ok(catalog
             .into_iter()
             .map(|manifest| {
-                let installed_version = installed_map.get(&manifest.id).cloned();
-                let installed = installed_version.is_some();
-                let has_update = installed_version
-                    .as_ref()
-                    .is_some_and(|v| is_newer_version(v, &manifest.version));
+                let old = installed_map.get(&manifest.id);
+                let has_update =
+                    old.is_some_and(|o| is_newer_version(&o.version, &manifest.version));
                 registry::MarketplaceItem {
-                    manifest,
-                    installed,
-                    installed_version,
+                    compatible: manifest.supports_current_platform(),
+                    update_needs_review: has_update
+                        && old.is_some_and(|o| registry::widens_access(o, &manifest)),
+                    installed: old.is_some(),
+                    installed_version: old.map(|o| o.version.clone()),
                     has_update,
+                    manifest,
                 }
             })
             .collect())
@@ -1286,13 +1290,12 @@ pub async fn fetch_marketplace_extensions(
 }
 
 #[tauri::command]
-pub fn install_marketplace_extension(
+pub async fn install_marketplace_extension(
     app: AppHandle,
     db: State<'_, DbState>,
     manifest: registry::PluginManifest,
 ) -> Result<(), String> {
-    let dir = registry::plugins_dir(&app);
-    registry::save_manifest_to(&dir, &manifest)?;
+    let manifest = install_manifest(&app, manifest).await?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let key = format!("plugin.{}.enabled", manifest.id);
     conn.execute(
@@ -1303,7 +1306,127 @@ pub fn install_marketplace_extension(
     Ok(())
 }
 
+/// Downloads (for JS plugins) and saves an extension, showing its progress in
+/// the corner. Leaves whether it is turned on to the caller.
+async fn install_manifest(
+    app: &AppHandle,
+    manifest: registry::PluginManifest,
+) -> Result<registry::PluginManifest, String> {
+    registry::validate_manifest(&manifest)?;
+    if !manifest.supports_current_platform() {
+        return Err("Plugin này không hỗ trợ thiết bị hiện tại".into());
+    }
+    let app_version = app.package_info().version.to_string();
+    if is_newer_version(&app_version, &manifest.min_app_version) {
+        return Err(format!(
+            "Extension này cần AnnnTube {} trở lên, hãy cập nhật app trước",
+            manifest.min_app_version
+        ));
+    }
+    let dir = registry::plugins_dir(app);
+    // An installed one is being updated: the corner says so, with the version.
+    let updating = registry::load_installed_manifests_from(&dir)
+        .iter()
+        .any(|m| m.id == manifest.id);
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (event, label) = if updating {
+            (
+                "extension-update",
+                format!("{} v{}", manifest.name, manifest.version),
+            )
+        } else {
+            ("extension-download", manifest.name.clone())
+        };
+        let mut progress = crate::utils::ProgressEmitter::new(&handle, event).with_label(&label);
+        let result = if manifest.is_js() {
+            registry::fetch_plugin_script(&manifest, &mut |got, total| progress.update(got, total))
+                .and_then(|source| registry::save_js_plugin_to(&dir, &manifest, &source))
+        } else {
+            registry::save_manifest_to(&dir, &manifest)
+        };
+        progress.finish(result.as_ref().err());
+        result.map(|()| manifest)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Settings key that turns automatic updates off for one extension ("0");
+/// they are on by default.
+pub fn auto_update_key(id: &str) -> String {
+    format!("plugin.{id}.auto_update")
+}
+
+/// Which installed extensions to update from the registry: newer, made for
+/// this app version and device, not reaching further than the installed
+/// version (`registry::widens_access`), and not opted out of automatic updates.
+fn pick_auto_updates(
+    installed: &[registry::PluginManifest],
+    catalog: Vec<registry::PluginManifest>,
+    app_version: &str,
+    auto_update_on: impl Fn(&str) -> bool,
+) -> Vec<registry::PluginManifest> {
+    catalog
+        .into_iter()
+        .filter(|m| {
+            installed.iter().any(|i| {
+                i.id == m.id
+                    && is_newer_version(&i.version, &m.version)
+                    && !registry::widens_access(i, m)
+            }) && m.supports_current_platform()
+                && !is_newer_version(app_version, &m.min_app_version)
+                && auto_update_on(&m.id)
+        })
+        .collect()
+}
+
+/// Updates the installed extensions that have a newer version in the
+/// registry, unless the user turned automatic updates off for them. Returns
+/// the names of those updated. Whether each is turned on stays as it was.
 #[tauri::command]
+pub async fn auto_update_extensions(
+    app: AppHandle,
+    db: State<'_, DbState>,
+) -> Result<Vec<String>, String> {
+    let reg_url = registry_url(&db)?;
+    let installed = registry::load_installed_manifests_from(&registry::plugins_dir(&app));
+    if installed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let off: std::collections::HashSet<String> = {
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        installed
+            .iter()
+            .filter(|m| {
+                conn.query_row(
+                    "SELECT value FROM settings WHERE key=?1",
+                    params![auto_update_key(&m.id)],
+                    |r| r.get::<_, String>(0),
+                )
+                .is_ok_and(|v| v.trim() == "0")
+            })
+            .map(|m| m.id.clone())
+            .collect()
+    };
+    let catalog =
+        tauri::async_runtime::spawn_blocking(move || registry::fetch_remote_registry(&reg_url))
+            .await
+            .map_err(|e| e.to_string())??;
+    let app_version = app.package_info().version.to_string();
+    let mut updated = Vec::new();
+    for m in pick_auto_updates(&installed, catalog, &app_version, |id| !off.contains(id)) {
+        let name = m.name.clone();
+        // One that fails is tried again at the next check.
+        if install_manifest(&app, m).await.is_ok() {
+            updated.push(name);
+        }
+    }
+    Ok(updated)
+}
+
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
 pub fn uninstall_marketplace_extension(
     app: AppHandle,
     db: State<'_, DbState>,
@@ -1314,6 +1437,10 @@ pub fn uninstall_marketplace_extension(
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let key = format!("plugin.{id}.enabled");
     let _ = conn.execute("DELETE FROM settings WHERE key=?1", params![key]);
+    let _ = conn.execute(
+        "DELETE FROM settings WHERE key=?1",
+        params![auto_update_key(&id)],
+    );
     Ok(())
 }
 
@@ -1333,7 +1460,8 @@ pub fn set_plugin_enabled(db: State<'_, DbState>, id: String, enabled: bool) -> 
     Ok(())
 }
 
-#[tauri::command]
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
 pub fn plugin_engine_status(app: AppHandle) -> EngineStatus {
     let bin = ytdlp_path(&app);
     let out = silent_cmd(&bin)
@@ -1355,51 +1483,86 @@ pub fn plugin_engine_status(app: AppHandle) -> EngineStatus {
     }
 }
 
+/// Held while the engine file is written or replaced. Without it a first-run
+/// download started by Home and one started by pressing play wrote the same
+/// temp file at once, leaving a broken `yt-dlp.exe`.
+static ENGINE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn engine_lock() -> std::sync::MutexGuard<'static, ()> {
+    ENGINE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Downloads the official yt-dlp build into the app's data folder. Callers
+/// hold `engine_lock`.
+fn download_engine(app: &AppHandle) -> Result<(), String> {
+    let dest = app_engine_path(app);
+    crate::utils::remove_stale_copies(&dest);
+    let url = if cfg!(windows) {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+    } else if cfg!(target_os = "macos") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+    } else {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+    };
+    let mut progress = crate::utils::ProgressEmitter::new(app, "engine-download");
+    let result =
+        crate::utils::download_to_file(url, &dest, &mut |got, total| progress.update(got, total));
+    progress.finish(result.as_ref().err());
+    result.map_err(|e| format!("Tải yt-dlp thất bại ({e})"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&dest) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(&dest, perms);
+        }
+    }
+    Ok(())
+}
+
+/// Makes sure a yt-dlp that runs is there before searching, recommending,
+/// resolving or downloading.
+///
+/// The installer ships ffmpeg but not yt-dlp. Before this, only pressing play
+/// fetched it, so on a fresh install Home had no recommendations and every
+/// search failed with "program not found" until the engine was installed by
+/// hand in Extensions. Calls wait on one lock so a burst of requests downloads
+/// it once, and a working engine is remembered for the rest of the run.
+async fn ensure_engine(app: &AppHandle) -> Result<(), String> {
+    static READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if READY.load(std::sync::atomic::Ordering::Relaxed)
+        || !crate::platform::capabilities().external_engine
+    {
+        return Ok(());
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = engine_lock();
+        if READY.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        // Copies set aside last run while they were running are free by now.
+        crate::utils::remove_stale_copies(&app_engine_path(&app));
+        if !plugin_engine_status(app.clone()).installed {
+            download_engine(&app)?;
+        }
+        READY.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn install_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String> {
+    crate::platform::require(
+        crate::platform::capabilities().external_engine,
+        "Engine yt-dlp",
+    )?;
     tauri::async_runtime::spawn_blocking(move || {
-        let dest = app_engine_path(&app);
-        let url = if cfg!(windows) {
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
-        } else if cfg!(target_os = "macos") {
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
-        } else {
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
-        };
-
-        #[cfg(windows)]
-        {
-            let dest_str = dest.to_string_lossy().replace('\'', "''");
-            let script = format!(
-                "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
-                 Invoke-WebRequest -Uri '{url}' -OutFile '{dest_str}' -UseBasicParsing"
-            );
-            let st = silent_cmd("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-                .status()
-                .map_err(|e| format!("Không tải được yt-dlp: {e}"))?;
-            if !st.success() {
-                return Err("Tải yt-dlp thất bại (kiểm tra kết nối mạng)".into());
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let st = silent_cmd("curl")
-                .args(["-fsSL", url, "-o"])
-                .arg(&dest)
-                .status()
-                .map_err(|e| format!("Không chạy được curl: {e}"))?;
-            if !st.success() {
-                return Err("Tải yt-dlp thất bại".into());
-            }
-            use std::os::unix::fs::PermissionsExt;
-            if let Ok(meta) = std::fs::metadata(&dest) {
-                let mut perms = meta.permissions();
-                perms.set_mode(0o755);
-                let _ = std::fs::set_permissions(&dest, perms);
-            }
-        }
-
+        let _guard = engine_lock();
+        download_engine(&app)?;
         Ok(plugin_engine_status(app))
     })
     .await
@@ -1408,17 +1571,32 @@ pub async fn install_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String
 
 #[tauri::command]
 pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String> {
+    crate::platform::require(
+        crate::platform::capabilities().external_engine,
+        "Engine yt-dlp",
+    )?;
     tauri::async_runtime::spawn_blocking(move || {
+        // yt-dlp downloads its new version itself and reports no byte counts,
+        // so the corner note only shows that it is working.
+        let _guard = engine_lock();
+        let mut progress = crate::utils::ProgressEmitter::new(&app, "engine-update");
+        progress.update(0, None);
         let bin = ytdlp_path(&app);
-        let st = silent_cmd(&bin)
+        let result = silent_cmd(&bin)
             .arg("-U")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .map_err(|e| format!("Không cập nhật được yt-dlp: {e}"))?;
-        if !st.success() {
-            return Err("Cập nhật yt-dlp thất bại".into());
-        }
+            .map_err(|e| format!("Không cập nhật được yt-dlp: {e}"))
+            .and_then(|st| {
+                if st.success() {
+                    Ok(())
+                } else {
+                    Err("Cập nhật yt-dlp thất bại".to_string())
+                }
+            });
+        progress.finish(result.as_ref().err());
+        result?;
         Ok(plugin_engine_status(app))
     })
     .await
