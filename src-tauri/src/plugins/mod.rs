@@ -943,25 +943,266 @@ pub fn default_ytdlp_download(
     if let Ok(mut g) = DOWNLOAD_PID.lock() {
         *g = None;
     }
-    if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
-        let _ = ctx.app.emit(
-            "download://update",
-            serde_json::json!({ "id": task_id, "title": label, "status": "cancelled", "progress": 0.0 }),
-        );
-        return Err("Đã hủy tải video".into());
+    let ok = matches!(status, Ok(s) if s.success());
+    let result = match (ok, final_path) {
+        (true, Some(tmp)) => Ok(tmp),
+        (true, None) => {
+            finished_file_in(&work_dir).ok_or_else(|| "yt-dlp không báo file đầu ra".into())
+        }
+        (false, _) => Err(failure_message(&err_lines, |l| l.contains("ERROR"))),
+    };
+    job.finish(dest_dir, result)
+}
+
+/// The common part of every download: one at a time, a hidden work folder the
+/// library scanner ignores (so a cancelled or failed download leaves nothing
+/// behind), and progress events for the download dock.
+struct DownloadJob<'a> {
+    app: &'a AppHandle,
+    id: String,
+    label: String,
+    work_dir: PathBuf,
+    _guard: DownloadRunningGuard,
+}
+
+impl<'a> DownloadJob<'a> {
+    fn start(app: &'a AppHandle, dest_dir: &Path, label: &str) -> Result<Self, String> {
+        if DOWNLOAD_RUNNING.swap(true, Ordering::SeqCst) {
+            return Err("Đang tải một video khác — hãy chờ tải xong hoặc bấm Hủy trước".into());
+        }
+        let guard = DownloadRunningGuard;
+        // Only one download runs at a time, so any other temp folder is a
+        // leftover from a download interrupted by closing the app.
+        if let Ok(entries) = std::fs::read_dir(dest_dir) {
+            for e in entries.flatten() {
+                if e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".annntube-tmp-dl-")
+                    && e.path().is_dir()
+                {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
+        let id = format!("dl-{}", now_ms());
+        let work_dir = dest_dir.join(format!(".annntube-tmp-{id}"));
+        std::fs::create_dir_all(&work_dir)
+            .map_err(|e| format!("Không tạo được thư mục tải tạm: {e}"))?;
+        DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+        let job = DownloadJob {
+            app,
+            id,
+            label: label.to_string(),
+            work_dir,
+            _guard: guard,
+        };
+        job.emit("running", 0.0, serde_json::json!({}));
+        Ok(job)
     }
-    if !status.success() {
-        let _ = ctx.app.emit(
-            "download://update",
-            serde_json::json!({ "id": task_id, "title": label, "status": "error", "progress": 0.0 }),
-        );
-        return Err("Tải video thất bại".into());
+
+    fn emit(&self, status: &str, progress: f64, extra: serde_json::Value) {
+        let mut payload = serde_json::json!({ "id": self.id, "title": self.label, "status": status, "progress": progress });
+        if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
+            p.extend(e.clone());
+        }
+        let _ = self.app.emit("download://update", payload);
     }
-    let _ = ctx.app.emit(
-        "download://update",
-        serde_json::json!({ "id": task_id, "title": label, "status": "done", "progress": 100.0, "path": final_path }),
-    );
-    Ok(final_path)
+
+    /// Moves the finished file from the work folder into the library.
+    fn finish(self, dest_dir: &Path, result: Result<PathBuf, String>) -> Result<String, String> {
+        if let Ok(mut g) = DOWNLOAD_PID.lock() {
+            *g = None;
+        }
+        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+            remove_dir_with_retry(&self.work_dir);
+            self.emit("cancelled", 0.0, serde_json::json!({}));
+            return Err("Đã hủy tải video".into());
+        }
+        let moved = result.and_then(|tmp| {
+            let name = tmp
+                .file_name()
+                .map(|n| n.to_os_string())
+                .unwrap_or_default();
+            let dest = crate::scanner::unique_dest(dest_dir, &name);
+            std::fs::rename(&tmp, &dest)
+                .map(|_| dest)
+                .map_err(|e| format!("Không chuyển được file đã tải vào thư viện: {e}"))
+        });
+        remove_dir_with_retry(&self.work_dir);
+        match moved {
+            Ok(dest) => {
+                let path = dest.to_string_lossy().to_string();
+                self.emit("done", 100.0, serde_json::json!({ "path": path }));
+                Ok(path)
+            }
+            Err(e) => {
+                self.emit("error", 0.0, serde_json::json!({ "error": e }));
+                Err(e)
+            }
+        }
+    }
+}
+
+/// "Tải video thất bại: <the most telling line of the tool's errors>".
+fn failure_message(lines: &Mutex<Vec<String>>, telling: impl Fn(&str) -> bool) -> String {
+    let tail = lines
+        .lock()
+        .ok()
+        .and_then(|v| {
+            v.iter()
+                .rev()
+                .find(|l| telling(l))
+                .or_else(|| v.last())
+                .cloned()
+        })
+        .unwrap_or_default();
+    let tail: String = tail.trim().chars().take(240).collect();
+    if tail.is_empty() {
+        "Tải video thất bại".into()
+    } else {
+        format!("Tải video thất bại: {tail}")
+    }
+}
+
+/// Keeps the last 50 lines a child writes to stderr.
+fn collect_stderr(child: &mut std::process::Child) -> std::sync::Arc<Mutex<Vec<String>>> {
+    let lines: std::sync::Arc<Mutex<Vec<String>>> = Default::default();
+    if let Some(stderr) = child.stderr.take() {
+        let buf = lines.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Ok(mut v) = buf.lock() {
+                    v.push(line);
+                    if v.len() > 50 {
+                        v.remove(0);
+                    }
+                }
+            }
+        });
+    }
+    lines
+}
+
+/// Downloads what an extension's own `resolve()` found, for sources yt-dlp
+/// cannot read. ffmpeg reads the streams through the app's proxy, which adds
+/// the headers the source needs and handles HLS and picky CDNs the same way as
+/// playback, then copies video and audio (no re-encoding) into one file.
+pub fn download_resolved(
+    ctx: &PluginContext<'_>,
+    info: &RemoteStreamInfo,
+    dest_dir: &Path,
+    title: Option<&str>,
+) -> Result<String, String> {
+    let name = title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or(&info.title);
+    let job = DownloadJob::start(
+        ctx.app,
+        dest_dir,
+        if name.is_empty() {
+            &info.webpage_url
+        } else {
+            name
+        },
+    )?;
+    let proxy = |u: &str| {
+        crate::server::remote_proxy_url(
+            u.to_string(),
+            info.referer.clone(),
+            info.user_agent.clone(),
+            info.stream_session.clone(),
+        )
+    };
+    let file_stem = plain_file_name(name).unwrap_or_else(|| "video".into());
+    let run = |ext: &str| -> Result<PathBuf, String> {
+        let out = job.work_dir.join(format!("{file_stem}.{ext}"));
+        let mut cmd = silent_cmd(ffmpeg_path());
+        cmd.args([
+            "-hide_banner",
+            "-nostdin",
+            "-nostats",
+            "-loglevel",
+            "error",
+            "-y",
+        ]);
+        cmd.args(["-progress", "pipe:1"]);
+        cmd.arg("-i").arg(proxy(&info.stream_url));
+        if let Some(a) = &info.audio_url {
+            cmd.arg("-i").arg(proxy(a));
+            cmd.args(["-map", "0:v:0", "-map", "1:a:0"]);
+        }
+        cmd.args(["-c", "copy"]);
+        if ext == "mp4" {
+            cmd.args(["-movflags", "+faststart"]);
+        }
+        cmd.arg(&out);
+        let mut child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Không chạy được ffmpeg: {e}"))?;
+        if let Ok(mut g) = DOWNLOAD_PID.lock() {
+            *g = Some(child.id());
+        }
+        let err_lines = collect_stderr(&mut child);
+        if let Some(stdout) = child.stdout.take() {
+            let mut last = -1.0;
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(pct) = ffmpeg_progress(&line, info.duration) {
+                    if pct - last >= 0.5 {
+                        last = pct;
+                        job.emit("running", pct, serde_json::json!({}));
+                    }
+                }
+            }
+        }
+        let ok = matches!(child.wait(), Ok(s) if s.success());
+        if ok && out.is_file() {
+            Ok(out)
+        } else {
+            let _ = std::fs::remove_file(&out);
+            Err(failure_message(&err_lines, |_| true))
+        }
+    };
+    // MP4 plays everywhere; streams whose codecs MP4 cannot hold go into MKV.
+    let result = match run("mp4") {
+        Err(_) if !DOWNLOAD_CANCELLED.load(Ordering::SeqCst) => run("mkv"),
+        r => r,
+    };
+    job.finish(dest_dir, result)
+}
+
+/// Percent done from one line of ffmpeg's `-progress` output.
+fn ffmpeg_progress(line: &str, duration: f64) -> Option<f64> {
+    let us: f64 = line
+        .strip_prefix("out_time_us=")
+        .or_else(|| line.strip_prefix("out_time_ms="))?
+        .trim()
+        .parse()
+        .ok()?;
+    if duration <= 0.0 || us < 0.0 {
+        return None;
+    }
+    Some((us / 1_000_000.0 / duration * 100.0).clamp(0.0, 99.0))
+}
+
+/// A title made safe as a Windows file name, or None if nothing is left.
+fn plain_file_name(title: &str) -> Option<String> {
+    let clean: String = title
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean = clean.trim_matches(|c| c == '.' || c == ' ');
+    let short: String = clean.chars().take(100).collect();
+    let short = short.trim_end().to_string();
+    (!short.is_empty()).then_some(short)
 }
 
 #[tauri::command]
@@ -985,7 +1226,8 @@ pub fn cancel_download() -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
 pub fn list_plugins(app: AppHandle, db: State<'_, DbState>) -> Vec<PluginInfo> {
     all_adapters(&app)
         .into_iter()
