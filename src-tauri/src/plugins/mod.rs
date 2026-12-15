@@ -1603,6 +1603,44 @@ pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String>
     .map_err(|e| e.to_string())?
 }
 
+/// An enabled online source and what the search and recommendation commands
+/// need to know about it.
+struct EnabledSource {
+    adapter: Box<dyn SourcePlugin>,
+    cookies: String,
+    supports_shorts: bool,
+    /// Has its own way to search for Shorts (see `PluginCapabilities::shorts`).
+    shorts_search: bool,
+    needs_engine: bool,
+}
+
+fn enabled_sources(
+    app: &AppHandle,
+    db: &DbState,
+    wanted: impl Fn(&PluginCapabilities) -> bool,
+) -> Vec<EnabledSource> {
+    all_adapters(app)
+        .into_iter()
+        .filter_map(|adapter| {
+            let info = adapter.info();
+            if info.id == "local"
+                || !wanted(&info.capabilities)
+                || !get_plugin_enabled(db, &info.id, info.enabled)
+            {
+                return None;
+            }
+            let supports_shorts = info.media_types.iter().any(|m| m == "short");
+            Some(EnabledSource {
+                cookies: get_plugin_cookies_browser(db, &info.id),
+                shorts_search: supports_shorts && info.capabilities.shorts,
+                supports_shorts,
+                needs_engine: info.needs_engine,
+                adapter,
+            })
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub async fn plugin_search(
     app: AppHandle,
@@ -1617,26 +1655,16 @@ pub async fn plugin_search(
     }
     let count = limit.unwrap_or(18).clamp(1, 30);
     let start_offset = offset.unwrap_or(0).min(400);
-    let enabled_adapters: Vec<(Box<dyn SourcePlugin>, String, bool)> = all_adapters(&app)
-        .into_iter()
-        .filter_map(|a| {
-            let info = a.info();
-            if info.id != "local"
-                && info.capabilities.search
-                && get_plugin_enabled(&db, &info.id, info.enabled)
-            {
-                let c = get_plugin_cookies_browser(&db, &info.id);
-                let supports_shorts = info.media_types.iter().any(|m| m == "short");
-                Some((a, c, supports_shorts))
-            } else {
-                None
-            }
-        })
-        .collect();
-
+    let enabled_adapters = enabled_sources(&app, &db, |c| c.search);
     if enabled_adapters.is_empty() {
         return Ok(Vec::new());
     }
+    if enabled_adapters.iter().any(|a| a.needs_engine) {
+        ensure_engine(&app).await?;
+    }
+    // A second, smaller search for each source's Shorts, when its extension
+    // can search for them on their own.
+    let short_search: Vec<bool> = enabled_adapters.iter().map(|a| a.shorts_search).collect();
 
     tauri::async_runtime::spawn_blocking(move || {
         let bin = ytdlp_path(&app);
@@ -1644,28 +1672,29 @@ pub async fn plugin_search(
         let mut first_err: Option<String> = None;
 
         let q_ref = q.as_str();
-        let shorts_q = format!("{q} #shorts");
-        let shorts_q_ref = shorts_q.as_str();
         let shorts_offset = (start_offset / count) * 10;
 
         let results: Vec<Result<Vec<RemoteVideoItem>, String>> = std::thread::scope(|s| {
             let mut handles = Vec::new();
-            for (adapter, cookies, supports_shorts) in &enabled_adapters {
+            for (src, &shorts) in enabled_adapters.iter().zip(&short_search) {
+                let adapter = &src.adapter;
                 let ctx = PluginContext {
                     app: &app,
                     ytdlp_bin: bin.clone(),
-                    cookies_browser: cookies.clone(),
+                    cookies_browser: src.cookies.clone(),
+                    extra_args: Vec::new(),
+                    want: WantKind::Any,
                 };
                 handles.push(s.spawn(move || adapter.search(&ctx, q_ref, count, start_offset)));
-                if *supports_shorts && !q_ref.to_lowercase().contains("#short") {
+                if shorts {
                     let sctx = PluginContext {
                         app: &app,
                         ytdlp_bin: bin.clone(),
-                        cookies_browser: cookies.clone(),
+                        cookies_browser: src.cookies.clone(),
+                        extra_args: Vec::new(),
+                        want: WantKind::Short,
                     };
-                    handles.push(
-                        s.spawn(move || adapter.search(&sctx, shorts_q_ref, 10, shorts_offset)),
-                    );
+                    handles.push(s.spawn(move || adapter.search(&sctx, q_ref, 10, shorts_offset)));
                 }
             }
             handles
@@ -1712,86 +1741,61 @@ pub async fn plugin_recommendations(
     let count = limit.unwrap_or(16).clamp(2, 30);
     let start_offset = offset.unwrap_or(0).min(1000);
     let target_kind = kind.unwrap_or_else(|| "all".into());
-    let (user_seeds, explore_seed) = build_seed_queries(&db, &target_kind, start_offset);
+    let (user_seeds, explore_seed) = build_seed_queries(&db, start_offset);
     if user_seeds.is_empty() {
         return Ok(Vec::new());
     }
-    let (short_user_seeds, short_explore_seed) = if target_kind == "all" {
-        build_seed_queries(&db, "short", start_offset)
-    } else {
-        (Vec::new(), String::new())
-    };
     let page_idx = start_offset / 6;
     let user_offset = (page_idx % 4) * 6;
     let explore_offset = (page_idx / EXPLORE_TOPICS.len() as u32) * 6;
-    let enabled_adapters: Vec<(Box<dyn SourcePlugin>, String, bool)> = all_adapters(&app)
-        .into_iter()
-        .filter_map(|a| {
-            let info = a.info();
-            if info.id != "local"
-                && info.capabilities.recommend
-                && get_plugin_enabled(&db, &info.id, info.enabled)
-            {
-                let c = get_plugin_cookies_browser(&db, &info.id);
-                let supports_shorts = info.media_types.iter().any(|m| m == "short");
-                Some((a, c, supports_shorts))
-            } else {
-                None
-            }
-        })
-        .collect();
-
+    let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend);
+    if target_kind == "short" {
+        // The Shorts feed asks only sources that have Shorts.
+        enabled_adapters.retain(|a| a.supports_shorts);
+    }
     if enabled_adapters.is_empty() {
         return Ok(Vec::new());
     }
+    if enabled_adapters.iter().any(|a| a.needs_engine) {
+        ensure_engine(&app).await?;
+    }
+    // Each source is asked for what the feed shows; on Home ("all") a source
+    // that can search for Shorts on its own is also asked for them apart.
+    let main_want = match target_kind.as_str() {
+        "short" => WantKind::Short,
+        "video" => WantKind::Video,
+        _ => WantKind::Any,
+    };
+    let explore: Vec<String> = if explore_seed.is_empty() {
+        Vec::new()
+    } else {
+        vec![explore_seed.clone()]
+    };
 
     tauri::async_runtime::spawn_blocking(move || {
         let bin = ytdlp_path(&app);
         let mut buckets: Vec<Vec<RemoteVideoItem>> = Vec::new();
-        let user_seeds_ref = user_seeds.as_slice();
-        let explore_slice = std::slice::from_ref(&explore_seed);
-        let short_user_ref = short_user_seeds.as_slice();
-        let short_explore_slice = std::slice::from_ref(&short_explore_seed);
         let results: Vec<Result<Vec<RemoteVideoItem>, String>> = std::thread::scope(|s| {
             let mut handles = Vec::new();
-            for (adapter, cookies, supports_shorts) in &enabled_adapters {
-                let ctx = PluginContext {
-                    app: &app,
-                    ytdlp_bin: bin.clone(),
-                    cookies_browser: cookies.clone(),
-                };
-                handles.push(
-                    s.spawn(move || adapter.recommend(&ctx, user_seeds_ref, count, user_offset)),
-                );
-                if !explore_seed.is_empty() {
-                    let ectx = PluginContext {
-                        app: &app,
-                        ytdlp_bin: bin.clone(),
-                        cookies_browser: cookies.clone(),
-                    };
-                    handles.push(
-                        s.spawn(move || adapter.recommend(&ectx, explore_slice, 8, explore_offset)),
-                    );
+            for src in &enabled_adapters {
+                let adapter = &src.adapter;
+                let mut jobs: Vec<(&[String], u32, u32, WantKind)> = vec![
+                    (&user_seeds, count, user_offset, main_want),
+                    (&explore, 8, explore_offset, main_want),
+                ];
+                if main_want == WantKind::Any && src.shorts_search {
+                    jobs.push((&user_seeds, 14, user_offset, WantKind::Short));
+                    jobs.push((&explore, 14, explore_offset, WantKind::Short));
                 }
-                if target_kind == "all" && *supports_shorts && !short_user_ref.is_empty() {
-                    let sctx = PluginContext {
+                for (seeds, limit, off, want) in jobs.into_iter().filter(|j| !j.0.is_empty()) {
+                    let ctx = PluginContext {
                         app: &app,
                         ytdlp_bin: bin.clone(),
-                        cookies_browser: cookies.clone(),
+                        cookies_browser: src.cookies.clone(),
+                        extra_args: Vec::new(),
+                        want,
                     };
-                    handles.push(
-                        s.spawn(move || adapter.recommend(&sctx, short_user_ref, 14, user_offset)),
-                    );
-                    if !short_explore_seed.is_empty() {
-                        let sectx = PluginContext {
-                            app: &app,
-                            ytdlp_bin: bin.clone(),
-                            cookies_browser: cookies.clone(),
-                        };
-                        handles.push(s.spawn(move || {
-                            adapter.recommend(&sectx, short_explore_slice, 14, explore_offset)
-                        }));
-                    }
+                    handles.push(s.spawn(move || adapter.recommend(&ctx, seeds, limit, off)));
                 }
             }
             handles
@@ -1858,7 +1862,7 @@ const EXPLORE_TOPICS: &[&str] = &[
     "design showcase",
 ];
 
-fn build_seed_queries(db: &DbState, target_kind: &str, offset: u32) -> (Vec<String>, String) {
+fn build_seed_queries(db: &DbState, offset: u32) -> (Vec<String>, String) {
     let mut all_distinct: Vec<String> = Vec::new();
     let mut seen_tokens: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -1909,15 +1913,7 @@ fn build_seed_queries(db: &DbState, target_kind: &str, offset: u32) -> (Vec<Stri
     }
 
     let explore = EXPLORE_TOPICS[page_idx % EXPLORE_TOPICS.len()].to_string();
-
-    if target_kind == "short" {
-        (
-            picked.into_iter().map(|q| format!("{q} #shorts")).collect(),
-            format!("{explore} #shorts"),
-        )
-    } else {
-        (picked, explore)
-    }
+    (picked, explore)
 }
 
 fn diversify_items(items: Vec<RemoteVideoItem>, max_per_uploader: usize) -> Vec<RemoteVideoItem> {
@@ -1996,18 +1992,120 @@ pub async fn plugin_resolve(
 ) -> Result<RemoteStreamInfo, String> {
     let adapter = find_enabled_adapter(&app, &db, &url)
         .ok_or_else(|| "URL chưa khớp với plugin nào đang bật trong Extensions".to_string())?;
-    let cookies = get_plugin_cookies_browser(&db, &adapter.info().id);
+    let info = adapter.info();
+    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    if info.needs_engine {
+        ensure_engine(&app).await?;
+    }
+    let short_only = !info.media_types.is_empty() && info.media_types.iter().all(|m| m == "short");
+    let markers = ShortMarkers::of(&info);
+    let own_hosts: Vec<String> = info.domains.iter().chain(&info.hosts).cloned().collect();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = PluginContext {
+        let policy = adapter.resolve_policy();
+        let kind_of = |mut info: RemoteStreamInfo| {
+            // Both links count: yt-dlp gives a Short's page as `watch?v=`, so
+            // the link that was opened may be the only one marking it.
+            let kind = |link: &str| {
+                classify_media_kind(link, &info.title, info.duration, short_only, &markers)
+            };
+            // A kind the extension decided itself wins.
+            info.media_kind = if matches!(info.media_kind.as_str(), "short" | "video") {
+                info.media_kind.clone()
+            } else if kind(&url) == "short" {
+                "short".into()
+            } else {
+                kind(&info.webpage_url)
+            };
+            attach_stream_session(&mut info, &own_hosts);
+            info
+        };
+        let mut ctx = PluginContext {
             app: &app,
             ytdlp_bin: ytdlp_path(&app),
             cookies_browser: cookies,
+            extra_args: Vec::new(),
+            want: WantKind::Any,
         };
-        adapter.resolve(&ctx, &url)
+        let mut attempt = 1;
+        loop {
+            // Every other attempt adds the source's retry options, for sites
+            // where one of two ways of reading them gives refused links.
+            ctx.extra_args = if attempt % 2 == 0 {
+                policy.retry_args.clone()
+            } else {
+                Vec::new()
+            };
+            let info = adapter.resolve(&ctx, &url)?;
+            if policy.attempts <= 1 || !stream_is_forbidden(&info) {
+                return Ok(kind_of(info));
+            }
+            if attempt >= policy.attempts {
+                return Err(FORBIDDEN_STREAM_ERR.to_string());
+            }
+            attempt += 1;
+        }
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+const FORBIDDEN_STREAM_ERR: &str = "Trang nguồn từ chối luồng phát (403) sau nhiều lần thử. \
+Hãy thử lại sau ít phút hoặc cập nhật engine yt-dlp trong Extensions.";
+
+/// Whether the site refuses the resolved links. Some sites refuse part of the
+/// links yt-dlp returns, and resolving again usually gives a working one. Such
+/// a link may still serve the first few MB and only answer 403 to a request
+/// that reaches further, so a small range does not show it: the check asks for
+/// the whole stream, as the player does, and closes the connection once the
+/// status line is in. Network errors count as usable so an offline check never
+/// blocks playback.
+fn stream_is_forbidden(info: &RemoteStreamInfo) -> bool {
+    let probe = |u: &str, range: &str| {
+        let mut req = crate::utils::http_client()
+            .get(u)
+            .header("Range", range)
+            .timeout(Duration::from_secs(8));
+        if let Some(ua) = &info.user_agent {
+            req = req.header("User-Agent", ua.as_str());
+        }
+        if let Some(r) = &info.referer {
+            req = req.header("Referer", r.as_str());
+        }
+        for (name, value) in &info.stream_headers {
+            req = req.header(name.as_str(), value.as_str());
+        }
+        req.send().ok()
+    };
+    [Some(&info.stream_url), info.audio_url.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .any(|u| {
+            // Bounded ranges: some CDNs (Bilibili) refuse an open one outright.
+            let Some(head) = probe(u, "bytes=0-1023") else {
+                return false;
+            };
+            if head.status() == reqwest::StatusCode::FORBIDDEN {
+                return true;
+            }
+            // Some refused YouTube links serve their first megabyte and then
+            // nothing, so a later piece is checked too.
+            let total = head
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit('/').next())
+                .and_then(|t| t.trim().parse::<u64>().ok());
+            match total {
+                Some(t) if t > 4 * 1024 * 1024 => {
+                    let at = t / 4 * 3;
+                    probe(u, &format!("bytes={at}-{}", at + 1023))
+                        .is_some_and(|r| r.status() == reqwest::StatusCode::FORBIDDEN)
+                }
+                _ => false,
+            }
+        })
 }
 
 #[tauri::command]
@@ -2020,18 +2118,28 @@ pub async fn plugin_download(
 ) -> Result<String, String> {
     let adapter = find_enabled_adapter(&app, &db, &url)
         .ok_or_else(|| "URL chưa khớp với plugin nào đang bật trong Extensions".to_string())?;
-    let cookies = get_plugin_cookies_browser(&db, &adapter.info().id);
+    let info = adapter.info();
+    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    // A source with its own resolve() downloads with ffmpeg, without yt-dlp.
+    if info.needs_engine {
+        ensure_engine(&app).await?;
+    }
 
-    tauri::async_runtime::spawn_blocking(move || {
+    let app_handle = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
         let ctx = PluginContext {
             app: &app,
             ytdlp_bin: ytdlp_path(&app),
             cookies_browser: cookies,
+            extra_args: Vec::new(),
+            want: WantKind::Any,
         };
         adapter.download(&ctx, &url, Path::new(&dest_dir), title.as_deref())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    crate::db::record_managed_file(&app_handle, &res);
+    Ok(res)
 }
 
 #[cfg(test)]
