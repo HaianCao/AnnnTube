@@ -1,8 +1,10 @@
 mod compress;
 mod db;
+mod platform;
 mod plugins;
 mod scanner;
 mod server;
+mod updater;
 mod utils;
 
 use std::sync::Mutex;
@@ -12,6 +14,7 @@ pub fn run() {
     server::start_server();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let db_file = db::db_path(app.handle());
             if let Some(parent) = db_file.parent() {
@@ -20,17 +23,27 @@ pub fn run() {
                 server::set_thumbs_dir(thumbs);
             }
             let conn = db::init_db_at(&db_file).map_err(std::io::Error::other)?;
+            if let Ok(v) = conn.query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                [plugins::providers::SEARCH_LIMIT_KEY],
+                |r| r.get::<_, String>(0),
+            ) {
+                plugins::providers::set_search_limit(&v);
+            }
             app.manage(db::DbState(Mutex::new(conn)));
             compress::reconcile_jobs(app.handle());
             Ok(())
         })
-        .on_window_event(|_window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { .. } => {
                 compress::kill_active_ffmpeg_on_exit();
                 let _ = plugins::cancel_download();
             }
+            tauri::WindowEvent::Resized(_) => platform::webview_memory::on_window_resized(window),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            platform::get_capabilities,
             scanner::check_ffmpeg,
             scanner::scan_videos,
             scanner::storage_stats,
@@ -66,9 +79,12 @@ pub fn run() {
             plugins::set_plugin_enabled,
             plugins::fetch_marketplace_extensions,
             plugins::install_marketplace_extension,
+            plugins::auto_update_extensions,
             plugins::uninstall_marketplace_extension,
             plugins::plugin_engine_status,
             plugins::install_ytdlp_engine,
+            updater::check_app_update,
+            updater::install_app_update,
             plugins::update_ytdlp_engine,
             plugins::plugin_search,
             plugins::plugin_recommendations,
