@@ -1,20 +1,80 @@
+use super::registry::{fill_id_template, YtdlpOptions};
 use super::{
-    apply_cookies_arg, classify_media_kind, PluginCapabilities, PluginContext, PluginInfo,
-    RemoteVideoItem, SourcePlugin,
+    apply_cookies_arg, classify_media_kind, details, PluginCapabilities, PluginContext, PluginInfo,
+    RemoteVideoItem, ShortMarkers, SourcePlugin,
 };
 use crate::utils::{run_output_with_timeout, silent_cmd};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
+
+/// Settings key for the most yt-dlp searches that may run at once.
+/// Empty or "0" means no limit.
+pub const SEARCH_LIMIT_KEY: &str = "ytdlp_max_parallel";
+/// The lowest limit Settings offers: one page of recommendations needs
+/// several searches, and below this it takes too long to load.
+const MIN_SEARCH_LIMIT: usize = 2;
+
+/// Each search is its own yt-dlp process (100-150 MB), and one page of
+/// recommendations starts one per seed query, so while loading more the app
+/// can briefly hold 300+ MB in them. Limiting it lowers that peak, but pages
+/// load more slowly (about 3 s with no limit, 8-10 s with 2, measured).
+static SEARCH_LIMIT: AtomicUsize = AtomicUsize::new(0);
+static RUNNING: Mutex<usize> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+
+/// Parses the stored setting: 0 for no limit, otherwise at least the minimum.
+pub fn parse_search_limit(value: &str) -> usize {
+    match value.trim().parse::<usize>() {
+        Ok(0) | Err(_) => 0,
+        Ok(n) => n.max(MIN_SEARCH_LIMIT),
+    }
+}
+
+pub fn set_search_limit(value: &str) {
+    SEARCH_LIMIT.store(parse_search_limit(value), Ordering::SeqCst);
+    // Searches waiting under a lower limit may start now.
+    FREED.notify_all();
+}
+
+/// Holds one search slot until dropped.
+struct SearchSlot;
+
+impl SearchSlot {
+    fn acquire() -> Self {
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let limit = SEARCH_LIMIT.load(Ordering::SeqCst);
+            if limit == 0 || *running < limit {
+                break;
+            }
+            running = FREED.wait(running).unwrap_or_else(|e| e.into_inner());
+        }
+        *running += 1;
+        SearchSlot
+    }
+}
+
+impl Drop for SearchSlot {
+    fn drop(&mut self) {
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        *running = running.saturating_sub(1);
+        FREED.notify_one();
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn ytdlp_search(
     ctx: &PluginContext<'_>,
     plugin_id: &str,
     plugin_name: &str,
-    primary_domain: &str,
-    prefix: &str,
-    query: &str,
+    opts: &YtdlpOptions,
+    markers: &ShortMarkers,
+    // What yt-dlp reads: a search like `ytsearch20:cats`, or a page link.
+    target: &str,
     limit: u32,
     offset: u32,
+    // Every result is a Short (a Shorts-only source or page).
     short_only: bool,
 ) -> Result<Vec<RemoteVideoItem>, String> {
     let start = offset.saturating_add(1);
@@ -29,11 +89,16 @@ pub fn ytdlp_search(
         &start.to_string(),
         "--playlist-end",
         &end.to_string(),
-        &format!("{prefix}{end}:{query}"),
+        "--",
+        target,
     ]);
     apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
-    let out = run_output_with_timeout(cmd, Duration::from_secs(20))
-        .map_err(|e| format!("Tìm kiếm {plugin_name} thất bại ({e})"))?;
+    let out = {
+        // Waits before the process starts, so the wait does not use up its timeout.
+        let _slot = SearchSlot::acquire();
+        run_output_with_timeout(cmd, Duration::from_secs(20))
+    }
+    .map_err(|e| format!("Tìm kiếm {plugin_name} thất bại ({e})"))?;
 
     if !out.status.success() && out.stdout.is_empty() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -50,7 +115,29 @@ pub fn ytdlp_search(
             continue;
         };
         let id = v["id"].as_str().unwrap_or_default().to_string();
-        let title = v["title"].as_str().unwrap_or("Video").to_string();
+        let uploader = v["uploader"]
+            .as_str()
+            .or_else(|| v["channel"].as_str())
+            .map(String::from);
+        // Pages like a hashtag's Shorts list give no title; the playlist's
+        // name (e.g. "lofi - Shorts") stands in until the video is played.
+        let raw_title = v["title"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map(String::from)
+            .or_else(|| {
+                // yt-dlp keeps a hashtag page's name as it appears in the link.
+                v["playlist_title"]
+                    .as_str()
+                    .filter(|t| !t.trim().is_empty())
+                    .map(|t| {
+                        percent_encoding::percent_decode_str(t)
+                            .decode_utf8_lossy()
+                            .into_owned()
+                    })
+            })
+            .unwrap_or_else(|| "Video".into());
+        let title = details::clean_title(&raw_title, uploader.as_deref());
         let Some(webpage_url) = v["url"]
             .as_str()
             .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
@@ -62,22 +149,23 @@ pub fn ytdlp_search(
                     .map(String::from)
             })
             .or_else(|| {
-                if plugin_id == "youtube" && !id.is_empty() {
-                    Some(format!("https://{primary_domain}/watch?v={id}"))
-                } else {
-                    None
-                }
+                opts.watch_url_template
+                    .as_deref()
+                    .and_then(|t| fill_id_template(t, &id))
             })
         else {
             continue;
         };
         let ie_key = v["ie_key"].as_str().unwrap_or("");
         let lower_url = webpage_url.to_lowercase();
-        if ie_key.eq_ignore_ascii_case("YoutubeTab")
-            || lower_url.contains("/channel/")
-            || lower_url.contains("/playlist?")
-            || lower_url.contains("/@")
-            || lower_url.contains("/user/")
+        if opts
+            .skip_extractors
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(ie_key))
+            || opts
+                .skip_url_contains
+                .iter()
+                .any(|p| lower_url.contains(&p.to_lowercase()))
         {
             continue;
         }
@@ -92,19 +180,13 @@ pub fn ytdlp_search(
                     .map(String::from)
             })
             .or_else(|| {
-                if plugin_id == "youtube" && !id.is_empty() {
-                    Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
-                } else {
-                    None
-                }
+                opts.thumbnail_template
+                    .as_deref()
+                    .and_then(|t| fill_id_template(t, &id))
             });
         let duration = v["duration"].as_f64().unwrap_or(0.0);
-        let uploader = v["uploader"]
-            .as_str()
-            .or_else(|| v["channel"].as_str())
-            .map(String::from);
 
-        let media_kind = classify_media_kind(&webpage_url, &title, duration, short_only);
+        let media_kind = classify_media_kind(&webpage_url, &title, duration, short_only, markers);
         results.push(RemoteVideoItem {
             id,
             plugin_id: plugin_id.into(),
@@ -117,6 +199,7 @@ pub fn ytdlp_search(
             media_kind,
             tags: vec![plugin_id.into()],
             score: 1.0 - (idx as f32 * 0.01),
+            details: details::from_ytdlp(&v, details::SNIPPET_CHARS),
         });
     }
     Ok(results)
@@ -152,11 +235,20 @@ impl SourcePlugin for LocalPlugin {
             locale_name: None,
             locale_dict: None,
             enabled: true,
+            runtime: "builtin".into(),
+            needs_engine: false,
+            permissions: vec![],
+            hosts: vec![],
+            card_thumbnail_rules: vec![],
+            short_search_suffix: None,
+            short_url_contains: vec![],
+            short_title_contains: vec![],
             capabilities: PluginCapabilities {
                 search: true,
                 recommend: true,
                 resolve: true,
                 download: false,
+                shorts: false,
             },
         }
     }
@@ -169,4 +261,45 @@ impl SourcePlugin for LocalPlugin {
 
 pub fn builtin_adapters() -> Vec<Box<dyn SourcePlugin>> {
     vec![Box::new(LocalPlugin)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_limit_setting_is_parsed() {
+        assert_eq!(parse_search_limit(""), 0);
+        assert_eq!(parse_search_limit("0"), 0);
+        assert_eq!(parse_search_limit("abc"), 0);
+        assert_eq!(parse_search_limit("1"), MIN_SEARCH_LIMIT);
+        assert_eq!(parse_search_limit(" 3 "), 3);
+    }
+
+    #[test]
+    fn search_slots_respect_the_limit() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        let run = |limit: &str| {
+            set_search_limit(limit);
+            let peak = Arc::new(AtomicUsize::new(0));
+            let now = Arc::new(AtomicUsize::new(0));
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    let (peak, now) = (peak.clone(), now.clone());
+                    s.spawn(move || {
+                        let _slot = SearchSlot::acquire();
+                        let cur = now.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(cur, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(40));
+                        now.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+            });
+            peak.load(Ordering::SeqCst)
+        };
+        assert!(run("2") <= 2);
+        assert!(run("") > 2, "no limit should let them run together");
+        set_search_limit("");
+    }
 }
