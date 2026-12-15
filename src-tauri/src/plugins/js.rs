@@ -951,3 +951,419 @@ pub fn verify_script(
     }
     Ok(source)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    #[test]
+    fn plugin_http_does_not_follow_redirects_off_its_domains() {
+        // Answers every request with a redirect to the given location.
+        let serve = |location: &'static str| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for mut s in l.incoming().flatten().take(4) {
+                    let mut buf = [0u8; 2048];
+                    let _ = std::io::Read::read(&mut s, &mut buf);
+                    let resp = if location.is_empty() {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                            .to_string()
+                    } else {
+                        format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    };
+                    let _ = s.write_all(resp.as_bytes());
+                }
+            });
+            port
+        };
+        let env = |hosts: &[&str]| HostEnv {
+            plugin_id: "demo".into(),
+            allowed_hosts: Some(hosts.iter().map(|h| h.to_string()).collect()),
+            storage_path: None,
+            deadline: Instant::now() + Duration::from_secs(10),
+            requests: Mutex::new(0),
+        };
+
+        // 127.0.0.1 is allowed, localhost is not: the redirect must be refused.
+        let off = serve("http://localhost:9/secret");
+        let err = env(&["127.0.0.1"])
+            .http(&format!(r#"{{"url":"http://127.0.0.1:{off}/"}}"#))
+            .unwrap_err();
+        assert!(err.contains("localhost"), "{err}");
+
+        // A redirect that stays on an allowed host is followed.
+        let target = serve("");
+        let hop = Box::leak(format!("http://127.0.0.1:{target}/ok").into_boxed_str());
+        let on = serve(hop);
+        let body = env(&["127.0.0.1"])
+            .http(&format!(r#"{{"url":"http://127.0.0.1:{on}/"}}"#))
+            .unwrap();
+        assert!(body.contains(r#""body":"ok""#), "{body}");
+    }
+
+    fn manifest(perms: &[&str]) -> PluginManifest {
+        let mut m: PluginManifest = serde_json::from_value(serde_json::json!({
+            "id": "demo",
+            "name": "Demo",
+            "version": "1.0.0",
+            "author": "me",
+            "description": "demo plugin",
+            "domains": ["example.com"],
+            "main_url": "https://example.com/main.js",
+        }))
+        .unwrap();
+        m.permissions = perms.iter().map(|s| s.to_string()).collect();
+        m
+    }
+
+    fn script(src: &str, perms: &[&str]) -> JsScript {
+        let dir = std::env::temp_dir().join(format!("annn_js_{}", crate::utils::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        JsScript::from_manifest(&manifest(perms), src.into(), dir.join("demo.storage.json"))
+    }
+
+    #[test]
+    fn detects_exports_and_calls_async_functions() {
+        let s = script(
+            "async function search(q, o) { return [{ title: q + o.limit, url: 'https://example.com/v/1' }]; }
+             function resolve(u) { return { streamUrl: u + '.mp4' }; }",
+            &[],
+        );
+        assert_eq!(
+            s.exports().unwrap(),
+            JsExports {
+                search: true,
+                recommend: false,
+                resolve: true
+            }
+        );
+        let out = s
+            .call(
+                "search",
+                serde_json::json!(["cat", {"limit": 3}]),
+                SEARCH_TIMEOUT,
+            )
+            .unwrap();
+        assert_eq!(out[0]["title"], "cat3");
+        let out = s
+            .call(
+                "resolve",
+                serde_json::json!(["https://example.com/v/1"]),
+                SEARCH_TIMEOUT,
+            )
+            .unwrap();
+        assert_eq!(out["streamUrl"], "https://example.com/v/1.mp4");
+    }
+
+    #[test]
+    fn surfaces_errors_and_missing_functions() {
+        let s = script("function search() { throw new Error('boom'); }", &[]);
+        let err = s
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap_err();
+        assert!(err.contains("boom"), "{err}");
+        let err = s
+            .call("resolve", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap_err();
+        assert!(err.contains("resolve"), "{err}");
+        let err = script("function (", &[]).exports().unwrap_err();
+        assert!(err.contains("nạp plugin"), "{err}");
+    }
+
+    #[test]
+    fn infinite_loops_are_interrupted() {
+        let s = script("function search() { for (;;) {} }", &[]);
+        let start = Instant::now();
+        let err = s
+            .call("search", serde_json::json!([]), Duration::from_millis(300))
+            .unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn sandbox_has_no_host_escape_hatches() {
+        let s = script(
+            "function search() { return [typeof require, typeof std, typeof os, typeof __annn_host, typeof annn.http.get]; }",
+            &[],
+        );
+        let out = s
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap();
+        assert_eq!(
+            out,
+            serde_json::json!([
+                "undefined",
+                "undefined",
+                "undefined",
+                "undefined",
+                "function"
+            ])
+        );
+    }
+
+    #[test]
+    fn network_requires_permission_and_allowed_host() {
+        let no_perm = script(
+            "function search() { return annn.http.get('https://example.com/'); }",
+            &[],
+        );
+        let err = no_perm
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap_err();
+        assert!(err.contains("network"), "{err}");
+
+        let other_host = script(
+            "function search() { return annn.http.get('https://evil.test/'); }",
+            &[PERM_NETWORK],
+        );
+        let err = other_host
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap_err();
+        assert!(err.contains("evil.test"), "{err}");
+    }
+
+    #[test]
+    fn network_reaches_allowed_host() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = s.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+            let body = if req.contains("x-test: 1") {
+                r#"{"ok":true}"#
+            } else {
+                r#"{"ok":false}"#
+            };
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let mut m = manifest(&[PERM_NETWORK]);
+        m.hosts = vec!["127.0.0.1".into()];
+        let s = JsScript::from_manifest(
+            &m,
+            format!(
+                "async function search() {{ return annn.http.getJson('http://127.0.0.1:{port}/x', {{ headers: {{ 'X-Test': '1' }} }}); }}"
+            ),
+            std::env::temp_dir(),
+        );
+        let out = s
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(out, serde_json::json!({"ok": true}));
+    }
+
+    #[test]
+    fn storage_persists_between_calls_only_with_permission() {
+        let s = script(
+            "function search() { const n = (annn.storage.get('n') || 0) + 1; annn.storage.set('n', n); return n; }",
+            &[PERM_STORAGE],
+        );
+        assert_eq!(
+            s.call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            s.call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+                .unwrap(),
+            2
+        );
+
+        let denied = script("function search() { return annn.storage.get('n'); }", &[]);
+        let err = denied
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap_err();
+        assert!(err.contains("storage"), "{err}");
+    }
+
+    #[test]
+    fn plugin_results_are_validated_and_mapped() {
+        let src = "function search(q, o) { return [
+            { title: 'ok', url: 'https://www.example.com/watch/1', duration: 30, thumbnail: 'javascript:x' },
+            { title: 'wrong host', url: 'https://other.com/v' },
+            { title: 'bad scheme', url: 'file:///etc/passwd' },
+            { url: 'https://example.com/missing-title' },
+          ]; }
+          function resolve(u) { return { streamUrl: 'https://cdn.example.com/a.m3u8', subtitles: [{ lang: 'vi', url: 'https://example.com/vi.vtt' }, { lang: 'x', url: 'data:,' }] }; }";
+        let m = manifest(&[]);
+        let plugin = JsSourcePlugin {
+            script: JsScript::from_manifest(&m, src.into(), std::env::temp_dir()),
+            manifest: m,
+        };
+        let items = plugin
+            .to_items(
+                plugin
+                    .script
+                    .call("search", serde_json::json!(["q", {}]), SEARCH_TIMEOUT)
+                    .unwrap(),
+                10,
+            )
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "ok");
+        assert_eq!(items[0].media_kind, "short");
+        assert_eq!(items[0].thumbnail, None);
+        assert_eq!(items[0].plugin_id, "demo");
+
+        let info = plugin.info();
+        assert_eq!(info.runtime, "js");
+        assert!(info.capabilities.search && info.capabilities.recommend);
+        assert!(info.capabilities.shorts);
+        assert!(!info.needs_engine);
+    }
+
+    #[test]
+    fn plugin_details_are_sanitized() {
+        let src = "function search(q, o) { return [
+            { title: 'a', url: 'https://example.com/v/1', uploadDate: '2025-09-24T00:00:00Z',
+              viewCount: 8033, likeCount: -1, description: '  mô tả  ', channelUrl: 'javascript:x',
+              channelVerified: true, liveStatus: 'is_live', concurrentViewers: 12.7,
+              width: 1920, height: 99999, categories: ['Film', ''], language: 'en' },
+            { title: 'b', url: 'https://example.com/v/2', uploadDate: 'yesterday', viewCount: 'lots' },
+          ]; }";
+        let m = manifest(&[]);
+        let plugin = JsSourcePlugin {
+            script: JsScript::from_manifest(&m, src.into(), std::env::temp_dir()),
+            manifest: m,
+        };
+        let out = plugin
+            .script
+            .call("search", serde_json::json!(["q", {}]), SEARCH_TIMEOUT)
+            .unwrap();
+        let items = plugin.to_items(out, 10).unwrap();
+        let d = &items[0].details;
+        assert_eq!(d.upload_date.as_deref(), Some("2025-09-24"));
+        assert_eq!((d.view_count, d.like_count), (Some(8033), None));
+        assert_eq!(d.description.as_deref(), Some("mô tả"));
+        assert_eq!(d.channel_url, None);
+        assert!(d.channel_verified);
+        assert_eq!(d.live_status.as_deref(), Some("is_live"));
+        assert_eq!(d.concurrent_viewers, Some(12));
+        assert_eq!((d.width, d.height), (Some(1920), None));
+        assert_eq!(d.categories, vec!["Film"]);
+        // A wrongly typed field drops the item's details, never the item.
+        assert_eq!(items.len(), 2, "{items:?}");
+        assert_eq!(items[1].details.upload_date, None);
+    }
+
+    #[test]
+    fn verify_script_checks_hash_and_hooks() {
+        let m = manifest(&[]);
+        let src = b"function search() { return []; }";
+        let good = sha256_hex(src);
+        assert!(verify_script(&m, src, Some(&good)).is_ok());
+        assert!(verify_script(&m, src, Some(&"0".repeat(64)))
+            .unwrap_err()
+            .contains("SHA-256"));
+        assert!(verify_script(&m, b"const x = 1;", None).is_err());
+    }
+
+    #[test]
+    fn manifest_rules_for_js_plugins() {
+        use super::super::registry::validate_manifest;
+        let mut m = manifest(&[PERM_NETWORK]);
+        assert!(validate_manifest(&m).unwrap_err().contains("main_sha256"));
+        m.main_sha256 = Some("a".repeat(64));
+        assert!(validate_manifest(&m).is_ok());
+
+        m.main_url = Some("http://evil.com/x.js".into());
+        assert!(validate_manifest(&m).is_err());
+        m.main_url = Some("http://127.0.0.1:5500/main.js".into());
+        m.main_sha256 = None;
+        assert!(
+            validate_manifest(&m).is_ok(),
+            "local dev server allowed unsigned"
+        );
+
+        m.permissions = vec!["filesystem".into()];
+        assert!(validate_manifest(&m).unwrap_err().contains("filesystem"));
+        m.permissions = vec![];
+        m.platforms = vec!["tv".into()];
+        assert!(validate_manifest(&m).is_err());
+        m.platforms = vec!["desktop".into()];
+        m.hosts = vec!["api.example.com".into(), "bad/host".into()];
+        assert!(validate_manifest(&m).unwrap_err().contains("bad/host"));
+
+        let mut ytdlp = manifest(&[]);
+        ytdlp.main_url = None;
+        assert!(validate_manifest(&ytdlp).is_ok());
+        ytdlp.permissions = vec![PERM_NETWORK.into()];
+        assert!(
+            validate_manifest(&ytdlp).is_err(),
+            "permissions need a JS plugin"
+        );
+    }
+
+    /// Live smoke test for a plugin package on disk (needs network):
+    /// `ANNN_PLUGIN_DIR=../../annntube-extensions/extensions/internet-archive ANNN_PLUGIN_QUERY=nasa cargo test live_plugin -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_plugin_smoke() {
+        let Ok(dir) = std::env::var("ANNN_PLUGIN_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let query = std::env::var("ANNN_PLUGIN_QUERY").unwrap_or_else(|_| "music".into());
+        let raw = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
+        let mut m: PluginManifest = serde_json::from_str(&raw).unwrap();
+        m.main_url = Some("http://127.0.0.1/main.js".into());
+        let source = std::fs::read_to_string(dir.join("main.js")).unwrap();
+        let plugin = JsSourcePlugin {
+            script: JsScript::from_manifest(
+                &m,
+                source,
+                std::env::temp_dir().join("live.storage.json"),
+            ),
+            manifest: m,
+        };
+        let items = plugin
+            .to_items(
+                plugin
+                    .script
+                    .call(
+                        "search",
+                        serde_json::json!([query, {"limit": 5, "offset": 0}]),
+                        SEARCH_TIMEOUT,
+                    )
+                    .unwrap(),
+                5,
+            )
+            .unwrap();
+        assert!(!items.is_empty(), "search returned nothing");
+        for it in &items {
+            println!(
+                "{} | {} | {:.0}s | {:?} | {:?} | {:?}",
+                it.title,
+                it.webpage_url,
+                it.duration,
+                it.uploader,
+                it.details.upload_date,
+                it.details.view_count
+            );
+        }
+        if plugin.exports().resolve {
+            let out = plugin
+                .script
+                .call(
+                    "resolve",
+                    serde_json::json!([items[0].webpage_url]),
+                    RESOLVE_TIMEOUT,
+                )
+                .unwrap();
+            println!("resolve -> {}", out["streamUrl"]);
+            println!("subtitles -> {}", out["subtitles"]);
+            assert!(out["streamUrl"].as_str().unwrap().starts_with("https://"));
+        }
+    }
+}
