@@ -337,7 +337,15 @@ pub trait SourcePlugin: Send + Sync {
     }
 
     fn resolve(&self, ctx: &PluginContext<'_>, url: &str) -> Result<RemoteStreamInfo, String> {
-        default_ytdlp_resolve(ctx, &self.info().id, url)
+        default_ytdlp_resolve(ctx, &self.info().id, url, None)
+    }
+
+    /// Plain sources take the first link yt-dlp gives.
+    fn resolve_policy(&self) -> ResolvePolicy {
+        ResolvePolicy {
+            attempts: 1,
+            retry_args: Vec::new(),
+        }
     }
 
     fn download(
@@ -355,7 +363,7 @@ fn all_adapters(app: &AppHandle) -> Vec<Box<dyn SourcePlugin>> {
     let mut list = providers::builtin_adapters();
     let dir = registry::plugins_dir(app);
     for manifest in registry::load_installed_manifests_from(&dir) {
-        list.push(Box::new(registry::DynamicYtdlpAdapter { manifest }));
+        list.extend(registry::load_adapter(&dir, manifest));
     }
     list
 }
@@ -440,8 +448,9 @@ fn get_plugin_cookies_browser(db: &DbState, id: &str) -> String {
     get_cookies_browser(db)
 }
 
-#[tauri::command]
-pub fn open_external_url(url: String) -> Result<(), String> {
+// Off the UI thread: touches the disk or spawns a process.
+#[tauri::command(async)]
+pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     let u = url.trim();
     if !u.starts_with("https://")
         || u.len() > 300
@@ -450,34 +459,7 @@ pub fn open_external_url(url: String) -> Result<(), String> {
     {
         return Err("URL đăng nhập không hợp lệ".into());
     }
-    #[cfg(windows)]
-    {
-        silent_cmd("cmd")
-            .args(["/C", "start", "", u])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Không mở được trình duyệt: {e}"))?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        silent_cmd("open")
-            .arg(u)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Không mở được trình duyệt: {e}"))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        silent_cmd("xdg-open")
-            .arg(u)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Không mở được trình duyệt: {e}"))?;
-    }
-    Ok(())
+    crate::platform::open_url(&app, u)
 }
 
 pub fn is_allowed_cookies_browser(browser: &str) -> bool {
@@ -487,9 +469,41 @@ pub fn is_allowed_cookies_browser(browser: &str) -> bool {
     )
 }
 
+/// Whether this yt-dlp build lists `option` in its `--help`. Older builds fail
+/// on options they do not know, so newer ones are only passed when listed. The
+/// help text is read once per binary.
+fn ytdlp_supports(ytdlp: &Path, option: &str) -> bool {
+    static HELP: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
+    let Ok(mut cache) = HELP.lock() else {
+        return false;
+    };
+    if !cache.iter().any(|(p, _)| p == ytdlp) {
+        let text = silent_cmd(ytdlp)
+            .arg("--help")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        cache.push((ytdlp.to_path_buf(), text));
+    }
+    cache
+        .iter()
+        .find(|(p, _)| p == ytdlp)
+        .is_some_and(|(_, help)| help.contains(option))
+}
+
+/// Adds the attempt's extra options (see `ResolvePolicy`), leaving out any
+/// this yt-dlp does not know so an older engine still runs.
+pub fn apply_extra_args(cmd: &mut std::process::Command, ctx: &PluginContext<'_>) {
+    for arg in &ctx.extra_args {
+        if ytdlp_supports(&ctx.ytdlp_bin, arg) {
+            cmd.arg(arg);
+        }
+    }
+}
+
 pub fn apply_cookies_arg(cmd: &mut std::process::Command, browser: &str) {
     let b = browser.trim().to_lowercase();
-    if is_allowed_cookies_browser(&b) {
+    if crate::platform::capabilities().browser_cookies && is_allowed_cookies_browser(&b) {
         cmd.args(["--cookies-from-browser", &b]);
     }
 }
@@ -506,7 +520,8 @@ fn extract_stream_urls(v: &serde_json::Value) -> Option<(String, Option<String>)
             let acodec = fmt["acodec"].as_str().unwrap_or("none");
             if vcodec != "none" && video_url.is_none() {
                 video_url = Some(u.to_string());
-            } else if acodec != "none" && audio_url.is_none() {
+            } else if (acodec != "none" || vcodec == "none") && audio_url.is_none() {
+                // An audio-only format may not name its codec (Dailymotion HLS).
                 audio_url = Some(u.to_string());
             }
         }
@@ -527,21 +542,97 @@ fn parse_percent_line(line: &str) -> Option<f64> {
     token.parse::<f64>().ok().map(|p| p.clamp(0.0, 100.0))
 }
 
+/// Plain files first: they seek best. Sites that only serve HLS (Twitch VODs,
+/// Dailymotion, Vimeo) come next, H.264 preferred, and play through the proxy,
+/// which rewrites their playlists. One HLS variant is picked and the player
+/// cannot step down on a slow line, so separate video is kept under ~6 Mbps
+/// when it can be. Audio-only last, for podcasts and music.
+const STREAM_FORMAT: &str = concat!(
+    "bv*[height<=1080][ext=mp4][protocol!*=m3u8]+ba[ext=m4a][protocol!*=m3u8]",
+    "/bv*[height<=1080][protocol!*=m3u8]+ba[protocol!*=m3u8]",
+    "/b[ext=mp4][protocol!*=m3u8]/b[protocol!*=m3u8]",
+    "/b[height<=1080][vcodec!=?none]",
+    "/bv*[height<=1080][vcodec^=avc1][tbr<=?6000]+ba",
+    "/bv*[height<=1080][vcodec^=avc1]+ba/bv*[height<=1080]+ba",
+    "/ba[ext=m4a][protocol!*=m3u8]/ba[protocol!*=m3u8]/b",
+);
+
+const DRM_ERR: &str = "Video này được bảo vệ bản quyền (DRM) nên AnnnTube không phát được";
+
+/// yt-dlp flags DRM it knows about; HLS playlists can still carry FairPlay or
+/// Widevine keys it misses (Vimeo's player links), which no player here can
+/// open, so the chosen playlist is read once to check.
+fn is_drm_protected(
+    v: &serde_json::Value,
+    stream_url: &str,
+    referer: Option<&str>,
+    user_agent: Option<&str>,
+) -> bool {
+    let flagged = |f: &serde_json::Value| f["has_drm"].as_bool() == Some(true);
+    if flagged(v)
+        || v["requested_formats"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(flagged))
+    {
+        return true;
+    }
+    let hls = |f: &serde_json::Value| f["protocol"].as_str().is_some_and(|p| p.contains("m3u8"));
+    let path = stream_url.split(['?', '#']).next().unwrap_or(stream_url);
+    let is_hls = path.to_ascii_lowercase().ends_with(".m3u8")
+        || hls(v)
+        || v["requested_formats"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(hls));
+    if !is_hls {
+        return false;
+    }
+    let mut req = crate::utils::http_client()
+        .get(stream_url)
+        .timeout(Duration::from_secs(8));
+    if let Some(r) = referer {
+        req = req.header("Referer", r);
+    }
+    if let Some(ua) = user_agent {
+        req = req.header("User-Agent", ua);
+    }
+    let Ok(resp) = req.send() else {
+        return false;
+    };
+    let mut body = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::Read::take(resp, 1 << 20), &mut body);
+    playlist_has_drm(&body)
+}
+
+fn playlist_has_drm(body: &str) -> bool {
+    body.lines().any(|l| {
+        let l = l.trim();
+        (l.starts_with("#EXT-X-KEY") || l.starts_with("#EXT-X-SESSION-KEY"))
+            && (l.contains("skd://")
+                || l.contains("com.apple.streamingkeydelivery")
+                || l.contains("urn:uuid:")
+                || l.contains("com.widevine")
+                || l.contains("com.microsoft.playready"))
+    })
+}
+
+/// `format` replaces `STREAM_FORMAT` when a source's manifest sets `ytdlp.format`.
 pub fn default_ytdlp_resolve(
     ctx: &PluginContext<'_>,
     plugin_id: &str,
     url: &str,
+    format: Option<&str>,
 ) -> Result<RemoteStreamInfo, String> {
     let mut cmd = silent_cmd(&ctx.ytdlp_bin);
     cmd.args([
         "-f",
-        "bv*[height<=1080][ext=mp4][protocol!*=m3u8]+ba[ext=m4a][protocol!*=m3u8]/bv*[height<=1080][protocol!*=m3u8]+ba[protocol!*=m3u8]/b[ext=mp4][protocol!*=m3u8]/b[protocol!*=m3u8]/ba[ext=m4a][protocol!*=m3u8]/ba[protocol!*=m3u8]/b",
+        format.unwrap_or(STREAM_FORMAT),
         "--no-playlist",
         "--no-warnings",
         "--dump-single-json",
         url,
     ]);
     apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+    apply_extra_args(&mut cmd, ctx);
     let out = run_output_with_timeout(cmd, Duration::from_secs(25))
         .map_err(|e| format!("Không lấy được luồng phát ({e})"))?;
 
@@ -568,22 +659,37 @@ pub fn default_ytdlp_resolve(
         serde_json::from_slice(&out.stdout).map_err(|e| format!("Lỗi đọc metadata stream: {e}"))?;
     let (stream_url, audio_url) =
         extract_stream_urls(&v).ok_or_else(|| "Không tìm thấy stream URL trực tiếp".to_string())?;
-    let title = v["title"]
-        .as_str()
-        .unwrap_or("Video trực tuyến")
-        .to_string();
     let thumbnail = v["thumbnail"].as_str().map(String::from);
     let duration = v["duration"].as_f64().unwrap_or(0.0);
     let uploader = v["uploader"]
         .as_str()
         .or_else(|| v["channel"].as_str())
         .map(String::from);
+    let title = details::clean_title(
+        v["title"].as_str().unwrap_or("Video trực tuyến"),
+        uploader.as_deref(),
+    );
+    let tags = v["tags"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .take(12)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let webpage_url = v["webpage_url"].as_str().unwrap_or(url).to_string();
     let subtitles = extract_subtitles(&v);
     let (referer, user_agent) = extract_http_headers(&v);
+    let stream_headers = extract_stream_headers(&v);
+    if is_drm_protected(&v, &stream_url, referer.as_deref(), user_agent.as_deref()) {
+        return Err(DRM_ERR.into());
+    }
 
     Ok(RemoteStreamInfo {
         plugin_id: plugin_id.to_string(),
+        media_kind: String::new(),
         title,
         stream_url,
         audio_url,
@@ -594,7 +700,51 @@ pub fn default_ytdlp_resolve(
         thumbnail,
         duration,
         uploader,
+        tags,
+        details: details::from_ytdlp(&v, details::DESCRIPTION_CHARS),
+        stream_headers,
+        stream_session: None,
     })
+}
+
+/// Hands `info.stream_headers` to the proxy as a session. Credentials may go
+/// to `own_hosts` (the extension's domains and hosts) and the stream's hosts.
+pub fn attach_stream_session(info: &mut RemoteStreamInfo, own_hosts: &[String]) {
+    let mut hosts = own_hosts.to_vec();
+    hosts.extend(
+        [Some(&info.stream_url), info.audio_url.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|u| headers::host_of(u)),
+    );
+    info.stream_session =
+        crate::server::register_stream_session(std::mem::take(&mut info.stream_headers), hosts);
+}
+
+/// Headers yt-dlp says a stream needs beyond Referer and User-Agent: `Origin`
+/// and credentials. yt-dlp's browser-like `Accept…` defaults are left out.
+fn extract_stream_headers(v: &serde_json::Value) -> Vec<(String, String)> {
+    let mut maps: Vec<&serde_json::Map<String, serde_json::Value>> = v["requested_formats"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|f| f["http_headers"].as_object())
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(m) = v["http_headers"].as_object() {
+        maps.push(m);
+    }
+    headers::clean(maps.into_iter().flat_map(|m| {
+        m.iter().filter_map(|(k, val)| {
+            let wanted = k.eq_ignore_ascii_case("origin")
+                || headers::kind(k) == Some(headers::Kind::Credential);
+            match (wanted, val.as_str()) {
+                (true, Some(x)) => Some((k.clone(), x.to_string())),
+                _ => None,
+            }
+        })
+    }))
 }
 
 fn extract_http_headers(v: &serde_json::Value) -> (Option<String>, Option<String>) {
@@ -664,28 +814,74 @@ fn extract_subtitles(v: &serde_json::Value) -> Vec<RemoteSubtitle> {
     out
 }
 
+/// File name for a download: the cleaned title when we have one (yt-dlp's raw title
+/// can carry counters, see `details::clean_title`), else yt-dlp's own. Escaped for
+/// yt-dlp's output template and stripped of characters Windows forbids.
+pub fn download_name_template(title: Option<&str>) -> String {
+    let clean: String = title
+        .unwrap_or_default()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean = clean.trim_matches(|c| c == '.' || c == ' ');
+    if clean.is_empty() {
+        return "%(title).120B [%(id)s].%(ext)s".into();
+    }
+    let short: String = clean.chars().take(100).collect();
+    format!("{} [%(id)s].%(ext)s", short.trim_end().replace('%', "%%"))
+}
+
+/// The largest finished media file in a download's own temp folder.
+fn finished_file_in(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && !crate::platform::is_temp_file(p))
+        .filter(|p| {
+            // yt-dlp's unmerged parts look like `name.f137.mp4`.
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            !stem.rsplit('.').next().is_some_and(|x| {
+                x.starts_with('f') && x[1..].chars().all(|c| c.is_ascii_digit()) && x.len() > 1
+            })
+        })
+        .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
+}
+
+fn remove_dir_with_retry(dir: &Path) {
+    // Killed processes can hold their files for a moment on Windows.
+    for _ in 0..10 {
+        if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
 pub fn default_ytdlp_download(
     ctx: &PluginContext<'_>,
     url: &str,
     dest_dir: &Path,
     title: Option<&str>,
 ) -> Result<String, String> {
-    if DOWNLOAD_RUNNING.swap(true, Ordering::SeqCst) {
-        return Err("Đang tải một video khác — hãy chờ tải xong hoặc bấm Hủy trước".into());
-    }
-    let _guard = DownloadRunningGuard;
-    let _ = std::fs::create_dir_all(dest_dir);
-    let output_tpl = dest_dir
-        .join("%(title).120B [%(id)s].%(ext)s")
+    let job = DownloadJob::start(ctx.app, dest_dir, title.unwrap_or(url))?;
+    let work_dir = job.work_dir.clone();
+    let output_tpl = work_dir
+        .join(download_name_template(title))
         .to_string_lossy()
         .to_string();
-    let task_id = format!("dl-{}", now_ms());
-    let label = title.unwrap_or(url).to_string();
-
-    let _ = ctx.app.emit(
-        "download://update",
-        serde_json::json!({ "id": task_id, "title": label, "status": "running", "progress": 0.0 }),
-    );
+    let emit =
+        |status: &str, progress: f64, extra: serde_json::Value| job.emit(status, progress, extra);
 
     let mut cmd = silent_cmd(&ctx.ytdlp_bin);
     cmd.args([
@@ -694,8 +890,17 @@ pub fn default_ytdlp_download(
         "--merge-output-format",
         "mp4",
         "--newline",
+        // `--print` below makes yt-dlp quiet, which also hides progress lines;
+        // this brings them back so the download bar moves.
+        "--progress",
         "--no-playlist",
         "--no-warnings",
+        // Keep the download time as the file date, so it shows up as recently added.
+        "--no-mtime",
+        // Without this the printed path uses the console code page and loses
+        // Vietnamese letters, so the file could not be found.
+        "--encoding",
+        "utf-8",
         "-o",
         &output_tpl,
         "--print",
@@ -703,37 +908,38 @@ pub fn default_ytdlp_download(
         url,
     ]);
     apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+    apply_extra_args(&mut cmd, ctx);
     let ff = ffmpeg_path();
     if let Some(dir) = ff.parent().filter(|p| !p.as_os_str().is_empty()) {
         cmd.args(["--ffmpeg-location"]).arg(dir);
     }
 
-    DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
-    let mut child = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Không chạy được yt-dlp: {e}"))?;
+    let mut child = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => return job.finish(dest_dir, Err(format!("Không chạy được yt-dlp: {e}"))),
+    };
     if let Ok(mut g) = DOWNLOAD_PID.lock() {
         *g = Some(child.id());
     }
+    let err_lines = collect_stderr(&mut child);
 
-    let mut final_path = String::new();
+    let mut final_path: Option<PathBuf> = None;
     if let Some(stdout) = child.stdout.take() {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines().map_while(Result::ok) {
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        // Read bytes, not `lines()`: one undecodable line must not stop the loop.
+        while matches!(reader.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
+            let line = String::from_utf8_lossy(&buf).into_owned();
+            buf.clear();
             let t = line.trim();
             if let Some(pct) = parse_percent_line(t) {
-                let _ = ctx.app.emit(
-                    "download://update",
-                    serde_json::json!({ "id": task_id, "title": label, "status": "running", "progress": pct }),
-                );
-            } else if !t.is_empty() && Path::new(t).exists() {
-                final_path = t.to_string();
+                emit("running", pct, serde_json::json!({}));
+            } else if !t.is_empty() && Path::new(t).is_file() {
+                final_path = Some(PathBuf::from(t));
             }
         }
     }
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = child.wait().map_err(|e| e.to_string());
     if let Ok(mut g) = DOWNLOAD_PID.lock() {
         *g = None;
     }
