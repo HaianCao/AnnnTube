@@ -2147,6 +2147,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finished_download_skips_parts_and_fragments() {
+        let dir = std::env::temp_dir().join(format!("annntube-dl-test-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Sơn Tùng [id].f137.mp4"), vec![0u8; 900]).unwrap();
+        std::fs::write(dir.join("Sơn Tùng [id].mp4.part"), vec![0u8; 800]).unwrap();
+        assert_eq!(finished_file_in(&dir), None);
+        std::fs::write(dir.join("Sơn Tùng [id].mp4"), vec![0u8; 500]).unwrap();
+        assert_eq!(finished_file_in(&dir), Some(dir.join("Sơn Tùng [id].mp4")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_names_are_safe_templates() {
+        assert_eq!(
+            download_name_template(Some("P1: Tổ đội | kì quặc?")),
+            "P1 Tổ đội kì quặc [%(id)s].%(ext)s"
+        );
+        assert_eq!(
+            download_name_template(Some("100% vui")),
+            "100%% vui [%(id)s].%(ext)s"
+        );
+        assert_eq!(
+            download_name_template(Some(" ... ")),
+            "%(title).120B [%(id)s].%(ext)s"
+        );
+        assert_eq!(
+            download_name_template(None),
+            "%(title).120B [%(id)s].%(ext)s"
+        );
+        let long = "a".repeat(300);
+        assert!(download_name_template(Some(&long)).starts_with(&"a".repeat(100)));
+    }
+
+    #[test]
     fn adapters_match_urls_respecting_default_enabled_state() {
         let builtins = providers::builtin_adapters();
         assert_eq!(builtins.len(), 1);
@@ -2179,6 +2213,17 @@ mod tests {
                 locale_code: None,
                 locale_name: None,
                 locale_dict: None,
+                main_url: None,
+                main_sha256: None,
+                permissions: vec![],
+                hosts: vec![],
+                platforms: vec![],
+                ytdlp: None,
+                card_thumbnail_rules: vec![],
+                short_search_suffix: None,
+                short_url_contains: vec![],
+                short_title_contains: vec![],
+                stream_headers: Default::default(),
             },
         };
         assert!(sample.matches_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
@@ -2221,21 +2266,36 @@ mod tests {
 
     #[test]
     fn classify_and_interleave_separate_shorts_and_balance_sources() {
+        let none = ShortMarkers::default();
+        let marked = ShortMarkers {
+            url_contains: vec!["/shorts/".into()],
+            title_contains: vec!["#Shorts".into()],
+        };
+        let long = 600.0;
+        // Up to 62 seconds is a Short on every source.
         assert_eq!(
-            classify_media_kind("https://www.youtube.com/shorts/abc", "Clip", 45.0, false),
+            classify_media_kind("https://a.com/v/1", "Clip", 45.0, false, &none),
             "short"
         );
+        // The link and title markers come from the extension only.
         assert_eq!(
-            classify_media_kind(
-                "https://www.youtube.com/watch?v=xyz",
-                "Full Ep",
-                1420.0,
-                false
-            ),
+            classify_media_kind("https://a.com/shorts/1", "Clip", long, false, &none),
             "video"
         );
         assert_eq!(
-            classify_media_kind("https://www.tiktok.com/@a/video/1", "Dance", 20.0, true),
+            classify_media_kind("https://a.com/shorts/1", "Clip", long, false, &marked),
+            "short"
+        );
+        assert_eq!(
+            classify_media_kind("https://a.com/v/1", "Fun #shorts", long, false, &marked),
+            "short"
+        );
+        assert_eq!(
+            classify_media_kind("https://a.com/v/1", "Full Ep", 1420.0, false, &marked),
+            "video"
+        );
+        assert_eq!(
+            classify_media_kind("https://b.com/@a/video/1", "Dance", long, true, &none),
             "short"
         );
         assert!(is_newer_version("1.0.0", "1.1.0"));
@@ -2254,6 +2314,7 @@ mod tests {
             media_kind: "video".into(),
             tags: vec![],
             score: 1.0,
+            details: Default::default(),
         };
         let balanced = interleave_buckets(
             vec![
@@ -2292,6 +2353,17 @@ mod tests {
             locale_code: None,
             locale_name: None,
             locale_dict: None,
+            main_url: None,
+            main_sha256: None,
+            permissions: vec![],
+            hosts: vec![],
+            platforms: vec![],
+            ytdlp: None,
+            card_thumbnail_rules: vec![],
+            short_search_suffix: None,
+            short_url_contains: vec![],
+            short_title_contains: vec![],
+            stream_headers: Default::default(),
         };
         assert!(registry::validate_manifest(&bad).is_err());
 
@@ -2319,6 +2391,17 @@ mod tests {
             locale_code: None,
             locale_name: None,
             locale_dict: None,
+            main_url: None,
+            main_sha256: None,
+            permissions: vec![],
+            hosts: vec![],
+            platforms: vec![],
+            ytdlp: None,
+            card_thumbnail_rules: vec![],
+            short_search_suffix: None,
+            short_url_contains: vec![],
+            short_title_contains: vec![],
+            stream_headers: Default::default(),
         };
         assert!(registry::validate_manifest(&bad_prefix).is_err());
 
@@ -2347,6 +2430,17 @@ mod tests {
             locale_code: None,
             locale_name: None,
             locale_dict: None,
+            main_url: None,
+            main_sha256: None,
+            permissions: vec![],
+            hosts: vec![],
+            platforms: vec![],
+            ytdlp: None,
+            card_thumbnail_rules: vec![],
+            short_search_suffix: None,
+            short_url_contains: vec![],
+            short_title_contains: vec![],
+            stream_headers: Default::default(),
         };
         registry::save_manifest_to(&dir, &good).unwrap();
         let loaded = registry::load_installed_manifests_from(&dir);
@@ -2393,6 +2487,7 @@ mod tests {
             media_kind: "video".into(),
             tags: vec![],
             score: 1.0,
+            details: Default::default(),
         };
         let input = vec![
             mk("1", "Red Bull x Music Festival 2026 Part 1", "Channel A"),
@@ -2404,5 +2499,346 @@ mod tests {
         let out = diversify_items(input, 2);
         let ids: Vec<&str> = out.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(ids, vec!["1", "3", "5"]);
+    }
+
+    fn source_manifest(ytdlp: serde_json::Value) -> registry::PluginManifest {
+        serde_json::from_value(serde_json::json!({
+            "id": "demo",
+            "name": "Demo",
+            "version": "1.0.0",
+            "author": "me",
+            "description": "demo source",
+            "domains": ["example.com"],
+            "search_prefix": "demosearch",
+            "ytdlp": ytdlp,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn extensions_can_name_a_shorts_page() {
+        let t = "https://www.youtube.com/hashtag/{hashtag}/shorts";
+        assert_eq!(
+            registry::shorts_page_links(t, "Lofi Hip-Hop!", 1),
+            vec!["https://www.youtube.com/hashtag/lofihiphop/shorts"]
+        );
+        assert_eq!(
+            registry::shorts_page_links(t, "Sơn Tùng", 1),
+            vec!["https://www.youtube.com/hashtag/s%C6%A1nt%C3%B9ng/shorts"]
+        );
+        assert!(registry::shorts_page_links(t, " !! ", 3).is_empty());
+        assert_eq!(
+            registry::shorts_page_links("https://x.org/s?q={query}", "a b&c", 4),
+            vec!["https://x.org/s?q=a%20b%26c"]
+        );
+        // Whole topic, neighbouring pairs, then long single words (no plain numbers).
+        assert_eq!(
+            registry::hashtag_candidates("ban jaiti dulhaniya", 6),
+            vec![
+                "banjaitidulhaniya",
+                "banjaiti",
+                "jaitidulhaniya",
+                "dulhaniya",
+                "jaiti",
+                "ban"
+            ]
+        );
+        assert_eq!(
+            registry::hashtag_candidates("top hits 2026", 6),
+            vec!["tophits2026", "tophits", "hits2026", "hits", "top"]
+        );
+        assert_eq!(
+            registry::hashtag_candidates("alan walker greatest", 2).len(),
+            2
+        );
+        let manifest = |extra: serde_json::Value| -> registry::PluginManifest {
+            let mut v = serde_json::json!({
+                "id": "tube", "name": "Tube", "version": "1.0.0", "author": "me",
+                "description": "x", "domains": ["youtube.com"], "search_prefix": "ytsearch",
+                "media_types": ["video", "short"],
+            });
+            for (k, val) in extra.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let good = manifest(
+            serde_json::json!({ "ytdlp": { "shorts_url_template": t, "shorts_hashtag_tries": 4 } }),
+        );
+        assert!(registry::validate_manifest(&good).is_ok());
+        assert!(registry::manifest_info(&good).capabilities.shorts);
+        assert!(
+            !registry::manifest_info(&manifest(serde_json::json!({})))
+                .capabilities
+                .shorts
+        );
+        for bad in [
+            "https://evil.com/hashtag/{hashtag}",
+            "http://www.youtube.com/hashtag/{hashtag}",
+            "https://www.youtube.com/shorts",
+            "https://www.youtube.com/{id}/{hashtag}",
+        ] {
+            let m = manifest(serde_json::json!({ "ytdlp": { "shorts_url_template": bad } }));
+            assert!(registry::validate_manifest(&m).is_err(), "{bad}");
+        }
+        for bad in [
+            serde_json::json!({ "shorts_url_template": t, "shorts_hashtag_tries": 0 }),
+            serde_json::json!({ "shorts_url_template": t, "shorts_hashtag_tries": 9 }),
+            serde_json::json!({ "shorts_url_template": "https://www.youtube.com/s?q={query}", "shorts_hashtag_tries": 2 }),
+            serde_json::json!({ "shorts_hashtag_tries": 2 }),
+        ] {
+            let m = manifest(serde_json::json!({ "ytdlp": bad.clone() }));
+            assert!(registry::validate_manifest(&m).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn saved_media_is_classified_by_its_source_rules() {
+        let mut rules = std::collections::HashMap::new();
+        rules.insert("tok".to_string(), (true, ShortMarkers::default()));
+        rules.insert(
+            "tube".to_string(),
+            (
+                false,
+                ShortMarkers {
+                    url_contains: vec!["/shorts/".into()],
+                    title_contains: vec![],
+                },
+            ),
+        );
+        let kind = |id: &str, url: &str, d: f64| classify_for_source(&rules, id, url, "t", d);
+        assert_eq!(kind("tok", "https://tok.com/v/1", 300.0), "short");
+        assert_eq!(kind("tube", "https://tube.com/shorts/1", 170.0), "short");
+        assert_eq!(kind("tube", "https://tube.com/watch?v=1", 170.0), "video");
+        assert_eq!(kind("gone", "https://x.com/shorts/1", 170.0), "video");
+        assert_eq!(kind("gone", "https://x.com/1", 30.0), "short");
+    }
+
+    #[test]
+    fn ffmpeg_progress_and_file_names() {
+        assert_eq!(ffmpeg_progress("out_time_us=5000000", 10.0), Some(50.0));
+        assert_eq!(ffmpeg_progress("out_time_ms=20000000", 10.0), Some(99.0));
+        assert_eq!(ffmpeg_progress("out_time_us=5000000", 0.0), None);
+        assert_eq!(ffmpeg_progress("out_time_us=N/A", 10.0), None);
+        assert_eq!(ffmpeg_progress("total_size=100", 10.0), None);
+        assert_eq!(plain_file_name("  a/b: c?  ").as_deref(), Some("a b c"));
+        assert_eq!(plain_file_name(" ... "), None);
+    }
+
+    #[test]
+    fn stream_headers_and_format_are_checked() {
+        let base = serde_json::json!({
+            "id": "hdr", "name": "Hdr", "version": "1.0.0", "author": "me",
+            "description": "x", "domains": ["example.org"],
+        });
+        let with = |extra: serde_json::Value| -> registry::PluginManifest {
+            let mut v = base.clone();
+            for (k, val) in extra.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let good = with(serde_json::json!({
+            "stream_headers": { "Origin": "https://example.org", "X-Api-Key": "k" },
+            "ytdlp": { "format": "bv*[height<=720]+ba/b" },
+        }));
+        assert!(registry::validate_manifest(&good).is_ok());
+        for bad in [
+            serde_json::json!({ "stream_headers": { "Host": "evil.com" } }),
+            serde_json::json!({ "stream_headers": { "Cookie": "a=1\r\nX: y" } }),
+            serde_json::json!({ "ytdlp": { "format": "best --exec calc" } }),
+            serde_json::json!({ "ytdlp": { "format": "-o/tmp/x" } }),
+            serde_json::json!({ "ytdlp": { "format": "b;rm" } }),
+        ] {
+            assert!(
+                registry::validate_manifest(&with(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+        // The manifest's headers come first; the stream's own win on a clash.
+        let merged = registry::with_manifest_headers(
+            &good,
+            vec![("origin".into(), "https://cdn.example.org".into())],
+        );
+        assert!(merged.contains(&("origin".to_string(), "https://cdn.example.org".to_string())));
+        assert!(merged.iter().any(|(k, _)| k == "X-Api-Key"));
+        assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn ytdlp_headers_keep_origin_and_credentials_only() {
+        let v = serde_json::json!({"requested_formats": [{"http_headers": {
+            "User-Agent": "UA", "Accept": "text/html", "Accept-Language": "en-us",
+            "Sec-Fetch-Mode": "navigate", "Origin": "https://site.example", "X-Token": "t",
+        }}]});
+        let mut h = extract_stream_headers(&v);
+        h.sort();
+        assert_eq!(
+            h,
+            vec![
+                ("Origin".to_string(), "https://site.example".to_string()),
+                ("X-Token".to_string(), "t".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn drm_keys_are_spotted_in_playlists() {
+        assert!(playlist_has_drm("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://drm\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n"));
+        assert!(!playlist_has_drm(
+            "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://a/key\"\n0.ts\n"
+        ));
+        assert!(is_drm_protected(
+            &serde_json::json!({"requested_formats": [{"has_drm": true}]}),
+            "https://a/v.mp4",
+            None,
+            None
+        ));
+        assert!(!is_drm_protected(
+            &serde_json::json!({}),
+            "https://a/v.mp4",
+            None,
+            None
+        ));
+    }
+
+    #[test]
+    fn audio_without_a_named_codec_is_kept() {
+        let v = serde_json::json!({"requested_formats": [
+            {"url": "https://cdn/v.m3u8", "vcodec": "avc1.64002a", "acodec": "none"},
+            {"url": "https://cdn/a.m3u8", "vcodec": "none"},
+        ]});
+        let (video, audio) = extract_stream_urls(&v).unwrap();
+        assert_eq!(video, "https://cdn/v.m3u8");
+        assert_eq!(audio.as_deref(), Some("https://cdn/a.m3u8"));
+    }
+
+    #[test]
+    fn source_options_come_from_the_manifest() {
+        let plain: registry::PluginManifest = serde_json::from_value(serde_json::json!({
+            "id": "plain", "name": "Plain", "version": "1.0.0", "author": "me",
+            "description": "plain source", "domains": ["example.org"],
+        }))
+        .unwrap();
+        assert!(registry::validate_manifest(&plain).is_ok());
+        let policy = registry::DynamicYtdlpAdapter { manifest: plain }.resolve_policy();
+        // A refused link is fetched once more even when the source says nothing.
+        assert_eq!(policy.attempts, 2);
+        assert!(policy.retry_args.is_empty());
+
+        let m = source_manifest(serde_json::json!({
+            "resolve_attempts": 5,
+            "retry_args": ["--no-js-runtimes"],
+            "watch_url_template": "https://www.example.com/watch?v={id}",
+            "thumbnail_template": "https://img.example-cdn.com/{id}/hq.jpg",
+            "skip_extractors": ["ExampleTab"],
+            "skip_url_contains": ["/channel/"],
+        }));
+        assert!(registry::validate_manifest(&m).is_ok());
+        let policy = registry::DynamicYtdlpAdapter { manifest: m }.resolve_policy();
+        assert_eq!(policy.attempts, 5);
+        assert_eq!(policy.retry_args, vec!["--no-js-runtimes".to_string()]);
+    }
+
+    #[test]
+    fn unsafe_source_options_are_refused() {
+        for bad in [
+            serde_json::json!({ "retry_args": ["--exec", "calc"] }),
+            serde_json::json!({ "retry_args": ["--output"] }),
+            serde_json::json!({ "resolve_attempts": 9 }),
+            serde_json::json!({ "watch_url_template": "https://evil.com/watch?v={id}" }),
+            serde_json::json!({ "watch_url_template": "http://example.com/{id}" }),
+            serde_json::json!({ "thumbnail_template": "https://cdn.example.com/x.jpg" }),
+            serde_json::json!({ "thumbnail_template": "https://cdn.example.com/{id}/{name}.jpg" }),
+            serde_json::json!({ "skip_extractors": ["Bad Tab"] }),
+        ] {
+            assert!(
+                registry::validate_manifest(&source_manifest(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn id_templates_only_take_plain_ids() {
+        let t = "https://www.example.com/watch?v={id}";
+        assert_eq!(
+            registry::fill_id_template(t, "dQw4w9WgXcQ").as_deref(),
+            Some("https://www.example.com/watch?v=dQw4w9WgXcQ")
+        );
+        assert_eq!(registry::fill_id_template(t, ""), None);
+        assert_eq!(registry::fill_id_template(t, "a/../b"), None);
+        assert_eq!(registry::fill_id_template(t, "a&x=1"), None);
+    }
+
+    #[test]
+    fn auto_update_picks_newer_allowed_extensions_only() {
+        let m = |id: &str, version: &str, min_app: &str| -> registry::PluginManifest {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "version": version, "author": "me",
+                "description": "x", "domains": ["example.com"], "min_app_version": min_app,
+            }))
+            .unwrap()
+        };
+        let installed = vec![
+            m("aa", "1.0.0", "0.1.0"),
+            m("bb", "1.0.0", "0.1.0"),
+            m("cc", "1.0.0", "0.1.0"),
+            m("dd", "2.0.0", "0.1.0"),
+        ];
+        let catalog = vec![
+            m("aa", "1.1.0", "0.1.0"), // newer: updated
+            m("bb", "1.1.0", "0.1.0"), // user turned it off
+            m("cc", "1.1.0", "9.0.0"), // needs a newer app
+            m("dd", "1.0.0", "0.1.0"), // older than installed
+            m("ee", "1.0.0", "0.1.0"), // not installed
+        ];
+        let picked = pick_auto_updates(&installed, catalog, "0.1.0", |id| id != "bb");
+        let ids: Vec<&str> = picked.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, vec!["aa"]);
+    }
+
+    #[test]
+    fn updates_asking_for_more_access_wait_for_the_user() {
+        let js = |version: &str, perms: &[&str], hosts: &[&str]| -> registry::PluginManifest {
+            serde_json::from_value(serde_json::json!({
+                "id": "jj", "name": "jj", "version": version, "author": "me",
+                "description": "x", "domains": ["example.com"],
+                "main_url": "https://example.com/main.js", "main_sha256": "a".repeat(64),
+                "permissions": perms, "hosts": hosts,
+            }))
+            .unwrap()
+        };
+        let old = js("1.0.0", &["network"], &["api.example.com"]);
+        assert!(!registry::widens_access(
+            &old,
+            &js("1.1.0", &["network"], &["api.example.com"])
+        ));
+        assert!(!registry::widens_access(&old, &js("1.1.0", &[], &[])));
+        assert!(registry::widens_access(
+            &old,
+            &js("1.1.0", &["network", "storage"], &["api.example.com"])
+        ));
+        assert!(registry::widens_access(
+            &old,
+            &js("1.1.0", &["network"], &["evil.com"])
+        ));
+        let mut plain = js("1.0.0", &[], &[]);
+        plain.main_url = None;
+        plain.main_sha256 = None;
+        assert!(registry::widens_access(&plain, &js("1.1.0", &[], &[])));
+        let picked = pick_auto_updates(
+            std::slice::from_ref(&old),
+            vec![js("1.1.0", &["network"], &["evil.com"])],
+            "0.1.0",
+            |_| true,
+        );
+        assert!(picked.is_empty());
+    }
+
+    #[test]
+    fn registry_needs_https_off_this_machine() {
+        let err = registry::fetch_remote_registry("http://example.com/registry.json").unwrap_err();
+        assert!(err.contains("https"), "{err}");
     }
 }
