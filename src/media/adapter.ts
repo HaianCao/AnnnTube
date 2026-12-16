@@ -1,4 +1,5 @@
-import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
+import { pickDetails, storedDetails } from "../mediaFormat";
+import type { MediaDetails, RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
 export interface MediaCapabilities {
   canProgress: boolean;
@@ -26,26 +27,24 @@ export interface UnifiedMediaItem {
   modified: number;
   score: number;
   tags: string[];
+  /** Optional details from the source (or resolution for local files). */
+  details?: MediaDetails;
   capabilities: MediaCapabilities;
   rawLocal?: VideoItem;
   rawRemote?: RemoteVideoItem;
 }
 
-const SOURCE_LABELS: Record<string, string> = {
-  local: "Local",
-  youtube: "YouTube",
-  facebook: "Facebook",
-  tiktok: "TikTok",
-  bilibili: "Bilibili",
-  soundcloud: "SoundCloud",
-  twitch: "Twitch",
-  vimeo: "Vimeo",
-  niconico: "Niconico",
-  dailymotion: "Dailymotion",
-};
+/** Display names of the installed sources, from their extensions. */
+let sourceNames: Record<string, string> = { local: "Local" };
+
+export function setSourceNames(plugins: { id: string; name: string }[]): void {
+  const next: Record<string, string> = { local: "Local" };
+  for (const p of plugins) if (p.id !== "local" && p.name) next[p.id] = p.name;
+  sourceNames = next;
+}
 
 export function sourceLabel(sourceId: string): string {
-  return SOURCE_LABELS[sourceId] ?? (sourceId ? sourceId[0].toUpperCase() + sourceId.slice(1) : sourceId);
+  return sourceNames[sourceId] ?? (sourceId ? sourceId[0].toUpperCase() + sourceId.slice(1) : sourceId);
 }
 
 export function fromLocalVideo(v: VideoItem): UnifiedMediaItem {
@@ -65,6 +64,7 @@ export function fromLocalVideo(v: VideoItem): UnifiedMediaItem {
     modified: v.modified,
     score: 1.0,
     tags: ["local", v.ext.toLowerCase()],
+    details: { width: v.width, height: v.height },
     capabilities: {
       canProgress: true,
       canDownload: false,
@@ -92,6 +92,7 @@ export function fromRemoteSearch(r: RemoteVideoItem): UnifiedMediaItem {
     modified: Date.now(),
     score: r.score,
     tags: r.tags,
+    details: pickDetails(r),
     capabilities: {
       canProgress: true,
       canDownload: true,
@@ -105,14 +106,19 @@ export function fromRemoteSearch(r: RemoteVideoItem): UnifiedMediaItem {
 
 export function fromRemoteMeta(m: RemoteMediaMeta): UnifiedMediaItem {
   const mediaKind: MediaKind =
-    m.source_id === "tiktok" || (m.duration > 0 && m.duration <= 62) ? "short" : "video";
+    m.media_kind === "short" || m.media_kind === "video"
+      ? m.media_kind
+      : m.duration > 0 && m.duration <= 62
+        ? "short"
+        : "video";
+  const details = storedDetails(m);
   return {
     key: m.uri,
     sourceId: m.source_id,
     sourceName: sourceLabel(m.source_id),
     mediaKind,
     title: m.title,
-    subtitle: sourceLabel(m.source_id),
+    subtitle: details.uploader ?? sourceLabel(m.source_id),
     thumbnail: m.thumbnail,
     isRemoteThumb: true,
     duration: m.duration,
@@ -121,6 +127,7 @@ export function fromRemoteMeta(m: RemoteMediaMeta): UnifiedMediaItem {
     modified: m.updated_at,
     score: 1.0,
     tags: [m.source_id],
+    details,
     capabilities: {
       canProgress: true,
       canDownload: true,

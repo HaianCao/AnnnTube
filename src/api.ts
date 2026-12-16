@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppPaths,
+  Capabilities,
+  ImportReport,
   CompressPreset,
   EngineStatus,
   HistoryEntry,
@@ -47,8 +49,13 @@ export const upsertMediaMeta = (
   description?: string | null,
   tags?: string | null,
   subtitlePath?: string | null,
+  details?: string | null,
+  /** "video" | "short", from the source's extension. */
+  mediaKind?: string | null,
 ) =>
   invoke("upsert_media_meta", {
+    details: details ?? null,
+    mediaKind: mediaKind ?? null,
     uri,
     sourceId,
     title,
@@ -61,7 +68,7 @@ export const upsertMediaMeta = (
 export const listRemoteMedia = () => invoke<RemoteMediaMeta[]>("list_remote_media");
 export const clearHistory = () => invoke("clear_history");
 export const importVideos = (paths: string[], root: string) =>
-  invoke<string[]>("import_videos", { paths, root });
+  invoke<ImportReport>("import_videos", { paths, root });
 export const importSubtitle = (subPath: string, videoPath: string) =>
   invoke<string>("import_subtitle", { subPath, videoPath });
 export const deleteVideo = (path: string) => invoke("delete_video", { path });
@@ -83,6 +90,7 @@ export function setPref(key: string, value: string): void {
   void setSetting(key, value).catch(() => undefined);
 }
 export const getAppPaths = () => invoke<AppPaths>("app_paths");
+export const getCapabilities = () => invoke<Capabilities>("get_capabilities");
 export const checkFfmpeg = () => invoke<boolean>("check_ffmpeg");
 export const streamUrl = (path: string) =>
   invoke<string>("stream_url", { path });
@@ -92,11 +100,14 @@ export const remoteProxyUrl = (
   url: string,
   referer?: string | null,
   userAgent?: string | null,
+  /** `RemoteStreamInfo.stream_session`: extra headers the stream needs. */
+  session?: string | null,
 ) =>
   invoke<string>("remote_proxy_url", {
     url,
     referer: referer ?? null,
     userAgent: userAgent ?? null,
+    session: session ?? null,
   });
 export const subtitleUrl = (path: string) =>
   invoke<string>("subtitle_url", { path });
@@ -113,8 +124,35 @@ export const uninstallMarketplaceExtension = (id: string) =>
 export const getEngineStatus = () => invoke<EngineStatus>("plugin_engine_status");
 export const installYtdlpEngine = () => invoke<EngineStatus>("install_ytdlp_engine");
 export const updateYtdlpEngine = () => invoke<EngineStatus>("update_ytdlp_engine");
+
+/** A release announced by the update manifest (see src-tauri/src/updater.rs). */
+export interface UpdateInfo {
+  current: string;
+  available: boolean;
+  /** The app must not be used until this update is installed. */
+  required: boolean;
+  version: string;
+  date: string | null;
+  /** Release notes by language code. */
+  notes: Record<string, string[]>;
+  size: number | null;
+}
+/** Payload of the `engine-download`, `engine-update`, `extension-download` and `update-download` events. */
+export interface DownloadProgress {
+  phase: "progress" | "done" | "error";
+  received: number;
+  total: number | null;
+  error: string | null;
+  /** What is downloaded, when the event is shared (an extension's name). */
+  label: string | null;
+}
+export const checkAppUpdate = () => invoke<UpdateInfo>("check_app_update");
+/** Downloads and starts the installer; the app closes itself on success. */
+export const installAppUpdate = () => invoke<void>("install_app_update");
 export const pluginSearch = (query: string, limit = 18, offset = 0) =>
   invoke<RemoteVideoItem[]>("plugin_search", { query, limit, offset });
+/** Updates installed extensions that have a newer version; returns their names. */
+export const autoUpdateExtensions = () => invoke<string[]>("auto_update_extensions");
 export const pluginRecommendations = (
   limit = 12,
   kind: "all" | "video" | "short" = "all",

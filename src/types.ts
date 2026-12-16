@@ -16,6 +16,37 @@ export interface VideoItem {
   subtitle_path?: string | null; // auto-detected sibling .srt/.vtt from Rust scanner
   mediaKey?: string; // canonical key for progress/history (local path or remote webpage_url)
   sourceId?: string; // "local" | "youtube" | "facebook" | ...
+  uploader?: string | null;
+  uploadDate?: string | null;
+  viewCount?: number | null;
+  likeCount?: number | null;
+  tagsList?: string[];
+  /** Local files: read by ffprobe during the scan. */
+  width?: number | null;
+  height?: number | null;
+  video_codec?: string | null;
+  audio_codec?: string | null;
+  /** Online videos: optional details from the source. */
+  details?: MediaDetails;
+}
+
+/** Optional details a source may provide; whatever is missing is simply not shown. */
+export interface MediaDetails {
+  description?: string | null;
+  /** `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. */
+  upload_date?: string | null;
+  view_count?: number | null;
+  like_count?: number | null;
+  comment_count?: number | null;
+  channel_url?: string | null;
+  channel_verified?: boolean;
+  channel_followers?: number | null;
+  live_status?: "is_live" | "is_upcoming" | "was_live" | "post_live" | null;
+  concurrent_viewers?: number | null;
+  width?: number | null;
+  height?: number | null;
+  categories?: string[];
+  language?: string | null;
 }
 
 export interface RemoteSubtitle {
@@ -36,6 +67,9 @@ export interface RemoteMediaMeta {
   progress: number;
   watched: boolean;
   updated_at: number;
+  details?: (MediaDetails & { uploader?: string | null }) | null;
+  /** "video" | "short", as the source's extension classified it. */
+  media_kind?: string;
 }
 
 export interface AppPaths {
@@ -75,6 +109,8 @@ export interface PluginCapabilities {
   recommend: boolean;
   resolve: boolean;
   download: boolean;
+  /** Can search for Shorts on its own. */
+  shorts?: boolean;
 }
 
 export type ExtensionKind = "source" | "theme" | "language";
@@ -103,6 +139,17 @@ export interface PluginInfo {
   locale_name?: string | null;
   locale_dict?: Record<string, string> | null;
   enabled: boolean;
+  /** "builtin" | "ytdlp" | "js" | "none" */
+  runtime?: string;
+  /** Needs the yt-dlp engine for playback/download. */
+  needs_engine?: boolean;
+  permissions?: string[];
+  hosts?: string[];
+  /** Smaller card thumbnails; see `setCardThumbnailRules`. */
+  card_thumbnail_rules?: { pattern: string; replace: string; shorts?: boolean }[];
+  short_search_suffix?: string | null;
+  short_url_contains?: string[];
+  short_title_contains?: string[];
   capabilities: PluginCapabilities;
 }
 
@@ -130,12 +177,23 @@ export interface PluginManifest {
   locale_code?: string | null;
   locale_name?: string | null;
   locale_dict?: Record<string, string> | null;
+  /** JS plugins: script URL and its SHA-256. */
+  main_url?: string | null;
+  main_sha256?: string | null;
+  /** JS plugins: "network" | "storage" */
+  permissions?: string[];
+  hosts?: string[];
+  /** "desktop" | "mobile"; empty = all */
+  platforms?: string[];
 }
 
 export interface MarketplaceItem extends PluginManifest {
   installed: boolean;
   installed_version?: string | null;
   has_update: boolean;
+  /** The update asks for more access, so it waits to be installed by hand. */
+  update_needs_review?: boolean;
+  compatible?: boolean;
 }
 
 export interface EngineStatus {
@@ -144,7 +202,7 @@ export interface EngineStatus {
   path: string;
 }
 
-export interface RemoteVideoItem {
+export interface RemoteVideoItem extends MediaDetails {
   id: string;
   plugin_id: string;
   plugin_name: string;
@@ -158,8 +216,12 @@ export interface RemoteVideoItem {
   score: number;
 }
 
-export interface RemoteStreamInfo {
+export interface RemoteStreamInfo extends MediaDetails {
   plugin_id: string;
+  /** "video" or "short", from the source's extension. */
+  media_kind?: string;
+  /** Proxy session holding extra headers for the streams; pass to remoteProxyUrl. */
+  stream_session?: string | null;
   title: string;
   stream_url: string;
   audio_url?: string | null;
@@ -170,6 +232,30 @@ export interface RemoteStreamInfo {
   thumbnail: string | null;
   duration: number;
   uploader: string | null;
+  tags?: string[];
+}
+
+/** Result of importing files/folders into the library. */
+export interface ImportReport {
+  /** Library paths of imported videos (files already in the library included). */
+  imported: string[];
+  /** File names left out (unsupported type or missing). */
+  skipped: string[];
+}
+
+/** What the current device supports (from the Rust `get_capabilities` command). */
+export interface Capabilities {
+  os: string;
+  desktop: boolean;
+  media_tools: boolean;
+  compress: boolean;
+  external_engine: boolean;
+  browser_cookies: boolean;
+  reveal_in_folder: boolean;
+  trash: boolean;
+  folder_picker: boolean;
+  drag_drop: boolean;
+  window_controls: boolean;
 }
 
 export interface DownloadEvent {
