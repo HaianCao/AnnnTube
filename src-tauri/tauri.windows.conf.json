@@ -1,6 +1,18 @@
 {
   "bundle": {
     "targets": ["nsis"],
-    "resources": ["binaries/ffmpeg.exe", "binaries/ffprobe.exe"]
+    "resources": ["binaries/ffmpeg.exe", "binaries/ffprobe.exe"],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "nsis/header.bmp",
+        "sidebarImage": "nsis/sidebar.bmp",
+        "compression": "lzma",
+        "installMode": "both",
+        "languages": ["English", "Vietnamese"],
+        "displayLanguageSelector": true,
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    }
   }
 }
