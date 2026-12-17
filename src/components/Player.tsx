@@ -1397,73 +1397,254 @@ export default function Player({
                 <span>{t("player.nextEp")} ⏭</span>
               </button>
             )}
+            <div className="player-settings-wrap" onClick={(e) => e.stopPropagation()}>
+              {settingsOpen && (
+                <div className="player-settings-menu">
+                  {settingsTab === "main" && (
+                    <>
+                      <button className="psm-row" onClick={() => setSettingsTab("cc")}>
+                        <span>{t("player.subtitles")}</span>
+                        <span className="psm-val">
+                          {activeSub === "off"
+                            ? t("player.ccOff").replace(/^CC:\s*/i, "")
+                            : (allSubs.find((s) => s.url === activeSub)?.label ?? "On")} ›
+                        </span>
+                      </button>
+                      <button className="psm-row" onClick={() => setSettingsTab("enhance")}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <SparklesIcon size={13} />
+                          {t("player.enhance")}
+                        </span>
+                        <span className="psm-val">{enhanceLabels[enhance].replace(/^[^:]+:\s*/, "")} ›</span>
+                      </button>
+                      <button className="psm-row" onClick={() => setSettingsTab("speed")}>
+                        <span>{t("player.speed")}</span>
+                        <span className="psm-val">{rate}× ›</span>
+                      </button>
+                      <button
+                        className={`psm-row${audioOnlyMode ? " active" : ""}`}
+                        onClick={() => {
+                          toggleAudioOnlyMode();
+                          setSettingsOpen(false);
+                        }}
+                      >
+                        <span>♪ {t("player.audioOnly")}</span>
+                        <span className="psm-val">{audioOnlyMode ? t("player.on") : t("player.off")}</span>
+                      </button>
+                    </>
+                  )}
+                  {settingsTab === "cc" && (
+                    <>
+                      <button className="psm-head" onClick={() => setSettingsTab("main")}>
+                        ‹ {t("player.subtitles")}
+                      </button>
+                      <button
+                        className={`psm-row${activeSub === "off" ? " active" : ""}`}
+                        onClick={() => {
+                          setActiveSub("off");
+                          setSettingsOpen(false);
+                        }}
+                      >
+                        <span>{t("player.ccOff")}</span>
+                        {activeSub === "off" && <CheckIcon size={14} />}
+                      </button>
+                      {allSubs.map((s, i) => (
+                        <button
+                          key={`${s.lang}-${i}`}
+                          className={`psm-row${activeSub === s.url ? " active" : ""}`}
+                          onClick={() => {
+                            setActiveSub(s.url);
+                            setSettingsOpen(false);
+                          }}
+                        >
+                          <span>{s.label}</span>
+                          {activeSub === s.url && <CheckIcon size={14} />}
+                        </button>
+                      ))}
+                      <button
+                        className="psm-row psm-action"
+                        onClick={() => subInputRef.current?.click()}
+                      >
+                        <span>{t("player.ccPick")}</span>
+                      </button>
+                    </>
+                  )}
+                  {settingsTab === "enhance" && (
+                    <>
+                      <button className="psm-head" onClick={() => setSettingsTab("main")}>
+                        ‹ {t("player.enhance")}
+                      </button>
+                      {(["off", "sharp", "vivid", "anime4k"] as EnhanceMode[]).map((m) => (
+                        <button
+                          key={m}
+                          className={`psm-row${enhance === m ? " active" : ""}`}
+                          onClick={() => {
+                            setEnhanceMode(m);
+                            setSettingsOpen(false);
+                          }}
+                        >
+                          <span>{enhanceLabels[m]}</span>
+                          {enhance === m && <CheckIcon size={14} />}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  {settingsTab === "speed" && (
+                    <>
+                      <button className="psm-head" onClick={() => setSettingsTab("main")}>
+                        ‹ {t("player.speed")}
+                      </button>
+                      {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
+                        <button
+                          key={r}
+                          className={`psm-row${rate === r ? " active" : ""}`}
+                          onClick={() => {
+                            setRate(r);
+                            const m = getActiveMedia();
+                            if (m) m.playbackRate = r;
+                            flashOsd("rate", `${r}×`);
+                            setSettingsOpen(false);
+                          }}
+                        >
+                          <span>{r}×</span>
+                          {rate === r && <CheckIcon size={14} />}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+              <button
+                className={`ctl-btn${settingsOpen || enhance !== "off" || activeSub !== "off" || rate !== 1 || audioOnlyMode ? " has-active" : ""}`}
+                onClick={() => {
+                  setSettingsTab("main");
+                  setSettingsOpen((o) => !o);
+                }}
+                title={t("player.settings")}
+              >
+                <SettingsIcon size={17} />
+              </button>
+            </div>
+            {caps.window_controls && (
             <button
-              className={`ctl-btn ai-toggle${enhance !== "off" ? " on" : ""}${enhance === "anime4k" ? " ultra" : ""}`}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                cycleEnhance();
-              }}
-              title="Realtime AI Enhance"
-            >
-              <SparklesIcon size={14} />
-              <span>{enhanceLabels[enhance]}</span>
-            </button>
-            <button
-              className="ctl-btn rate-btn"
+              className={`ctl-btn${windowMode ? " has-active" : ""}`}
               onClick={() => {
-                const v = videoRef.current;
-                if (!v) return;
-                const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
-                const idx = rates.indexOf(rate);
-                const next = rates[(idx + 1) % rates.length];
-                setRate(next);
-                v.playbackRate = next;
-                flashOsd("rate", `${next}×`);
+                if (document.fullscreenElement) void document.exitFullscreen();
+                setWindowMode((w) => !w);
               }}
-              title="Tốc độ phát"
+              title={windowMode ? t("player.exitWindowMode") : t("player.windowMode")}
             >
-              {rate}×
+              <WindowScreenIcon size={17} />
             </button>
-            <button
-              className="ctl-btn"
-              onClick={() => {
-                const v = videoRef.current;
-                if (!v) return;
-                v.muted = !v.muted;
-                setMuted(v.muted);
-                setPref(MUTED_KEY, v.muted ? "1" : "0");
-                flashOsd(v.muted ? "mute" : "vol", v.muted ? t("player.muted") : t("player.unmuted"));
-              }}
-              title="Tắt tiếng (M)"
-            >
-              <VolumeIcon size={18} muted={muted || volume === 0} />
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={muted ? 0 : volume}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                setVolume(val);
-                const v = videoRef.current;
-                if (v) {
-                  v.volume = val;
-                  v.muted = val === 0;
-                  setMuted(val === 0);
-                }
-                setPref(VOLUME_KEY, String(val));
-                setPref(MUTED_KEY, val === 0 ? "1" : "0");
-              }}
-              className="vol-slider"
-            />
+            )}
             <button className="ctl-btn" onClick={toggleFullscreen} title={t("player.fullscreen")}>
               <FullscreenIcon size={17} />
             </button>
           </div>
         </div>
       </div>
+      <section className="player-meta-card">
+        <div className="player-meta-top">
+          <div className="player-meta-badges">
+            {sourceName && <span className="player-meta-source">{sourceName}</span>}
+            {uploader &&
+              (details?.channel_url ? (
+                <button
+                  className="player-meta-uploader as-link"
+                  title={t("player.openChannel")}
+                  onClick={() => void openExternalUrl(details.channel_url!)}
+                >
+                  {uploader}
+                  <VerifiedMark details={details} />
+                </button>
+              ) : (
+                <span className="player-meta-uploader">
+                  {uploader}
+                  <VerifiedMark details={details} />
+                </span>
+              ))}
+            {typeof details?.channel_followers === "number" && details.channel_followers > 0 && (
+              <span className="player-meta-stat">
+                {t("player.followers", { n: details.channel_followers.toLocaleString(numLocale) })}
+              </span>
+            )}
+            {details?.live_status === "is_live" && <span className="live-badge">{t("card.live")}</span>}
+            {details?.live_status === "is_live" && typeof details.concurrent_viewers === "number" && (
+              <span className="player-meta-stat">
+                {t("card.watching", { n: details.concurrent_viewers.toLocaleString(numLocale) })}
+              </span>
+            )}
+            {typeof viewCount === "number" && viewCount > 0 && (
+              <span className="player-meta-stat">{t("player.views", { n: viewCount.toLocaleString(numLocale) })}</span>
+            )}
+            {typeof likeCount === "number" && likeCount > 0 && (
+              <span className="player-meta-stat">👍 {t("player.likes", { n: likeCount.toLocaleString(numLocale) })}</span>
+            )}
+            {typeof details?.comment_count === "number" && details.comment_count > 0 && (
+              <span className="player-meta-stat">
+                {t("player.comments", { n: details.comment_count.toLocaleString(numLocale) })}
+              </span>
+            )}
+            {uploadedText ? (
+              <span className="player-meta-stat" title={t("player.uploaded")}>
+                {uploadedText}
+              </span>
+            ) : !isRemote && modifiedAt ? (
+              <span className="player-meta-stat">{new Date(modifiedAt).toLocaleDateString(numLocale)}</span>
+            ) : null}
+            {quality || videoCodec ? (
+              <span className="player-meta-stat">
+                {[quality, videoCodec?.toUpperCase()].filter(Boolean).join(" · ")}
+              </span>
+            ) : null}
+            {details?.categories && details.categories.length > 0 && (
+              <span className="player-meta-stat">{details.categories.join(", ")}</span>
+            )}
+            {!isRemote && fileSize && fileSize > 0 ? (
+              <span className="player-meta-stat">
+                {fmtSize(fileSize)}{fileExt ? ` · ${fileExt.toUpperCase()}` : ""}
+              </span>
+            ) : null}
+          </div>
+          <div className="player-meta-actions">
+            {onDownload && (
+              <button className="ghost-btn" onClick={onDownload}>
+                <DownloadIcon size={14} />
+                <span>{t("card.download")}</span>
+              </button>
+            )}
+            {mediaKey && (mediaKey.startsWith("https://") || mediaKey.startsWith("http://")) && (
+              <button className="ghost-btn" onClick={() => void openExternalUrl(mediaKey)}>
+                <GlobeIcon size={14} />
+                <span>{t("player.openOrigin")}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {tags && tags.length > 0 && (
+          <div className="player-meta-tags">
+            {tags.map((tag, i) => (
+              <span key={`${tag}-${i}`} className="player-meta-tag">
+                #{tag}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className={`player-meta-desc${descExpanded ? " expanded" : ""}`}>
+          {description?.trim() ? description : t("player.noDesc")}
+        </div>
+        {description && description.length > 220 && (
+          <button
+            className="player-meta-toggle"
+            onClick={() => setDescExpanded((v) => !v)}
+          >
+            {descExpanded ? t("player.showLess") : t("player.showMore")}
+          </button>
+        )}
+      </section>
+
       <p className="keys-hint">
         {t("player.shortcuts")}
       </p>
