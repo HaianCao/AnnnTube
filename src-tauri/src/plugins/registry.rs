@@ -784,6 +784,16 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             ));
         }
     }
+    if let Some(sfx) = &o.channel_url_suffix {
+        let ok = sfx.starts_with('/')
+            && sfx.len() <= 32
+            && sfx[1..]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_/".contains(c));
+        if !ok {
+            return Err("ytdlp.channel_url_suffix không hợp lệ (vd. \"/videos\")".into());
+        }
+    }
     if let Some(t) = &o.shorts_url_template {
         let url = validate_query_template(t)?;
         let host = url.host_str().unwrap_or("");
@@ -793,6 +803,30 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             .any(|d| host == d || host.ends_with(&format!(".{d}")))
         {
             return Err("shorts_url_template phải trỏ tới một tên miền của plugin".into());
+        }
+    }
+    if o.collection_search.len() > 3 {
+        return Err("Chỉ được khai báo tối đa 3 ytdlp.collection_search".into());
+    }
+    for c in &o.collection_search {
+        if super::CollectionKind::parse(&c.kind).is_none() {
+            return Err("collection_search.kind phải là channel, playlist hoặc series".into());
+        }
+        if c.url_template.contains("{hashtag}") {
+            return Err("collection_search.url_template chỉ dùng {query}".into());
+        }
+        let url = validate_query_template(&c.url_template).map_err(|_| {
+            "collection_search.url_template phải là link https:// có {query}".to_string()
+        })?;
+        let host = url.host_str().unwrap_or("");
+        if !m
+            .domains
+            .iter()
+            .any(|d| host == d || host.ends_with(&format!(".{d}")))
+        {
+            return Err(
+                "collection_search.url_template phải trỏ tới một tên miền của plugin".into(),
+            );
         }
     }
     if let Some(t) = &o.watch_url_template {
@@ -848,6 +882,9 @@ fn validate_short_fields(m: &PluginManifest) -> Result<(), String> {
     for (field, list) in [
         ("short_url_contains", &m.short_url_contains),
         ("short_title_contains", &m.short_title_contains),
+        ("channel_url_contains", &m.channel_url_contains),
+        ("playlist_url_contains", &m.playlist_url_contains),
+        ("series_url_contains", &m.series_url_contains),
     ] {
         if list.len() > 10
             || list
