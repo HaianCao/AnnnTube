@@ -14,6 +14,8 @@ import { UpdateModal } from "./components/UpdateModal";
 import { VirtualGrid } from "./components/VirtualGrid";
 import { useAppUpdate } from "./updates";
 import { ShortsPlayer } from "./components/ShortsPlayer";
+import { CollectionPage, type CollectionView } from "./components/CollectionPage";
+import { CollectionShelf } from "./components/CollectionCard";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./components/MediaBadges";
@@ -67,6 +69,10 @@ import {
   markWatched,
   pluginDownload,
   pluginRecommendations,
+  pluginCollection,
+  pluginLinkKind,
+  pluginSearchCollections,
+  pluginRelated,
   newFeedSeed,
   pluginResolve,
   pluginSearch,
@@ -89,7 +95,15 @@ import {
   type MediaKind,
   type UnifiedMediaItem,
 } from "./media/adapter";
-import type { DownloadEvent, HistoryEntry, PluginInfo, RemoteMediaMeta, RemoteVideoItem, VideoItem } from "./types";
+import type {
+  CollectionKind,
+  DownloadEvent,
+  HistoryEntry,
+  PluginInfo,
+  RemoteMediaMeta,
+  RemoteVideoItem,
+  VideoItem,
+} from "./types";
 import { CardTitle } from "./components/CardTitle";
 import { PagedRow } from "./components/PagedRow";
 
@@ -180,6 +194,22 @@ export default function App() {
   const resolveReqRef = useRef(0);
   const [refreshKey, setRefreshKey] = useState(0);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  // Opened collections, outermost first (a series, then one of its seasons).
+  const [collStack, setCollStack] = useState<(CollectionView & { nextOffset: number })[]>([]);
+  const collection = collStack.length > 0 ? collStack[collStack.length - 1] : null;
+  const collectionReqRef = useRef(0);
+  // Channels, playlists and series on Home, from the feed's topics.
+  const [collRecs, setCollRecs] = useState<{ items: RemoteVideoItem[]; loading: boolean }>({ items: [], loading: false });
+  const collRecsReqRef = useRef(0);
+  // ...and for the current search.
+  const [searchColls, setSearchColls] = useState<{ q: string; items: RemoteVideoItem[]; loading: boolean }>({
+    q: "",
+    items: [],
+    loading: false,
+  });
+  const searchCollsReqRef = useRef(0);
+  // Videos to watch after the online video playing, from its source.
+  const [related, setRelated] = useState<{ key: string; items: RemoteVideoItem[]; loading: boolean } | null>(null);
   const [remoteResults, setRemoteResults] = useState<RemoteVideoItem[]>([]);
   const [remoteSearching, setRemoteSearching] = useState(false);
   const [remoteLoadingMore, setRemoteLoadingMore] = useState(false);
@@ -291,6 +321,27 @@ export default function App() {
 
   const hasSearchPlugin = plugins.some((p) => p.id !== "local" && p.enabled && p.capabilities.search);
   const hasAnyPlugin = plugins.some((p) => p.id !== "local" && p.enabled);
+  const hasCollectionSearch = plugins.some(
+    (p) => p.id !== "local" && p.enabled && p.capabilities.collection_search,
+  );
+
+  /** Channels, playlists and series for Home (query null: the feed's topics) or a search. */
+  const loadCollectionShelf = async (query: string | null, seed = 0) => {
+    if (!hasCollectionSearch) {
+      if (query === null) setCollRecs({ items: [], loading: false });
+      else setSearchColls({ q: query, items: [], loading: false });
+      return;
+    }
+    // Home's shelf and the search's are asked apart; each drops its own stale answers.
+    const counter = query === null ? collRecsReqRef : searchCollsReqRef;
+    const req = ++counter.current;
+    if (query === null) setCollRecs((c) => ({ ...c, loading: true }));
+    else setSearchColls({ q: query, items: [], loading: true });
+    const items = await pluginSearchCollections(query, 12, 0, seed).catch(() => [] as RemoteVideoItem[]);
+    if (req !== counter.current) return;
+    if (query === null) setCollRecs({ items, loading: false });
+    else setSearchColls({ q: query, items, loading: false });
+  };
   const sourceOptions = useMemo(
     () => plugins.filter((p) => p.id !== "local" && p.enabled && p.kind === "source"),
     [plugins],
@@ -380,6 +431,7 @@ export default function App() {
     } else {
       setRecsLoading(true);
       if (reseed) recsSeedRef.current = newFeedSeed();
+      void loadCollectionShelf(null, recsSeedRef.current);
       recsOffsetRef.current = 0;
       recsUrlsRef.current.clear();
       recsHasMoreRef.current = false;
@@ -514,7 +566,84 @@ export default function App() {
     }
   }, [view, hasSearchPlugin]);
 
+  const COLLECTION_PAGE = 24;
+  /** Loads a page of a collection: a new one on its own ("replace"), one
+   * opened from inside the current one ("push"), or more of the current one. */
+  const loadCollection = async (
+    url: string,
+    kind: CollectionKind | null,
+    mode: "replace" | "push" | "append",
+    title = "",
+  ) => {
+    const req = ++collectionReqRef.current;
+    const blank = {
+      url,
+      kind: kind ?? "playlist",
+      title,
+      pluginName: "",
+      items: [],
+      hasMore: false,
+      loading: true,
+      nextOffset: 0,
+    };
+    // A level left while loading keeps what it had, and may load more later.
+    const settle = (v: (typeof collStack)[number]) => (v.loading ? { ...v, loading: false, hasMore: true } : v);
+    let offset = 0;
+    setCollStack((stack) => {
+      if (mode === "append" && stack.length > 0) {
+        const top = stack[stack.length - 1];
+        offset = top.nextOffset;
+        return [...stack.slice(0, -1), { ...top, loading: true, error: undefined }];
+      }
+      return mode === "push" ? [...stack.map(settle), blank] : [blank];
+    });
+    // setCollStack runs its updater at once, so `offset` is set by now.
+    const updateTop = (f: (v: (typeof collStack)[number]) => (typeof collStack)[number]) =>
+      setCollStack((stack) =>
+        stack.length > 0 && stack[stack.length - 1].url === url ? [...stack.slice(0, -1), f(stack[stack.length - 1])] : stack,
+      );
+    try {
+      const c = await pluginCollection(url, kind, COLLECTION_PAGE, offset);
+      if (req !== collectionReqRef.current) return;
+      updateTop((prev) => {
+        const base = mode === "append" ? prev.items : [];
+        const seen = new Set(base.map((i) => i.webpage_url));
+        const fresh = c.items.filter((i) => !seen.has(i.webpage_url));
+        return {
+          ...prev,
+          kind: c.kind,
+          title: c.title || prev.title,
+          pluginName: c.plugin_name,
+          description: c.description ?? prev.description,
+          thumbnail: c.thumbnail ?? prev.thumbnail,
+          itemCount: c.item_count ?? prev.itemCount,
+          items: [...base, ...fresh],
+          hasMore: fresh.length > 0 && c.items.length >= COLLECTION_PAGE - 1,
+          loading: false,
+          nextOffset: offset + COLLECTION_PAGE,
+        };
+      });
+    } catch (e) {
+      if (req !== collectionReqRef.current) return;
+      updateTop((prev) => ({ ...prev, loading: false, hasMore: false, error: String(e) }));
+    }
+  };
+
+  const openCollection = (url: string, kind: CollectionKind | null, title = "", inside = false) => {
+    setPlaying(null);
+    setShortsFeed(null);
+    void loadCollection(url, kind, inside ? "push" : "replace", title);
+  };
+  const openCollectionItem = (r: RemoteVideoItem, inside = false) =>
+    openCollection(r.webpage_url, r.collection_kind ?? null, r.title, inside);
+
   const playRemoteUrl = async (url: string, fallbackTitle?: string) => {
+    // A channel or playlist link opens as a list, when its extension says so.
+    const linkKind = await pluginLinkKind(url).catch(() => null);
+    if (linkKind) {
+      openCollection(url, linkKind);
+      return;
+    }
     const reqId = ++resolveReqRef.current;
     setResolvingUrl(url);
     showToast(t("app.toastResolving"));
@@ -658,6 +787,7 @@ export default function App() {
     setRemoteLoadingMore(false);
     setRemoteHasMore(false);
     setRemoteError("");
+    void loadCollectionShelf(q);
     try {
       const res = await pluginSearch(q, 16, 0);
       if (reqId !== searchReqRef.current) return;
@@ -950,6 +1080,26 @@ export default function App() {
     () => [...localShorts.map(fromLocalVideo), ...shortRecs.map(fromRemoteSearch)],
     [localShorts, shortRecs],
   );
+  const relatedKey =
+    playing && playing.sourceId && playing.sourceId !== "local" ? (playing.mediaKey ?? null) : null;
+  useEffect(() => {
+    if (!relatedKey || !playing) {
+      setRelated(null);
+      return;
+    }
+    const key = relatedKey;
+    let alive = true;
+    setRelated({ key, items: [], loading: true });
+    pluginRelated(key, playing.name, 12)
+      .then((items) => alive && setRelated({ key, items, loading: false }))
+      .catch(() => alive && setRelated({ key, items: [], loading: false }));
+    return () => {
+      alive = false;
+    };
+    // Only a new video asks again; its title arrives with it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [relatedKey]);
+
   const nextVideo = useMemo(() => {
     if (!playing || (playing.sourceId && playing.sourceId !== "local")) return null;
     const ordered = [...localLongVideos].sort((a, b) =>
@@ -1302,35 +1452,35 @@ export default function App() {
         <aside className={`sidebar${sidebarOpen ? "" : " collapsed"}`}>
           <button
             className={view === "home" ? "side-item active" : "side-item"}
-            onClick={() => { setView("home"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("home"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <HomeIcon size={18} />
             <span>{t("nav.home")}</span>
           </button>
           <button
             className={view === "shorts" ? "side-item active" : "side-item"}
-            onClick={() => { setView("shorts"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("shorts"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <ShortsIcon size={18} />
             <span>{t("nav.shorts")}</span>
           </button>
           <button
             className={view === "continue" ? "side-item active" : "side-item"}
-            onClick={() => { setView("continue"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("continue"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <ClockPlayIcon size={18} />
             <span>{t("nav.continue")}</span>
           </button>
           <button
             className={view === "all" ? "side-item active" : "side-item"}
-            onClick={() => { setView("all"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("all"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <GridIcon size={18} />
             <span>{t("nav.all")}</span>
           </button>
           <button
             className={view === "history" ? "side-item active" : "side-item"}
-            onClick={() => { setView("history"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("history"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <HistoryIcon size={18} />
             <span>{t("nav.history")}</span>
@@ -1338,7 +1488,7 @@ export default function App() {
           {caps.compress && (
           <button
             className={view === "queue" ? "side-item active" : "side-item"}
-            onClick={() => { setView("queue"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("queue"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <CompressIcon size={18} />
             <span>{t("nav.queue")}</span>
@@ -1347,14 +1497,14 @@ export default function App() {
           <div className="side-divider" />
           <button
             className={view === "extensions" ? "side-item active" : "side-item"}
-            onClick={() => { setView("extensions"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("extensions"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <PuzzleIcon size={18} />
             <span>{t("nav.extensions")}</span>
           </button>
           <button
             className={view === "settings" ? "side-item active" : "side-item"}
-            onClick={() => { setView("settings"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            onClick={() => { setView("settings"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
           >
             <SettingsIcon size={18} />
             <span>{t("nav.settings")}</span>
@@ -1497,12 +1647,87 @@ export default function App() {
                   : undefined
               }
               title={playing.name}
-              onNext={nextVideo ? () => setPlaying(nextVideo) : undefined}
-              nextTitle={nextVideo?.name}
+              {...(() => {
+                // Inside a playlist or series: its next entry (the next episode).
+                // Otherwise online videos go on with their source's related videos.
+                const inList = collection?.items ?? [];
+                const at = inList.findIndex((i) => i.webpage_url === playing.mediaKey);
+                const next =
+                  at >= 0
+                    ? inList.slice(at + 1).find((i) => i.media_kind !== "collection")
+                    : playing.sourceId && playing.sourceId !== "local" && related?.key === playing.mediaKey
+                      ? related?.items.find((i) => i.media_kind === "video")
+                      : undefined;
+                if (next) {
+                  const label = next.episode ? `${t("coll.episode", { n: next.episode })} · ${next.title}` : next.title;
+                  return { onNext: () => void playRemoteUrl(next.webpage_url, next.title), nextTitle: label };
+                }
+                return { onNext: nextVideo ? () => setPlaying(nextVideo) : undefined, nextTitle: nextVideo?.name };
+              })()}
+              onOpenChannel={
+                playing.sourceId &&
+                playing.sourceId !== "local" &&
+                plugins.find((p) => p.id === playing.sourceId)?.capabilities.collections
+                  ? (url) => openCollection(url, "channel", playing.uploader ?? "")
+                  : undefined
+              }
+              belowInfo={
+                related && related.key === playing.mediaKey && (related.loading || related.items.length > 0) ? (
+                  <section className="player-related">
+                    <h3 className="section-title">{t("player.related")}</h3>
+                    {related.loading ? (
+                      <div className="player-related-loading">
+                        <RefreshIcon size={16} className="spin" />
+                      </div>
+                    ) : (
+                      <VirtualGrid
+                        className="grid"
+                        cols={gridCols.video}
+                        items={related.items}
+                        render={(r) => (
+                          <RemoteCard
+                            key={r.webpage_url}
+                            title={r.title}
+                            subtitle={r.uploader ? `${r.plugin_name} · ${r.uploader}` : r.plugin_name}
+                            thumbnail={r.thumbnail}
+                            duration={r.duration}
+                            isShort={r.media_kind === "short"}
+                            details={r}
+                            resolving={resolvingUrl === r.webpage_url}
+                            canDownload
+                            onPlay={() =>
+                              r.media_kind === "collection"
+                                ? openCollectionItem(r)
+                                : void playRemoteUrl(r.webpage_url, r.title)
+                            }
+                            onDownload={() => void downloadRemote(r.webpage_url, r.title)}
+                          />
+                        )}
+                      />
+                    )}
+                  </section>
+                ) : undefined
+              }
               onClose={() => {
                 setPlaying(null);
                 setRefreshKey((k) => k + 1);
               }}
+            />
+          ) : collection ? (
+            <CollectionPage
+              key={collection.url}
+              view={collection}
+              trail={collStack.slice(0, -1).map((c) => c.title).filter(Boolean)}
+              cols={gridCols.video}
+              resolvingUrl={resolvingUrl}
+              onBack={() => {
+                collectionReqRef.current += 1;
+                setCollStack((stack) => stack.slice(0, -1));
+              }}
+              onLoadMore={() => void loadCollection(collection.url, collection.kind, "append")}
+              onPlay={(r) => void playRemoteUrl(r.webpage_url, r.title)}
+              onOpen={(r) => openCollectionItem(r, true)}
+              onDownload={(r) => void downloadRemote(r.webpage_url, r.title)}
             />
           ) : view === "shorts" && !playing ? (
             <div className="shorts-page">
@@ -1755,6 +1980,14 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+                {kindFilter === "all" && searchColls.q === remoteQueryRef.current && (
+                  <CollectionShelf
+                    title={t("lib.collectionsTitle")}
+                    items={searchColls.items.filter((r) => matchesSource(r.plugin_id))}
+                    loading={searchColls.loading}
+                    onOpen={(r) => openCollectionItem(r)}
+                  />
+                )}
                 {remoteSearching && <div className="empty">...</div>}
                 {remoteError && <div className="empty error">{remoteError}</div>}
                 {!remoteSearching && treeResults.length > 0 && (
@@ -1950,6 +2183,14 @@ export default function App() {
                     <span>{recsLoading ? "..." : t("lib.refreshRecs")}</span>
                   </button>
                 </div>
+                {hasCollectionSearch && (
+                  <CollectionShelf
+                    title={t("lib.collectionsTitle")}
+                    items={collRecs.items.filter((r) => matchesSource(r.plugin_id))}
+                    loading={collRecs.loading}
+                    onOpen={(r) => openCollectionItem(r)}
+                  />
+                )}
                 {(() => {
                   const visibleRecs = recs.filter((r) => matchesSource(r.plugin_id));
                   const recVideos = visibleRecs.filter((r) => r.media_kind !== "short");
