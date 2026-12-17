@@ -1378,6 +1378,127 @@ mod tests {
     }
 
     #[test]
+    fn series_with_seasons_and_episodes() {
+        // A film site: a series holds seasons, a season holds episodes.
+        let src = "function searchCollections(q, o) {
+            return [{ title: q + ' (TV)', url: 'https://example.com/s/1', kind: 'series', itemCount: 2 },
+                    { title: 'loose', url: 'https://example.com/p/9' }];
+          }
+          function collection(u, o) {
+            if (u.endsWith('/s/1')) return { title: 'Show', description: 'About', thumbnail: 'https://example.com/i.jpg', itemCount: 2,
+              items: [{ title: 'Season 1', url: 'https://example.com/s/1/1', kind: 'playlist', itemCount: 'many' }] };
+            return { title: 'Season 1', items: [1, 2].map(n => ({ title: 'Ep ' + n, url: 'https://example.com/e/' + n, episode: n, duration: 1500 })) };
+          }";
+        let m = manifest(&[]);
+        let plugin = JsSourcePlugin {
+            script: JsScript::from_manifest(&m, src.into(), std::env::temp_dir()),
+            manifest: m,
+        };
+        let caps = plugin.info().capabilities;
+        assert!(caps.collection_search && caps.collections && !caps.search);
+        let out = plugin
+            .script
+            .call(
+                "searchCollections",
+                serde_json::json!(["Dark", { "limit": 5, "offset": 0 }]),
+                SEARCH_TIMEOUT,
+            )
+            .unwrap();
+        let found = plugin.to_collection_items(out, 5).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].media_kind, "collection");
+        assert_eq!(found[0].collection_kind.as_deref(), Some("series"));
+        assert_eq!(found[0].item_count, Some(2));
+        assert_eq!(found[1].collection_kind.as_deref(), Some("playlist"));
+        let call = |url: &str| {
+            plugin
+                .script
+                .call(
+                    "collection",
+                    serde_json::json!([url, { "kind": "series" }]),
+                    SEARCH_TIMEOUT,
+                )
+                .unwrap()
+        };
+        let show = plugin
+            .to_collection(call("https://example.com/s/1"), 10)
+            .unwrap();
+        assert_eq!(show.description.as_deref(), Some("About"));
+        assert_eq!(show.item_count, Some(2));
+        assert_eq!(show.items[0].media_kind, "collection");
+        assert_eq!(
+            show.items[0].item_count, None,
+            "a count that is not a number is left out"
+        );
+        let season = plugin
+            .to_collection(call("https://example.com/s/1/1"), 10)
+            .unwrap();
+        let eps: Vec<(Option<u32>, &str)> = season
+            .items
+            .iter()
+            .map(|i| (i.episode, i.media_kind.as_str()))
+            .collect();
+        assert_eq!(eps, vec![(Some(1), "video"), (Some(2), "video")]);
+    }
+
+    #[test]
+    fn related_and_collection_hooks_are_read() {
+        let src = "function search(q) { return []; }
+          function related(u, o) { return [{ title: 'next ' + o.title, url: 'https://example.com/v/2' }]; }
+          function collection(u, o) {
+            const items = [{ title: o.kind, url: 'https://example.com/v/' + o.offset }, { title: 'x', url: 'https://evil.com/v' }];
+            return o.kind === 'channel' ? { title: 'My channel', items } : items;
+          }";
+        let m = manifest(&[]);
+        let plugin = JsSourcePlugin {
+            script: JsScript::from_manifest(&m, src.into(), std::env::temp_dir()),
+            manifest: m,
+        };
+        let caps = plugin.info().capabilities;
+        assert!(caps.related && caps.collections);
+        let rel = plugin
+            .script
+            .call(
+                "related",
+                serde_json::json!(["https://example.com/v/1", { "limit": 5, "title": "a" }]),
+                SEARCH_TIMEOUT,
+            )
+            .unwrap();
+        assert_eq!(plugin.to_items(rel, 5).unwrap()[0].title, "next a");
+        let call = |kind: &str| {
+            plugin
+                .script
+                .call(
+                    "collection",
+                    serde_json::json!(["https://example.com/c", { "kind": kind, "limit": 10, "offset": 20 }]),
+                    SEARCH_TIMEOUT,
+                )
+                .unwrap()
+        };
+        let ch = plugin.to_collection(call("channel"), 10).unwrap();
+        assert_eq!(ch.title, "My channel");
+        assert_eq!(ch.items.len(), 1, "links of other sites are dropped");
+        assert_eq!(ch.items[0].webpage_url, "https://example.com/v/20");
+        let pl = plugin.to_collection(call("playlist"), 10).unwrap();
+        assert_eq!(pl.title, "");
+        assert_eq!(pl.items[0].title, "playlist");
+        assert!(!caps.collection_search);
+
+        // Without its own hooks a searching plugin still offers related videos.
+        let m = manifest(&[]);
+        let plain = JsSourcePlugin {
+            script: JsScript::from_manifest(
+                &m,
+                "function search(q) { return []; }".into(),
+                std::env::temp_dir(),
+            ),
+            manifest: m,
+        };
+        let caps = plain.info().capabilities;
+        assert!(caps.related && !caps.collections);
+    }
+
+    #[test]
     fn plugin_details_are_sanitized() {
         let src = "function search(q, o) { return [
             { title: 'a', url: 'https://example.com/v/1', uploadDate: '2025-09-24T00:00:00Z',

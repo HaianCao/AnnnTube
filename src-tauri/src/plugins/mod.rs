@@ -3000,6 +3000,86 @@ mod tests {
     }
 
     #[test]
+    fn related_queries_and_collection_links() {
+        assert_eq!(
+            related_query("Sơn Tùng M-TP | Chúng Ta Của Tương Lai (Official MV) #shorts @sontung"),
+            "Sơn Tùng M-TP Chúng Ta Của"
+        );
+        assert_eq!(related_query("[4K] 【MAD】 (live)"), "");
+        assert!(same_link("https://www.a.com/v/1/", "http://a.com/v/1"));
+        assert!(!same_link("https://a.com/v/1", "https://a.com/v/2"));
+
+        let mut info = providers::LocalPlugin.info();
+        info.channel_url_contains = vec!["/@".into(), "/channel/".into()];
+        info.playlist_url_contains = vec!["/playlist?".into()];
+        assert_eq!(
+            link_kind(&info, "https://youtube.com/@abc"),
+            Some(CollectionKind::Channel)
+        );
+        assert_eq!(
+            link_kind(&info, "https://youtube.com/playlist?list=PL1"),
+            Some(CollectionKind::Playlist)
+        );
+        assert_eq!(
+            link_kind(&info, "https://youtube.com/watch?v=1&list=PL1"),
+            None
+        );
+        assert_eq!(
+            CollectionKind::parse("channel"),
+            Some(CollectionKind::Channel)
+        );
+        assert_eq!(CollectionKind::parse("x"), None);
+
+        // A series link is a series even where a playlist mark also fits.
+        info.series_url_contains = vec!["/series/".into()];
+        info.playlist_url_contains.push("list=".into());
+        assert_eq!(
+            link_kind(&info, "https://tv.example/series/7?list=1"),
+            Some(CollectionKind::Series)
+        );
+        let item = |url: &str, kind: &str, ck: Option<&str>| RemoteVideoItem {
+            id: url.into(),
+            plugin_id: "x".into(),
+            plugin_name: "X".into(),
+            title: "t".into(),
+            webpage_url: url.into(),
+            thumbnail: None,
+            duration: 30.0,
+            uploader: None,
+            media_kind: kind.into(),
+            tags: vec![],
+            score: 0.0,
+            collection_kind: ck.map(String::from),
+            item_count: None,
+            episode: None,
+            details: Default::default(),
+        };
+        let mut items = vec![
+            item("https://tv.example/series/7/season/2", "video", None),
+            item("https://tv.example/@studio", "video", None),
+            item("https://tv.example/watch?v=1", "video", None),
+            item("https://tv.example/x", "collection", Some("series")),
+            item("https://tv.example/y", "collection", Some("bogus")),
+        ];
+        mark_collections(&info, &mut items);
+        let kinds: Vec<(&str, Option<&str>)> = items
+            .iter()
+            .map(|i| (i.media_kind.as_str(), i.collection_kind.as_deref()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("collection", Some("series")),
+                ("collection", Some("channel")),
+                ("video", None),
+                ("collection", Some("series")),
+                ("collection", Some("playlist")),
+            ]
+        );
+        assert_eq!(items[0].duration, 0.0, "a list has no length of its own");
+    }
+
+    #[test]
     fn shorts_by_length_follow_the_source() {
         let s = |types: &[&str], max: Option<u32>| {
             let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
@@ -3093,10 +3173,36 @@ mod tests {
             serde_json::from_value(v).unwrap()
         };
         let good = manifest(
-            serde_json::json!({ "ytdlp": { "shorts_url_template": t, "shorts_hashtag_tries": 4 } }),
+            serde_json::json!({ "ytdlp": { "shorts_url_template": t, "shorts_hashtag_tries": 4, "channel_url_suffix": "/videos" }, "channel_url_contains": ["/@"], "playlist_url_contains": ["/playlist?"] }),
         );
         assert!(registry::validate_manifest(&good).is_ok());
         assert!(registry::manifest_info(&good).capabilities.shorts);
+        assert!(
+            !registry::manifest_info(&good)
+                .capabilities
+                .collection_search
+        );
+        let lists = manifest(serde_json::json!({
+            "series_url_contains": ["/show/"], "short_max_seconds": 90,
+            "ytdlp": { "collection_search": [{ "kind": "playlist", "url_template": "https://www.youtube.com/results?search_query={query}&sp=EgIQAw%253D%253D" }] }
+        }));
+        assert!(registry::validate_manifest(&lists).is_ok());
+        assert!(
+            registry::manifest_info(&lists)
+                .capabilities
+                .collection_search
+        );
+        assert_eq!(registry::short_markers(&lists).max_seconds, 90.0);
+        for bad in [
+            serde_json::json!({ "short_max_seconds": 0 }),
+            serde_json::json!({ "short_max_seconds": 601 }),
+            serde_json::json!({ "series_url_contains": [""] }),
+        ] {
+            assert!(
+                registry::validate_manifest(&manifest(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
         assert!(
             !registry::manifest_info(&manifest(serde_json::json!({})))
                 .capabilities
@@ -3116,6 +3222,12 @@ mod tests {
             serde_json::json!({ "shorts_url_template": t, "shorts_hashtag_tries": 9 }),
             serde_json::json!({ "shorts_url_template": "https://www.youtube.com/s?q={query}", "shorts_hashtag_tries": 2 }),
             serde_json::json!({ "shorts_hashtag_tries": 2 }),
+            serde_json::json!({ "channel_url_suffix": "videos" }),
+            serde_json::json!({ "channel_url_suffix": "/vid eos" }),
+            serde_json::json!({ "collection_search": [{ "kind": "album", "url_template": "https://www.youtube.com/r?q={query}" }] }),
+            serde_json::json!({ "collection_search": [{ "kind": "playlist", "url_template": "https://evil.com/r?q={query}" }] }),
+            serde_json::json!({ "collection_search": [{ "kind": "playlist", "url_template": "https://www.youtube.com/hashtag/{hashtag}" }] }),
+            serde_json::json!({ "collection_search": [{ "kind": "playlist", "url_template": "https://www.youtube.com/results" }] }),
         ] {
             let m = manifest(serde_json::json!({ "ytdlp": bad.clone() }));
             assert!(registry::validate_manifest(&m).is_err(), "{bad}");
