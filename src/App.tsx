@@ -913,8 +913,13 @@ export default function App() {
     [filtered],
   );
   const recShortsUnified = useMemo<UnifiedMediaItem[]>(
-    () => recs.filter((r) => r.media_kind === "short").map(fromRemoteSearch),
-    [recs],
+    // Same order as the Shorts shelves on Home, which follow the source filter;
+    // a shelf opens this list at the index of the card that was clicked.
+    () =>
+      recs
+        .filter((r) => r.media_kind === "short" && (sourceFilter === "all" || r.plugin_id === sourceFilter))
+        .map(fromRemoteSearch),
+    [recs, sourceFilter],
   );
   const allShortsFeed = useMemo<UnifiedMediaItem[]>(
     () => [...localShorts.map(fromLocalVideo), ...shortRecs.map(fromRemoteSearch)],
@@ -933,7 +938,9 @@ export default function App() {
     () =>
       remoteMedia
         .filter((m) => m.source_id !== "local")
-        .map((m) => ({
+        .map((m) => {
+          const d = storedDetails(m);
+          return {
           path: m.uri,
           mediaKey: m.uri,
           sourceId: m.source_id,
@@ -948,7 +955,13 @@ export default function App() {
           thumbnail: m.thumbnail,
           progress: m.progress,
           watched: m.watched,
-        })),
+          uploader: d.uploader ?? undefined,
+          uploadDate: d.upload_date ?? undefined,
+          viewCount: d.view_count ?? undefined,
+          likeCount: d.like_count ?? undefined,
+          details: d,
+          };
+        }),
     [remoteMedia],
   );
 
@@ -958,8 +971,26 @@ export default function App() {
       (v) => v.progress > 0 && !v.watched && (!q || v.name.toLowerCase().includes(q)),
     );
     const localCont = filtered.filter((v) => v.progress > 0 && !v.watched);
-    return [...localCont, ...remoteCont].sort((a, b) => b.modified - a.modified);
-  }, [filtered, remoteAsVideos, query]);
+    return [...localCont, ...remoteCont]
+      .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter)
+      .sort((a, b) => b.modified - a.modified);
+  }, [filtered, remoteAsVideos, query, sourceFilter]);
+
+  // Home shows one row of Continue Watching, paged left and right.
+  const continueRow = (
+    <PagedRow
+      items={continueList}
+      perPage={gridCols.video}
+      render={(v) => (
+        <Card
+          key={v.path}
+          item={v}
+          onPlay={() => openVideoItem(v)}
+          onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
+        />
+      )}
+    />
+  );
 
   const historyList = useMemo(() => {
     const byPath = new Map(localWithMeta.map((v) => [v.path, v]));
@@ -967,9 +998,12 @@ export default function App() {
     const q = query.trim().toLowerCase();
     return history
       .map((h) => byPath.get(h.path) ?? byRemote.get(h.path))
-      .filter((v): v is VideoItem => !!v && (!q || v.name.toLowerCase().includes(q)));
-  }, [history, videos, remoteAsVideos, query]);
+      .filter((v): v is VideoItem => !!v && (!q || v.name.toLowerCase().includes(q)))
+      .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter);
+  }, [history, localWithMeta, remoteAsVideos, query, sourceFilter]);
 
+  // "All Videos" lists the whole local library, short clips included; Home keeps
+  // shorts in their own shelf.
   const shown =
     view === "continue"
       ? continueList
@@ -977,7 +1011,11 @@ export default function App() {
         ? historyList
         : view === "shorts"
           ? localShorts
-          : localLongVideos;
+          : view === "all"
+            ? filtered
+            : showLocal
+              ? localLongVideos
+              : [];
 
   checkAutoLoadRef.current = () => {
     const el = mainRef.current;
@@ -1047,10 +1085,14 @@ export default function App() {
   };
 
   const handleDeleteVideo = async (item: VideoItem) => {
-    if (!confirm(t("app.confirmDelete", { name: item.name }))) return;
+    if (!(await askConfirm(t("app.confirmDelete", { name: item.name }), { kind: "warning" }))) return;
     try {
+      if (playing?.path === item.path) {
+        // Close the player first: Windows cannot move a file that is still open.
+        setPlaying(null);
+        await new Promise((r) => setTimeout(r, 400));
+      }
       await deleteVideo(item.path);
-      if (playing?.path === item.path) setPlaying(null);
       setRefreshKey((k) => k + 1);
       showToast(t("app.toastDeleted", { name: item.name }));
     } catch (e) {
@@ -1067,8 +1109,15 @@ export default function App() {
     }
   };
 
+  const resetFolder = async () => {
+    const paths = await getAppPaths();
+    await setSetting("library_root", paths.default_root);
+    setRoot(paths.default_root);
+    setPlaying(null);
+  };
+
   const doReset = async () => {
-    if (!confirm(t("app.confirmReset"))) return;
+    if (!(await askConfirm(t("app.confirmReset"), { kind: "warning" }))) return;
     try {
       await resetDatabase();
       setRefreshKey((k) => k + 1);
@@ -1190,6 +1239,7 @@ export default function App() {
             <RefreshIcon size={15} className={loading ? "spin" : ""} />
             <span className="btn-label">{t("topbar.rescan")}</span>
           </button>
+          {caps.window_controls && (
           <div className="win-controls">
             <button
               className="win-btn"
@@ -1213,6 +1263,7 @@ export default function App() {
               <WinCloseIcon size={14} />
             </button>
           </div>
+          )}
         </div>
       </header>
 
@@ -1259,6 +1310,7 @@ export default function App() {
             <HistoryIcon size={18} />
             <span>{t("nav.history")}</span>
           </button>
+          {caps.compress && (
           <button
             className={view === "queue" ? "side-item active" : "side-item"}
             onClick={() => { setView("queue"); setPlaying(null); setShortsFeed(null); if (window.innerWidth <= 720) setSidebarOpen(false); }}
@@ -1266,6 +1318,7 @@ export default function App() {
             <CompressIcon size={18} />
             <span>{t("nav.queue")}</span>
           </button>
+          )}
           <div className="side-divider" />
           <button
             className={view === "extensions" ? "side-item active" : "side-item"}
@@ -1281,6 +1334,17 @@ export default function App() {
             <SettingsIcon size={18} />
             <span>{t("nav.settings")}</span>
           </button>
+          {update?.available && (
+            <button
+              className="side-item update-item"
+              title={t("update.title", { version: update.version })}
+              onClick={() => { setUpdateOpen(true); if (window.innerWidth <= 720) setSidebarOpen(false); }}
+            >
+              <DownloadIcon size={18} />
+              <span>{t("update.nav")}</span>
+              <span className="update-badge">{update.version}</span>
+            </button>
+          )}
           <div className="side-note">
             <div className="side-note-label">{t("nav.scanningDir")}</div>
             <div className="side-path" title={root}>{root || "..."}</div>
@@ -1291,18 +1355,34 @@ export default function App() {
         </aside>
 
         <main ref={mainRef} className="main">
-          {ffmpegMissing && (
+          {ffmpegMissing && caps.desktop && (
             <div className="warn-banner">
               <span>{t("app.ffmpegMissing")}</span>
               <button onClick={() => setFfmpegMissing(false)}>{t("app.close")}</button>
             </div>
           )}
-          {activeDownload && activeDownload.status === "running" && (
-            <div className="warn-banner" style={{ borderColor: "var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, var(--panel))" }}>
-              <span>{t("app.downloading")} <b>{activeDownload.title}</b> ({activeDownload.progress.toFixed(1)}%)</span>
-              <button onClick={() => void cancelDownload()}>{t("app.cancelDownload")}</button>
-            </div>
-          )}
+          {!playing &&
+            !shortsFeed &&
+            (view === "home" || view === "continue" || view === "history") &&
+            sourceOptions.length > 0 && (
+              <div className="source-filter-bar" role="tablist">
+                {[
+                  { id: "all", name: t("lib.sourceAll") },
+                  { id: "local", name: t("lib.sourceLocal") },
+                  ...sourceOptions.map((p) => ({ id: p.id, name: p.name })),
+                ].map((o) => (
+                  <button
+                    key={o.id}
+                    role="tab"
+                    aria-selected={sourceFilter === o.id}
+                    className={`btn ${sourceFilter === o.id ? "accent" : ""}`}
+                    onClick={() => setSourceFilter(o.id)}
+                  >
+                    {o.name}
+                  </button>
+                ))}
+              </div>
+            )}
           {shortsFeed ? (
             <ShortsPlayer
               items={
@@ -1315,6 +1395,7 @@ export default function App() {
                       : (shortsFeed.custom ?? [])
               }
               initialIndex={shortsFeed.index}
+              preloaded={shortsFeed.preloaded}
               onClose={() => {
                 setShortsFeed(null);
                 setRefreshKey((k) => k + 1);
@@ -1342,6 +1423,7 @@ export default function App() {
               root={root}
               videos={videos}
               onChooseFolder={() => void chooseFolder()}
+              onResetFolder={() => void resetFolder()}
               onRescan={() => setRefreshKey((k) => k + 1)}
               onDeleteVideo={(v) => void handleDeleteVideo(v)}
               onResetAll={() => void doReset()}
@@ -1352,10 +1434,38 @@ export default function App() {
             <Player
               path={playing.path}
               mediaKey={playing.mediaKey}
+              sourceName={sourceLabel(playing.sourceId ?? "local")}
+              uploader={playing.uploader}
+              description={playing.description}
+              tags={
+                playing.tagsList && playing.tagsList.length > 0
+                  ? playing.tagsList
+                  : (playing.tagsText
+                      ?.split(/[,\n]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean) ?? [])
+              }
+              uploadDate={playing.uploadDate}
+              viewCount={playing.viewCount}
+              likeCount={playing.likeCount}
+              details={
+                playing.sourceId && playing.sourceId !== "local"
+                  ? playing.details
+                  : { width: playing.width, height: playing.height }
+              }
+              videoCodec={playing.sourceId && playing.sourceId !== "local" ? null : playing.video_codec}
+              fileSize={playing.size}
+              fileExt={playing.ext}
+              modifiedAt={playing.modified}
               audioSrc={playing.audioSrc}
               subtitles={playing.subtitles}
               subtitlePath={playing.subtitlePath}
               thumbnail={playing.thumbnail}
+              onDownload={
+                playing.sourceId && playing.sourceId !== "local" && playing.mediaKey
+                  ? () => void downloadRemote(playing.mediaKey!, playing.name)
+                  : undefined
+              }
               onReloadStream={
                 playing.sourceId && playing.sourceId !== "local" && playing.mediaKey
                   ? () => void playRemoteUrl(playing.mediaKey!, playing.name)
@@ -1385,16 +1495,20 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    <div className="grid shorts-grid">
-                      {localShorts.map((v, idx) => (
+                    <VirtualGrid
+                      className="grid shorts-grid"
+                      cols={gridCols.short}
+                      estimateRowHeight={330}
+                      items={localShorts}
+                      render={(v, idx) => (
                         <Card
                           key={v.path}
                           item={v}
                           onPlay={() => setShortsFeed({ mode: "feed", index: idx })}
                           onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
                         />
-                      ))}
-                    </div>
+                      )}
+                    />
                   )}
                 </>
               )}
@@ -1439,17 +1553,19 @@ export default function App() {
                         : shortRecs;
                     return (
                       <>
-                        <div
+                        <VirtualGrid
                           className="grid shorts-grid"
-                          style={{ gridTemplateColumns: `repeat(${gridCols.short}, minmax(0, 1fr))` }}
-                        >
-                          {visibleShortRecs.map((r, idx) => (
+                          cols={gridCols.short}
+                          estimateRowHeight={330}
+                          items={visibleShortRecs}
+                          render={(r, idx) => (
                             <RemoteCard
                               key={r.webpage_url}
                               title={r.title}
                               subtitle={r.plugin_name}
                               thumbnail={r.thumbnail}
                               duration={r.duration}
+                              details={r}
                               isShort
                               resolving={resolvingUrl === r.webpage_url}
                               canDownload
@@ -1461,8 +1577,8 @@ export default function App() {
                               }
                               onDownload={() => void downloadRemote(r.webpage_url, r.title)}
                             />
-                          ))}
-                        </div>
+                          )}
+                        />
                         {shortRecsLoadingMore && (
                           <div className="load-more-wrap" style={{ marginTop: 20 }}>
                             <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
@@ -1488,16 +1604,7 @@ export default function App() {
               continueList.length > 0 ? (
                 <section className="continue-row">
                   <h3>{t("lib.continue")}</h3>
-                  <div className="grid">
-                    {continueList.slice(0, 8).map((v) => (
-                      <Card
-                        key={v.path}
-                        item={v}
-                        onPlay={() => openVideoItem(v)}
-                        onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
-                      />
-                    ))}
-                  </div>
+                  {continueRow}
                 </section>
               ) : null
             ) : (
@@ -1514,16 +1621,7 @@ export default function App() {
               {view === "home" && continueList.length > 0 && (
                 <section className="continue-row">
                   <h3>{t("lib.continue")}</h3>
-                  <div className="grid">
-                    {continueList.slice(0, 8).map((v) => (
-                      <Card
-                        key={v.path}
-                        item={v}
-                        onPlay={() => openVideoItem(v)}
-                        onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
-                      />
-                    ))}
-                  </div>
+                  {continueRow}
                 </section>
               )}
               <div className="library-toolbar">
@@ -1562,16 +1660,18 @@ export default function App() {
                   </div>
                 )}
               </div>
-              <div className="grid">
-                {shown.slice(0, visibleLimit).map((v) => (
+              <VirtualGrid
+                cols={gridCols.video}
+                items={shown.slice(0, visibleLimit)}
+                render={(v) => (
                   <Card
                     key={v.path}
                     item={v}
                     onPlay={() => openVideoItem(v)}
                     onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
                   />
-                ))}
-              </div>
+                )}
+              />
             </>
           )}
           {!playing &&
@@ -1642,6 +1742,7 @@ export default function App() {
                           subtitle={`${item.sourceName} · ${item.subtitle}`}
                           thumbnail={item.thumbnail}
                           duration={item.duration}
+                          details={item.details}
                           resolving={resolvingUrl === item.key}
                           canDownload={item.capabilities.canDownload}
                           customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
@@ -1660,6 +1761,7 @@ export default function App() {
                           subtitle={item.sourceName}
                           thumbnail={item.thumbnail}
                           duration={item.duration}
+                          details={item.details}
                           isShort
                           resolving={resolvingUrl === item.key}
                           canDownload={item.capabilities.canDownload}
@@ -1675,12 +1777,12 @@ export default function App() {
                             ? treeVideos.slice(0, Math.floor(treeVideos.length / gridCols.video) * gridCols.video)
                             : treeVideos;
                         return (
-                          <div
+                          <VirtualGrid
                             className="grid"
-                            style={{ gridTemplateColumns: `repeat(${gridCols.video}, minmax(0, 1fr))` }}
-                          >
-                            {listV.map(renderVideoCard)}
-                          </div>
+                            cols={gridCols.video}
+                            items={listV}
+                            render={renderVideoCard}
+                          />
                         );
                       }
                       if (kindFilter === "short") {
@@ -1689,12 +1791,13 @@ export default function App() {
                             ? treeShorts.slice(0, Math.floor(treeShorts.length / gridCols.short) * gridCols.short)
                             : treeShorts;
                         return (
-                          <div
+                          <VirtualGrid
                             className="grid shorts-grid"
-                            style={{ gridTemplateColumns: `repeat(${gridCols.short}, minmax(0, 1fr))` }}
-                          >
-                            {listS.map((it, i) => renderShortCard(it, i))}
-                          </div>
+                            cols={gridCols.short}
+                            estimateRowHeight={330}
+                            items={listS}
+                            render={(it, i) => renderShortCard(it, i)}
+                          />
                         );
                       }
 
@@ -1722,16 +1825,14 @@ export default function App() {
                         const vSlice = takeV > 0 ? treeVideos.slice(vCursor, vCursor + takeV) : [];
                         if (vSlice.length > 0) {
                           sections.push(
-                            <div
+                            <VirtualGrid
                               key={`vblk-${blockIdx}`}
                               className="grid"
-                              style={{
-                                gridTemplateColumns: `repeat(${gridCols.video}, minmax(0, 1fr))`,
-                                ...(blockIdx > 0 ? { marginTop: 22 } : {}),
-                              }}
-                            >
-                              {vSlice.map(renderVideoCard)}
-                            </div>,
+                              cols={gridCols.video}
+                              style={blockIdx > 0 ? { marginTop: 22 } : undefined}
+                              items={vSlice}
+                              render={renderVideoCard}
+                            />,
                           );
                           vCursor += vSlice.length;
                         }
@@ -1751,12 +1852,13 @@ export default function App() {
                                 <ShortsIcon size={15} />
                                 <span>{t("lib.treeShorts")}</span>
                               </h4>
-                              <div
+                              <VirtualGrid
                                 className="grid shorts-grid"
-                                style={{ gridTemplateColumns: `repeat(${gridCols.short}, minmax(0, 1fr))` }}
-                              >
-                                {sSlice.map((it, i) => renderShortCard(it, baseIdx + i))}
-                              </div>
+                                cols={gridCols.short}
+                                estimateRowHeight={330}
+                                items={sSlice}
+                                render={(it, i) => renderShortCard(it, baseIdx + i)}
+                              />
                             </div>,
                           );
                           sCursor += sSlice.length;
@@ -1806,6 +1908,7 @@ export default function App() {
             view === "home" &&
             !query.trim() &&
             hasSearchPlugin &&
+            sourceFilter !== "local" &&
             (recsLoading || recs.length > 0 ? (
               <section
                 className="remote-section"
@@ -1823,102 +1926,74 @@ export default function App() {
                   </button>
                 </div>
                 {(() => {
-                  const recVideos = recs.filter((r) => r.media_kind !== "short");
-                  const recShorts = recs.filter((r) => r.media_kind === "short");
-                  const VIDEOS_PER_BLOCK = gridCols.video * 3;
-                  const SHORTS_PER_SHELF = gridCols.short;
+                  const visibleRecs = recs.filter((r) => matchesSource(r.plugin_id));
+                  const recVideos = visibleRecs.filter((r) => r.media_kind !== "short");
+                  const recShorts = visibleRecs.filter((r) => r.media_kind === "short");
                   const sections: ReactNode[] = [];
-                  let vCursor = 0;
-                  let sCursor = 0;
-                  let blockIdx = 0;
-
-                  while (vCursor < recVideos.length || sCursor < recShorts.length) {
-                    const remainingV = recVideos.length - vCursor;
-                    const fullV = Math.floor(remainingV / gridCols.video) * gridCols.video;
-                    const takeV =
-                      remainingV >= VIDEOS_PER_BLOCK
-                        ? VIDEOS_PER_BLOCK
-                        : !recsHasMore
-                          ? remainingV
-                          : fullV > 0
-                            ? fullV
-                            : sections.length === 0 && recShorts.length < SHORTS_PER_SHELF
-                              ? remainingV
-                              : 0;
-                    const vSlice = takeV > 0 ? recVideos.slice(vCursor, vCursor + takeV) : [];
-                    if (vSlice.length > 0) {
-                      sections.push(
-                        <div
-                          key={`rv-${blockIdx}`}
-                          className="grid"
-                          style={{
-                            gridTemplateColumns: `repeat(${gridCols.video}, minmax(0, 1fr))`,
-                            ...(blockIdx > 0 ? { marginTop: 22 } : {}),
-                          }}
-                        >
-                          {vSlice.map((r) => (
+                  for (const b of planRecBlocks(recVideos.length, recShorts.length, gridCols.video, gridCols.short, recsHasMore)) {
+                    if (b.kind === "videos") {
+                      const vSlice = recVideos.slice(b.start, b.start + b.count);
+                    sections.push(
+                      <VirtualGrid
+                        key={`rv-${b.start}`}
+                        className="grid"
+                        cols={gridCols.video}
+                        style={b.start > 0 ? { marginTop: 22 } : undefined}
+                        items={vSlice}
+                        render={(r) => (
+                          <RemoteCard
+                            key={r.webpage_url}
+                            title={r.title}
+                            subtitle={r.uploader ? `${r.plugin_name} · ${r.uploader}` : r.plugin_name}
+                            thumbnail={r.thumbnail}
+                            duration={r.duration}
+                            details={r}
+                            resolving={resolvingUrl === r.webpage_url}
+                            canDownload
+                            onPlay={() => void playRemoteUrl(r.webpage_url, r.title)}
+                            onDownload={() => void downloadRemote(r.webpage_url, r.title)}
+                          />
+                        )}
+                      />,
+                    );
+                    } else {
+                      const sSlice = recShorts.slice(b.start, b.start + b.count);
+                    const baseIdx = b.start;
+                    sections.push(
+                      <div key={`rs-${b.start}`} style={{ marginTop: 22 }}>
+                        <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <ShortsIcon size={15} />
+                          <span>{t("lib.treeShorts")}</span>
+                        </h4>
+                        <VirtualGrid
+                          className="grid shorts-grid"
+                          cols={gridCols.short}
+                          estimateRowHeight={330}
+                          items={sSlice}
+                          render={(r, i) => (
                             <RemoteCard
                               key={r.webpage_url}
                               title={r.title}
-                              subtitle={`${r.plugin_name} · ${r.uploader ?? "Video"}`}
+                              subtitle={r.plugin_name}
                               thumbnail={r.thumbnail}
                               duration={r.duration}
+                              details={r}
+                              isShort
                               resolving={resolvingUrl === r.webpage_url}
                               canDownload
-                              onPlay={() => void playRemoteUrl(r.webpage_url, r.title)}
+                              onPlay={() =>
+                                setShortsFeed({
+                                  mode: "recs",
+                                  index: baseIdx + i,
+                                })
+                              }
                               onDownload={() => void downloadRemote(r.webpage_url, r.title)}
                             />
-                          ))}
-                        </div>,
-                      );
-                      vCursor += vSlice.length;
+                          )}
+                        />
+                      </div>,
+                    );
                     }
-                    const remainingS = recShorts.length - sCursor;
-                    const takeS =
-                      remainingS >= SHORTS_PER_SHELF
-                        ? SHORTS_PER_SHELF
-                        : !recsHasMore
-                          ? remainingS
-                          : 0;
-                    const sSlice = takeS > 0 ? recShorts.slice(sCursor, sCursor + takeS) : [];
-                    if (sSlice.length > 0) {
-                      const baseIdx = sCursor;
-                      sections.push(
-                        <div key={`rs-${blockIdx}`} style={{ marginTop: 22 }}>
-                          <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                            <ShortsIcon size={15} />
-                            <span>{t("lib.treeShorts")}</span>
-                          </h4>
-                          <div
-                            className="grid shorts-grid"
-                            style={{ gridTemplateColumns: `repeat(${gridCols.short}, minmax(0, 1fr))` }}
-                          >
-                            {sSlice.map((r, i) => (
-                              <RemoteCard
-                                key={r.webpage_url}
-                                title={r.title}
-                                subtitle={r.plugin_name}
-                                thumbnail={r.thumbnail}
-                                duration={r.duration}
-                                isShort
-                                resolving={resolvingUrl === r.webpage_url}
-                                canDownload
-                                onPlay={() =>
-                                  setShortsFeed({
-                                    mode: "recs",
-                                    index: baseIdx + i,
-                                  })
-                                }
-                                onDownload={() => void downloadRemote(r.webpage_url, r.title)}
-                              />
-                            ))}
-                          </div>
-                        </div>,
-                      );
-                      sCursor += sSlice.length;
-                    }
-                    if (vSlice.length === 0 && sSlice.length === 0) break;
-                    blockIdx++;
                   }
                   return sections;
                 })()}
@@ -2017,6 +2092,7 @@ export default function App() {
                 <PlusIcon size={15} />
                 <span>{t("ctx.editMeta")}</span>
               </button>
+              {caps.reveal_in_folder && (
               <button
                 onClick={() => {
                   const path = ctxMenu.item.path;
@@ -2027,6 +2103,8 @@ export default function App() {
                 <FolderIcon size={15} />
                 <span>{t("ctx.reveal")}</span>
               </button>
+              )}
+              {caps.trash && (
               <button
                 className="ctx-danger"
                 onClick={() => {
@@ -2038,6 +2116,7 @@ export default function App() {
                 <TrashIcon size={15} />
                 <span>{t("ctx.delete")}</span>
               </button>
+              )}
             </>
           )}
         </div>
@@ -2059,15 +2138,28 @@ export default function App() {
           initialPaths={importModal.paths}
           editItem={importModal.editItem}
           onClose={() => setImportModal(null)}
-          onCompleted={(msg) => {
+          onCompleted={(msg, imported) => {
             setImportModal(null);
             showToast(msg);
             setRefreshKey((k) => k + 1);
+            if (imported.length > 0) {
+              // Show the new files where they always appear, whatever their length.
+              setPlaying(null);
+              setQuery("");
+              setFilterBy("all");
+              setSortBy("recent");
+              setSourceFilter("all");
+              setView("all");
+            }
           }}
         />
       )}
 
       {toast && <div className="app-toast">{toast}</div>}
+      <ProgressDock />
+      {update?.available && (update.required || updateOpen) && (
+        <UpdateModal info={update} onClose={update.required ? undefined : () => setUpdateOpen(false)} />
+      )}
     </div>
   );
 }
@@ -2083,6 +2175,9 @@ function Card({
 }) {
   const { t } = useI18n();
   const pct = Math.round(item.progress * 100);
+  const isRemote = !!item.sourceId && item.sourceId !== "local";
+  const details = isRemote ? item.details : { width: item.width, height: item.height };
+  const watchedPct = pct >= 1 && !item.watched ? ` · ${t("card.watchedPct", { n: pct })}` : "";
   return (
     <div
       className="card"
@@ -2105,6 +2200,7 @@ function Card({
           </span>
         )}
         {item.path.toLowerCase().endsWith(".annntube.mp4") && <span className="compressed-badge">AV1</span>}
+        <ThumbBadges details={details} />
         {item.progress > 0 && !item.watched && (
           <div className="progress-track">
             <div className="progress-fill" style={{ width: `${pct}%` }} />
@@ -2112,13 +2208,25 @@ function Card({
         )}
       </div>
       <div className="card-meta">
-        <div className="card-title">{item.name}</div>
-        <div className="card-sub">
-          {item.sourceId && item.sourceId !== "local"
-            ? `${sourceLabel(item.sourceId)} · ${fmtDate(item.modified)}`
-            : `${item.ext.toUpperCase()} · ${fmtSize(item.size)} · ${fmtDate(item.modified)}`}
-          {item.progress > 0 && !item.watched ? ` · xem ${pct}%` : ""}
-        </div>
+        <CardTitle text={item.name} />
+        {isRemote ? (
+          <>
+            <div className="card-sub">
+              {item.uploader ? `${sourceLabel(item.sourceId!)} · ${item.uploader}` : sourceLabel(item.sourceId!)}
+              <VerifiedMark details={details} />
+            </div>
+            <StatsLine details={details} />
+            <div className="card-sub">
+              {t("card.lastWatched", { date: fmtDate(item.modified) })}
+              {watchedPct}
+            </div>
+          </>
+        ) : (
+          <div className="card-sub">
+            {`${item.ext.toUpperCase()} · ${fmtSize(item.size)} · ${fmtDate(item.modified)}`}
+            {watchedPct}
+          </div>
+        )}
       </div>
     </div>
   );
