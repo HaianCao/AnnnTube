@@ -97,6 +97,10 @@ pub struct PluginManifest {
     /// A title containing one of these (any case) is a Short, e.g. `"#shorts"`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub short_title_contains: Vec<String>,
+    /// How long a Short may be here, in seconds (1–600, default 62). A source
+    /// whose `media_types` leaves out "short" has no Shorts by length at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_max_seconds: Option<u32>,
     /// Headers the proxy adds when fetching this source's streams, for sites
     /// that check `Origin`, a cookie or a key (see `super::headers`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -184,6 +188,7 @@ pub fn short_markers(m: &PluginManifest) -> super::ShortMarkers {
     super::ShortMarkers {
         url_contains: m.short_url_contains.clone(),
         title_contains: m.short_title_contains.clone(),
+        max_seconds: super::short_max_seconds(&m.media_types, m.short_max_seconds),
     }
 }
 
@@ -247,6 +252,7 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
         short_search_suffix: m.short_search_suffix.clone(),
         short_url_contains: m.short_url_contains.clone(),
         short_title_contains: m.short_title_contains.clone(),
+        short_max_seconds: m.short_max_seconds,
         capabilities: PluginCapabilities {
             search: m.kind == "source" && m.search_prefix.is_some(),
             recommend: m.kind == "source" && m.search_prefix.is_some(),
@@ -678,6 +684,9 @@ pub fn validate_format(f: &str) -> Result<(), String> {
 }
 
 fn validate_short_fields(m: &PluginManifest) -> Result<(), String> {
+    if m.short_max_seconds.is_some_and(|n| !(1..=600).contains(&n)) {
+        return Err("short_max_seconds phải từ 1 đến 600".into());
+    }
     if let Some(sfx) = &m.short_search_suffix {
         if sfx.trim().is_empty() || sfx.len() > 24 || sfx.chars().any(|c| c.is_control()) {
             return Err("short_search_suffix không hợp lệ (1–24 ký tự)".into());

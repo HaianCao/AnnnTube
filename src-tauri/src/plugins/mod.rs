@@ -99,6 +99,9 @@ pub struct PluginInfo {
     pub short_search_suffix: Option<String>,
     pub short_url_contains: Vec<String>,
     pub short_title_contains: Vec<String>,
+    /// How long a Short may be on this source (see `short_max_seconds`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_max_seconds: Option<u32>,
     pub capabilities: PluginCapabilities,
 }
 
@@ -128,10 +131,25 @@ pub struct RemoteVideoItem {
 }
 
 /// How a source marks its Shorts, from its extension.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ShortMarkers {
     pub url_contains: Vec<String>,
     pub title_contains: Vec<String>,
+    /// Anything up to this long counts as a Short; 0 for none by length.
+    pub max_seconds: f64,
+}
+
+/// How long a Short may be when the extension does not say.
+pub const DEFAULT_SHORT_MAX_SECONDS: u32 = 62;
+
+impl Default for ShortMarkers {
+    fn default() -> Self {
+        ShortMarkers {
+            url_contains: Vec::new(),
+            title_contains: Vec::new(),
+            max_seconds: DEFAULT_SHORT_MAX_SECONDS as f64,
+        }
+    }
 }
 
 impl ShortMarkers {
@@ -139,8 +157,19 @@ impl ShortMarkers {
         ShortMarkers {
             url_contains: info.short_url_contains.clone(),
             title_contains: info.short_title_contains.clone(),
+            max_seconds: short_max_seconds(&info.media_types, info.short_max_seconds),
         }
     }
+}
+
+/// A source that says what media it has but leaves Shorts out has none: a
+/// short film or trailer there is still a video. Otherwise its own limit, or
+/// the usual 62 s.
+pub fn short_max_seconds(media_types: &[String], declared: Option<u32>) -> f64 {
+    if !media_types.is_empty() && !media_types.iter().any(|m| m == "short") {
+        return 0.0;
+    }
+    declared.unwrap_or(DEFAULT_SHORT_MAX_SECONDS) as f64
 }
 
 /// Each installed source's Shorts rules: (Shorts only, markers), by id.
@@ -170,8 +199,8 @@ pub fn classify_for_source(
     classify_media_kind(url, title, duration, *short_only, markers)
 }
 
-/// A Short is anything from a Shorts-only source, anything up to 62 seconds,
-/// or what the source's extension marks as one.
+/// A Short is anything from a Shorts-only source, anything up to the source's
+/// Short length (62 s unless it says otherwise), or what its extension marks.
 pub fn classify_media_kind(
     url: &str,
     title: &str,
@@ -186,7 +215,7 @@ pub fn classify_media_kind(
             .any(|m| !m.trim().is_empty() && text.contains(&m.to_lowercase()))
     };
     if short_only
-        || (duration > 0.0 && duration <= 62.0)
+        || (duration > 0.0 && duration <= markers.max_seconds)
         || has(&u, &markers.url_contains)
         || has(&t, &markers.title_contains)
     {
@@ -2242,6 +2271,7 @@ mod tests {
                 short_search_suffix: None,
                 short_url_contains: vec![],
                 short_title_contains: vec![],
+                short_max_seconds: None,
                 stream_headers: Default::default(),
             },
         };
@@ -2289,6 +2319,7 @@ mod tests {
         let marked = ShortMarkers {
             url_contains: vec!["/shorts/".into()],
             title_contains: vec!["#Shorts".into()],
+            max_seconds: 62.0,
         };
         let long = 600.0;
         // Up to 62 seconds is a Short on every source.
@@ -2382,6 +2413,7 @@ mod tests {
             short_search_suffix: None,
             short_url_contains: vec![],
             short_title_contains: vec![],
+            short_max_seconds: None,
             stream_headers: Default::default(),
         };
         assert!(registry::validate_manifest(&bad).is_err());
@@ -2420,6 +2452,7 @@ mod tests {
             short_search_suffix: None,
             short_url_contains: vec![],
             short_title_contains: vec![],
+            short_max_seconds: None,
             stream_headers: Default::default(),
         };
         assert!(registry::validate_manifest(&bad_prefix).is_err());
@@ -2459,6 +2492,7 @@ mod tests {
             short_search_suffix: None,
             short_url_contains: vec![],
             short_title_contains: vec![],
+            short_max_seconds: None,
             stream_headers: Default::default(),
         };
         registry::save_manifest_to(&dir, &good).unwrap();
@@ -2532,6 +2566,37 @@ mod tests {
             "ytdlp": ytdlp,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn shorts_by_length_follow_the_source() {
+        let s = |types: &[&str], max: Option<u32>| {
+            let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+            short_max_seconds(&types, max)
+        };
+        assert_eq!(s(&["video", "short"], None), 62.0);
+        assert_eq!(s(&[], None), 62.0);
+        assert_eq!(s(&["video", "short"], Some(180)), 180.0);
+        // A film site without Shorts: a 50 s trailer stays a video.
+        assert_eq!(s(&["video"], Some(180)), 0.0);
+        let film = ShortMarkers {
+            max_seconds: s(&["video"], None),
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_media_kind("https://f.example/t", "Trailer", 50.0, false, &film),
+            "video"
+        );
+        assert_eq!(
+            classify_media_kind(
+                "https://f.example/t",
+                "Clip",
+                50.0,
+                false,
+                &ShortMarkers::default()
+            ),
+            "short"
+        );
     }
 
     #[test]
@@ -2637,6 +2702,7 @@ mod tests {
                 ShortMarkers {
                     url_contains: vec!["/shorts/".into()],
                     title_contains: vec![],
+                    max_seconds: 62.0,
                 },
             ),
         );

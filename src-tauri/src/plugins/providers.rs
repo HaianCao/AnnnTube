@@ -243,6 +243,7 @@ impl SourcePlugin for LocalPlugin {
             short_search_suffix: None,
             short_url_contains: vec![],
             short_title_contains: vec![],
+            short_max_seconds: None,
             capabilities: PluginCapabilities {
                 search: true,
                 recommend: true,
