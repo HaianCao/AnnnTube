@@ -1737,15 +1737,20 @@ pub async fn plugin_recommendations(
     limit: Option<u32>,
     kind: Option<String>,
     offset: Option<u32>,
+    seed: Option<u32>,
 ) -> Result<Vec<RemoteVideoItem>, String> {
     let count = limit.unwrap_or(16).clamp(2, 30);
     let start_offset = offset.unwrap_or(0).min(1000);
     let target_kind = kind.unwrap_or_else(|| "all".into());
-    let (user_seeds, explore_seed) = build_seed_queries(&db, start_offset);
+    // The seed picks which topics and result pages a feed starts from, so a
+    // refresh with a new seed brings different videos, while loading more with
+    // the same seed carries on from the same mix.
+    let seed = seed.unwrap_or(0);
+    let page_idx = start_offset / 6 + seed % 997;
+    let (user_seeds, explore_seed) = build_seed_queries(&db, page_idx, seed);
     if user_seeds.is_empty() {
         return Ok(Vec::new());
     }
-    let page_idx = start_offset / 6;
     let user_offset = (page_idx % 4) * 6;
     let explore_offset = (page_idx / EXPLORE_TOPICS.len() as u32) * 6;
     let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend);
@@ -1862,7 +1867,18 @@ const EXPLORE_TOPICS: &[&str] = &[
     "design showcase",
 ];
 
-fn build_seed_queries(db: &DbState, offset: u32) -> (Vec<String>, String) {
+/// Small deterministic shuffle (xorshift), so a seed always gives the same order.
+fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
+    let mut x = u64::from(seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    for i in (1..items.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        items.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+}
+
+fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec<String>, String) {
     let mut all_distinct: Vec<String> = Vec::new();
     let mut seen_tokens: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -1900,8 +1916,11 @@ fn build_seed_queries(db: &DbState, offset: u32) -> (Vec<String>, String) {
         return (Vec::new(), String::new());
     }
 
+    if seed != 0 {
+        seeded_shuffle(&mut all_distinct, seed);
+    }
     // Rotate through distinct user history topics as the user scrolls deeper
-    let page_idx = (offset / 6) as usize;
+    let page_idx = page_idx as usize;
     let mut picked: Vec<String> = Vec::new();
     let take_n = all_distinct.len().min(2);
     for i in 0..take_n {
@@ -2513,6 +2532,21 @@ mod tests {
             "ytdlp": ytdlp,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn seeded_shuffle_is_stable_per_seed() {
+        let base: Vec<u32> = (0..10).collect();
+        let shuffled = |seed| {
+            let mut v = base.clone();
+            seeded_shuffle(&mut v, seed);
+            v
+        };
+        assert_eq!(shuffled(7), shuffled(7));
+        assert_ne!(shuffled(7), shuffled(8));
+        let mut sorted = shuffled(7);
+        sorted.sort();
+        assert_eq!(sorted, base);
     }
 
     #[test]
