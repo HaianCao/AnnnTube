@@ -409,6 +409,122 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         Ok(info)
     }
 
+    fn collection(
+        &self,
+        ctx: &PluginContext<'_>,
+        url: &str,
+        kind: super::CollectionKind,
+        limit: u32,
+        offset: u32,
+    ) -> Result<super::RemoteCollection, String> {
+        let mut opts = self.manifest.ytdlp.clone().unwrap_or_default();
+        // What search leaves out (a channel's playlists, a series' seasons)
+        // belongs in a list: such entries open as collections.
+        opts.skip_extractors.clear();
+        opts.skip_url_contains.clear();
+        let target = match (kind, opts.channel_url_suffix.as_deref()) {
+            (super::CollectionKind::Channel, Some(sfx)) => {
+                let base = url
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or(url)
+                    .trim_end_matches('/');
+                if base.ends_with(sfx) {
+                    base.to_string()
+                } else {
+                    format!("{base}{sfx}")
+                }
+            }
+            _ => url.to_string(),
+        };
+        let short_only = !self.manifest.media_types.is_empty()
+            && self.manifest.media_types.iter().all(|m| m == "short");
+        let (mut items, title) = super::providers::ytdlp_list(
+            ctx,
+            &self.manifest.id,
+            &self.manifest.name,
+            &opts,
+            &short_markers(&self.manifest),
+            &target,
+            limit,
+            offset,
+            short_only,
+        )?;
+        let mut title = title.unwrap_or_default();
+        if kind == super::CollectionKind::Channel {
+            // yt-dlp names the page "<channel> - <tab>"; the tab is the suffix's.
+            if let Some(tab) = opts
+                .channel_url_suffix
+                .as_deref()
+                .map(|s| s.trim_matches('/'))
+            {
+                let tail = format!(" - {}", tab.to_lowercase());
+                if !tab.is_empty() && title.to_lowercase().ends_with(&tail) {
+                    title.truncate(title.len() - tail.len());
+                }
+            }
+            // A channel's page leaves out who uploaded each video: the channel did.
+            if !title.is_empty() {
+                for it in items.iter_mut().filter(|i| i.uploader.is_none()) {
+                    it.uploader = Some(title.clone());
+                }
+            }
+        }
+        Ok(super::RemoteCollection {
+            title,
+            items,
+            ..Default::default()
+        })
+    }
+
+    fn search_collections(
+        &self,
+        ctx: &PluginContext<'_>,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<RemoteVideoItem>, String> {
+        let mut opts = self.manifest.ytdlp.clone().unwrap_or_default();
+        let pages = std::mem::take(&mut opts.collection_search);
+        opts.skip_extractors.clear();
+        opts.skip_url_contains.clear();
+        let q = query.trim();
+        if q.is_empty() || pages.is_empty() {
+            return Ok(Vec::new());
+        }
+        let enc = percent_encoding::utf8_percent_encode(q, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+        let per = (limit / pages.len() as u32).max(1);
+        let mut out = Vec::new();
+        let mut first_err = None;
+        for page in &pages {
+            let url = page.url_template.replace("{query}", &enc);
+            match super::providers::ytdlp_list(
+                ctx,
+                &self.manifest.id,
+                &self.manifest.name,
+                &opts,
+                &super::ShortMarkers::default(),
+                &url,
+                per,
+                offset,
+                false,
+            ) {
+                Ok((items, _)) => out.extend(items.into_iter().map(|mut it| {
+                    it.media_kind = "collection".into();
+                    it.collection_kind = Some(page.kind.clone());
+                    it.duration = 0.0;
+                    it
+                })),
+                Err(e) => first_err = first_err.or(Some(e)),
+            }
+        }
+        match first_err {
+            Some(e) if out.is_empty() => Err(e),
+            _ => Ok(out),
+        }
+    }
+
     fn resolve_policy(&self) -> super::ResolvePolicy {
         let opts = self.manifest.ytdlp.clone().unwrap_or_default();
         super::ResolvePolicy {

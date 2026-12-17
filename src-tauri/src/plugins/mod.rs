@@ -449,6 +449,41 @@ pub trait SourcePlugin: Send + Sync {
         default_ytdlp_resolve(ctx, &self.info().id, url, None)
     }
 
+    /// Videos to watch after the one at `url`. By default a search for its title.
+    fn related(
+        &self,
+        ctx: &PluginContext<'_>,
+        url: &str,
+        title: &str,
+        limit: u32,
+    ) -> Result<Vec<RemoteVideoItem>, String> {
+        default_related(self, ctx, url, title, limit)
+    }
+
+    /// The videos of a channel or playlist page, `limit` from `offset`.
+    fn collection(
+        &self,
+        _ctx: &PluginContext<'_>,
+        _url: &str,
+        _kind: CollectionKind,
+        _limit: u32,
+        _offset: u32,
+    ) -> Result<RemoteCollection, String> {
+        Err("Nguồn này chưa mở được kênh hoặc playlist".into())
+    }
+
+    /// Channels, playlists or series matching `query`, as items with
+    /// `media_kind: "collection"`.
+    fn search_collections(
+        &self,
+        _ctx: &PluginContext<'_>,
+        _query: &str,
+        _limit: u32,
+        _offset: u32,
+    ) -> Result<Vec<RemoteVideoItem>, String> {
+        Ok(Vec::new())
+    }
+
     /// Plain sources take the first link yt-dlp gives.
     fn resolve_policy(&self) -> ResolvePolicy {
         ResolvePolicy {
@@ -2103,6 +2138,81 @@ fn interleave_buckets(
         idx += 1;
     }
     out
+}
+
+/// The words to search for videos like `title`: bracketed parts, hashtags and
+/// symbols left out, at most six words.
+pub fn related_query(title: &str) -> String {
+    let mut plain = String::new();
+    let mut depth = 0i32;
+    for c in title.chars() {
+        match c {
+            '(' | '[' | '【' | '{' => depth += 1,
+            ')' | ']' | '】' | '}' => depth = (depth - 1).max(0),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    plain
+        .split_whitespace()
+        .filter(|w| !w.starts_with('#') && !w.starts_with('@'))
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .take(6)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Same page, whatever the scheme, `www.` or a trailing slash.
+fn same_link(a: &str, b: &str) -> bool {
+    let norm = |u: &str| {
+        u.trim()
+            .to_lowercase()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_start_matches("www.")
+            .trim_end_matches('/')
+            .to_string()
+    };
+    norm(a) == norm(b)
+}
+
+/// Related videos for sources without their own list: a search for the title.
+pub fn default_related<P: SourcePlugin + ?Sized>(
+    plugin: &P,
+    ctx: &PluginContext<'_>,
+    url: &str,
+    title: &str,
+    limit: u32,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let q = related_query(title);
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let same_title = |t: &str| t.trim().to_lowercase() == title.trim().to_lowercase();
+    Ok(plugin
+        .search(ctx, &q, limit.saturating_add(2), 0)?
+        .into_iter()
+        // A copy under the same title is the same video to the viewer.
+        .filter(|i| !same_link(&i.webpage_url, url) && !same_title(&i.title))
+        .take(limit as usize)
+        .collect())
+}
+
+/// Whether `url` is a series, playlist or channel page of this source, by
+/// its extension's lists.
+pub fn link_kind(info: &PluginInfo, url: &str) -> Option<CollectionKind> {
+    let lower = url.to_lowercase();
+    let has = |list: &[String]| list.iter().any(|p| lower.contains(&p.to_lowercase()));
+    if has(&info.series_url_contains) {
+        Some(CollectionKind::Series)
+    } else if has(&info.playlist_url_contains) {
+        Some(CollectionKind::Playlist)
+    } else if has(&info.channel_url_contains) {
+        Some(CollectionKind::Channel)
+    } else {
+        None
+    }
 }
 
 fn find_enabled_adapter(app: &AppHandle, db: &DbState, url: &str) -> Option<Box<dyn SourcePlugin>> {

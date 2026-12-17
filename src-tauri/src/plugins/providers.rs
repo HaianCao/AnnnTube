@@ -77,6 +77,34 @@ pub fn ytdlp_search(
     // Every result is a Short (a Shorts-only source or page).
     short_only: bool,
 ) -> Result<Vec<RemoteVideoItem>, String> {
+    ytdlp_list(
+        ctx,
+        plugin_id,
+        plugin_name,
+        opts,
+        markers,
+        target,
+        limit,
+        offset,
+        short_only,
+    )
+    .map(|(items, _)| items)
+}
+
+/// Same as `ytdlp_search`, also giving the page's name (a playlist's or
+/// channel's title) when yt-dlp reports one.
+#[allow(clippy::too_many_arguments)]
+pub fn ytdlp_list(
+    ctx: &PluginContext<'_>,
+    plugin_id: &str,
+    plugin_name: &str,
+    opts: &YtdlpOptions,
+    markers: &ShortMarkers,
+    target: &str,
+    limit: u32,
+    offset: u32,
+    short_only: bool,
+) -> Result<(Vec<RemoteVideoItem>, Option<String>), String> {
     let start = offset.saturating_add(1);
     let end = offset.saturating_add(limit);
     let mut cmd = silent_cmd(&ctx.ytdlp_bin);
@@ -110,10 +138,22 @@ pub fn ytdlp_search(
     }
 
     let mut results = Vec::new();
+    let mut page_title: Option<String> = None;
     for (idx, line) in String::from_utf8_lossy(&out.stdout).lines().enumerate() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
+        if page_title.is_none() {
+            page_title = v["playlist_title"]
+                .as_str()
+                .or_else(|| v["playlist"].as_str())
+                .filter(|t| !t.trim().is_empty())
+                .map(|t| {
+                    percent_encoding::percent_decode_str(t)
+                        .decode_utf8_lossy()
+                        .into_owned()
+                });
+        }
         let id = v["id"].as_str().unwrap_or_default().to_string();
         let uploader = v["uploader"]
             .as_str()
@@ -209,7 +249,7 @@ pub fn ytdlp_search(
             details: details::from_ytdlp(&v, details::SNIPPET_CHARS),
         });
     }
-    Ok(results)
+    Ok((results, page_title))
 }
 
 pub struct LocalPlugin;

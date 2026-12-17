@@ -802,6 +802,58 @@ impl JsSourcePlugin {
     }
 }
 
+impl JsSourcePlugin {
+    /// Reads what `searchCollections()` returned: every entry is a list, a
+    /// playlist unless it says what else.
+    fn to_collection_items(
+        &self,
+        out: serde_json::Value,
+        limit: u32,
+    ) -> Result<Vec<RemoteVideoItem>, String> {
+        let mut items = self.to_items(out, limit)?;
+        for it in items.iter_mut() {
+            if it.media_kind != "collection" {
+                it.media_kind = "collection".into();
+                it.collection_kind = Some("playlist".into());
+                it.duration = 0.0;
+            }
+        }
+        Ok(items)
+    }
+
+    /// Reads what `collection()` returned: `{ title?, description?,
+    /// thumbnail?, itemCount?, items }` or just the items.
+    fn to_collection(
+        &self,
+        out: serde_json::Value,
+        limit: u32,
+    ) -> Result<super::RemoteCollection, String> {
+        let text = |o: &serde_json::Map<String, serde_json::Value>, k: &str| {
+            o.get(k)
+                .and_then(|t| t.as_str())
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+        };
+        match out {
+            serde_json::Value::Object(mut o) => Ok(super::RemoteCollection {
+                title: text(&o, "title").unwrap_or_default(),
+                description: text(&o, "description"),
+                thumbnail: opt_http(text(&o, "thumbnail")),
+                item_count: o
+                    .get("itemCount")
+                    .and_then(|n| n.as_u64())
+                    .and_then(|n| u32::try_from(n).ok()),
+                items: self.to_items(o.remove("items").unwrap_or_default(), limit)?,
+                ..Default::default()
+            }),
+            other => Ok(super::RemoteCollection {
+                items: self.to_items(other, limit)?,
+                ..Default::default()
+            }),
+        }
+    }
+}
+
 impl SourcePlugin for JsSourcePlugin {
     fn info(&self) -> PluginInfo {
         let ex = self.exports();
@@ -856,6 +908,68 @@ impl SourcePlugin for JsSourcePlugin {
             SEARCH_TIMEOUT,
         )?;
         self.to_items(out, limit)
+    }
+
+    fn related(
+        &self,
+        ctx: &PluginContext<'_>,
+        url: &str,
+        title: &str,
+        limit: u32,
+    ) -> Result<Vec<RemoteVideoItem>, String> {
+        if !self.exports().related {
+            return super::default_related(self, ctx, url, title, limit);
+        }
+        let out = self.script.call(
+            "related",
+            serde_json::json!([url, { "limit": limit, "title": title }]),
+            SEARCH_TIMEOUT,
+        )?;
+        self.to_items(out, limit)
+    }
+
+    /// `collection(url, { kind, limit, offset })` returns `{ title, items }` or
+    /// just the items.
+    fn collection(
+        &self,
+        _ctx: &PluginContext<'_>,
+        url: &str,
+        kind: super::CollectionKind,
+        limit: u32,
+        offset: u32,
+    ) -> Result<super::RemoteCollection, String> {
+        if !self.exports().collection {
+            return Err(format!(
+                "{} chưa mở được kênh hoặc playlist",
+                self.manifest.name
+            ));
+        }
+        let out = self.script.call(
+            "collection",
+            serde_json::json!([url, { "kind": kind.as_str(), "limit": limit, "offset": offset }]),
+            SEARCH_TIMEOUT,
+        )?;
+        self.to_collection(out, limit)
+    }
+
+    /// `searchCollections(query, { limit, offset })` returns channels,
+    /// playlists or series, each with its `kind`.
+    fn search_collections(
+        &self,
+        _ctx: &PluginContext<'_>,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<RemoteVideoItem>, String> {
+        if !self.exports().search_collections {
+            return Ok(Vec::new());
+        }
+        let out = self.script.call(
+            "searchCollections",
+            serde_json::json!([query, { "limit": limit, "offset": offset }]),
+            SEARCH_TIMEOUT,
+        )?;
+        self.to_collection_items(out, limit)
     }
 
     /// With its own `resolve()`, the plugin's links are downloaded as found,
@@ -981,7 +1095,7 @@ pub fn verify_script(
     let source = String::from_utf8(bytes.to_vec()).map_err(|_| "Mã plugin phải là UTF-8")?;
     let script = JsScript::from_manifest(m, source.clone(), std::env::temp_dir());
     let ex = script.exports()?;
-    if !ex.search && !ex.recommend && !ex.resolve {
+    if !ex.search && !ex.recommend && !ex.resolve && !ex.related && !ex.collection {
         return Err(
             "Plugin phải định nghĩa ít nhất một hàm search(), recommend() hoặc resolve()".into(),
         );
