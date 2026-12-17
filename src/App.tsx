@@ -17,7 +17,7 @@ import { ShortsPlayer } from "./components/ShortsPlayer";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./components/MediaBadges";
-import { planRecBlocks } from "./homeLayout";
+import { planRecBlocks, type RecBlock } from "./homeLayout";
 import { cardThumbnail, detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
 import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./theme";
 import { LANG_KEY, useI18n, type Lang } from "./i18n";
@@ -67,6 +67,7 @@ import {
   markWatched,
   pluginDownload,
   pluginRecommendations,
+  newFeedSeed,
   pluginResolve,
   pluginSearch,
   remoteProxyUrl,
@@ -350,8 +351,16 @@ export default function App() {
   };
 
   const recsEmptyStreak = useRef(0);
+  // Each feed keeps one seed while it grows; Refresh draws a new one, so it
+  // really brings other videos instead of the same first page again.
+  const recsSeedRef = useRef(newFeedSeed());
+  const recsGenRef = useRef(0);
+  const shortRecsGenRef = useRef(0);
+  const shortRecsSeedRef = useRef(newFeedSeed());
+  // The Home layout already on screen, which loading more only extends below.
+  const recLayoutRef = useRef<{ key: string; blocks: RecBlock[] } | null>(null);
 
-  const loadRecommendations = async (append = false) => {
+  const loadRecommendations = async (append = false, reseed = false) => {
     if (!hasSearchPlugin) {
       if (!append) {
         setRecs([]);
@@ -361,13 +370,16 @@ export default function App() {
       }
       return;
     }
-    if (recsBusyRef.current) return;
-    if (append && !recsHasMoreRef.current) return;
+    // A refresh always goes ahead; a load-more still running is then dropped.
+    if (append && (recsBusyRef.current || !recsHasMoreRef.current)) return;
+    if (!append && recsBusyRef.current && !reseed) return;
+    const gen = ++recsGenRef.current;
     recsBusyRef.current = true;
     if (append) {
       setRecsLoadingMore(true);
     } else {
       setRecsLoading(true);
+      if (reseed) recsSeedRef.current = newFeedSeed();
       recsOffsetRef.current = 0;
       recsUrlsRef.current.clear();
       recsHasMoreRef.current = false;
@@ -377,7 +389,8 @@ export default function App() {
     try {
       const nextOff = append ? recsOffsetRef.current : 0;
       const vidQuota = Math.max(9, Math.min(18, gridCols.video * 3));
-      const list = await pluginRecommendations(vidQuota, "all", nextOff);
+      const list = await pluginRecommendations(vidQuota, "all", nextOff, recsSeedRef.current);
+      if (gen !== recsGenRef.current) return;
       if (append) {
         const fresh = list.filter((x) => !recsUrlsRef.current.has(x.webpage_url));
         for (const item of fresh) recsUrlsRef.current.add(item.webpage_url);
@@ -397,6 +410,7 @@ export default function App() {
         recsOffsetRef.current = nextOff + 6;
       } else {
         recsUrlsRef.current = new Set(list.map((x) => x.webpage_url));
+        recLayoutRef.current = null;
         setRecs(list);
         recsOffsetRef.current = 6;
         const more = list.length > 0;
@@ -404,6 +418,7 @@ export default function App() {
         setRecsHasMore(more);
       }
     } catch {
+      if (gen !== recsGenRef.current) return;
       if (append) {
         recsEmptyStreak.current += 1;
         if (recsEmptyStreak.current >= 3) {
@@ -412,13 +427,15 @@ export default function App() {
         }
       }
     } finally {
-      recsBusyRef.current = false;
-      if (append) setRecsLoadingMore(false);
-      else setRecsLoading(false);
+      if (gen === recsGenRef.current) {
+        recsBusyRef.current = false;
+        setRecsLoadingMore(false);
+        setRecsLoading(false);
+      }
     }
   };
 
-  const loadShortRecommendations = async (append = false) => {
+  const loadShortRecommendations = async (append = false, reseed = false) => {
     if (!hasSearchPlugin) {
       if (!append) {
         setShortRecs([]);
@@ -428,13 +445,16 @@ export default function App() {
       }
       return;
     }
-    if (shortRecsBusyRef.current) return;
-    if (append && !shortRecsHasMoreRef.current) return;
+    // A refresh always goes ahead; a load-more still running is then dropped.
+    if (append && (shortRecsBusyRef.current || !shortRecsHasMoreRef.current)) return;
+    if (!append && shortRecsBusyRef.current && !reseed) return;
+    const gen = ++shortRecsGenRef.current;
     shortRecsBusyRef.current = true;
     if (append) {
       setShortRecsLoadingMore(true);
     } else {
       setShortRecsLoading(true);
+      if (reseed) shortRecsSeedRef.current = newFeedSeed();
       shortRecsOffsetRef.current = 0;
       shortRecsUrlsRef.current.clear();
       shortRecsHasMoreRef.current = false;
@@ -443,7 +463,8 @@ export default function App() {
     }
     try {
       const nextOff = append ? shortRecsOffsetRef.current : 0;
-      const list = await pluginRecommendations(15, "short", nextOff);
+      const list = await pluginRecommendations(15, "short", nextOff, shortRecsSeedRef.current);
+      if (gen !== shortRecsGenRef.current) return;
       if (append) {
         const fresh = list.filter((x) => !shortRecsUrlsRef.current.has(x.webpage_url));
         for (const item of fresh) shortRecsUrlsRef.current.add(item.webpage_url);
@@ -467,6 +488,7 @@ export default function App() {
         setShortRecsHasMore(more);
       }
     } catch {
+      if (gen !== shortRecsGenRef.current) return;
       if (append) {
         shortRecsEmptyStreak.current += 1;
         if (shortRecsEmptyStreak.current >= 3) {
@@ -475,9 +497,11 @@ export default function App() {
         }
       }
     } finally {
-      shortRecsBusyRef.current = false;
-      if (append) setShortRecsLoadingMore(false);
-      else setShortRecsLoading(false);
+      if (gen === shortRecsGenRef.current) {
+        shortRecsBusyRef.current = false;
+        setShortRecsLoadingMore(false);
+        setShortRecsLoading(false);
+      }
     }
   };
 
@@ -1523,7 +1547,7 @@ export default function App() {
                     <button
                       className="ghost-btn"
                       disabled={shortRecsLoading}
-                      onClick={() => void loadShortRecommendations()}
+                      onClick={() => void loadShortRecommendations(false, true)}
                     >
                       <RefreshIcon size={14} className={shortRecsLoading ? "spin" : ""} />
                       <span>{shortRecsLoading ? "..." : t("lib.shortsRefresh")}</span>
@@ -1920,7 +1944,7 @@ export default function App() {
                   <button
                     className="ghost-btn"
                     disabled={recsLoading}
-                    onClick={() => void loadRecommendations()}
+                    onClick={() => void loadRecommendations(false, true)}
                   >
                     <RefreshIcon size={14} className={recsLoading ? "spin" : ""} />
                     <span>{recsLoading ? "..." : t("lib.refreshRecs")}</span>
@@ -1931,7 +1955,19 @@ export default function App() {
                   const recVideos = visibleRecs.filter((r) => r.media_kind !== "short");
                   const recShorts = visibleRecs.filter((r) => r.media_kind === "short");
                   const sections: ReactNode[] = [];
-                  for (const b of planRecBlocks(recVideos.length, recShorts.length, gridCols.video, gridCols.short, recsHasMore)) {
+                  const layoutKey = `${gridCols.video}|${gridCols.short}|${sourceFilter}`;
+                  const shownBlocks = recLayoutRef.current?.key === layoutKey ? recLayoutRef.current.blocks : [];
+                  const blocks = planRecBlocks(
+                    recVideos.length,
+                    recShorts.length,
+                    gridCols.video,
+                    gridCols.short,
+                    recsHasMore,
+                    3,
+                    shownBlocks,
+                  );
+                  recLayoutRef.current = { key: layoutKey, blocks };
+                  for (const b of blocks) {
                     if (b.kind === "videos") {
                       const vSlice = recVideos.slice(b.start, b.start + b.count);
                     sections.push(
