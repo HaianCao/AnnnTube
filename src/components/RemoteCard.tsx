@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { fmtDuration } from "../api";
 import { useI18n } from "../i18n";
+import type { MediaDetails } from "../types";
 import { DownloadIcon, FilmIcon, PlaySolidIcon } from "./Icons";
+import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 
 interface Props {
   title: string;
@@ -12,9 +14,14 @@ interface Props {
   resolving?: boolean;
   canDownload?: boolean;
   customThumb?: ReactNode;
+  /** Optional source details: views, upload date, live state, resolution. */
+  details?: MediaDetails | null;
   onPlay: () => void;
   onDownload?: () => void;
 }
+
+import { CardTitle } from "./CardTitle";
+import { cardThumbnail } from "../mediaFormat";
 
 export function RemoteCard({
   title,
@@ -25,6 +32,7 @@ export function RemoteCard({
   resolving = false,
   canDownload = false,
   customThumb,
+  details,
   onPlay,
   onDownload,
 }: Props) {
@@ -37,7 +45,7 @@ export function RemoteCard({
       >
         {customThumb ??
           (thumbnail ? (
-            <img className="thumb-img" src={thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" />
+            <img className="thumb-img" src={cardThumbnail(thumbnail, isShort) ?? undefined} alt="" loading="lazy" referrerPolicy="no-referrer" />
           ) : (
             <div className="thumb-placeholder">
               <FilmIcon size={34} />
@@ -45,15 +53,18 @@ export function RemoteCard({
           ))}
         {isShort && <span className="compressed-badge">Short</span>}
         {duration > 0 && <span className="dur-badge">{fmtDuration(duration)}</span>}
+        <ThumbBadges details={details} />
         <div className="thumb-play-hover" aria-hidden="true">
           <PlaySolidIcon size={22} />
         </div>
       </div>
       <div className="card-meta">
-        <div className="card-title" title={title}>
-          {title}
+        <CardTitle text={title} />
+        <div className="card-sub">
+          {subtitle}
+          <VerifiedMark details={details} />
         </div>
-        <div className="card-sub">{subtitle}</div>
+        <StatsLine details={details} />
         {canDownload && onDownload && (
           <div className="remote-card-actions">
             <button

@@ -221,7 +221,7 @@ export default function QueuePanel({
                 <div className="job-row done" key={j.path}>
                   <div className="job-info">
                     <div className="job-name">{j.name}</div>
-                    <div className="job-sub">{t("queue.doneSub")}</div>
+                    <div className="job-sub">{j.error ?? t("queue.doneSub")}</div>
                   </div>
                   <span className="done-badge">
                     <CheckIcon size={14} /> {t("queue.doneBadge")}

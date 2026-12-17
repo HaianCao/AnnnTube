@@ -225,6 +225,14 @@ export function ArrowLeftIcon({ size = 16, ...p }: IconProps) {
   );
 }
 
+export function ArrowRightIcon({ size = 16, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <path d="m9 18 6-6-6-6" />
+    </svg>
+  );
+}
+
 export function SparklesIcon({ size = 16, ...p }: IconProps) {
   return (
     <svg {...base(size, p)}>
@@ -305,6 +313,15 @@ export function WinMaxIcon({ size = 13, ...p }: IconProps) {
   return (
     <svg {...base(size, p)}>
       <rect x="4.5" y="4.5" width="15" height="15" rx="2" />
+    </svg>
+  );
+}
+
+export function WindowScreenIcon({ size = 17, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <rect x="2.5" y="4.5" width="19" height="15" rx="2.5" />
+      <path d="M2.5 8.5h19" />
     </svg>
   );
 }

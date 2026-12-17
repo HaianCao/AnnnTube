@@ -2,7 +2,9 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { importSubtitle, importVideos, upsertMediaMeta } from "../api";
 import { useI18n } from "../i18n";
+import { useCapabilities } from "../capabilities";
 import type { VideoItem } from "../types";
+import { isInsideLibrary } from "../paths";
 import { CloseIcon, FolderIcon, PlusIcon } from "./Icons";
 
 interface Props {
@@ -10,7 +12,8 @@ interface Props {
   initialPaths?: string[];
   editItem?: VideoItem | null;
   onClose: () => void;
-  onCompleted: (msg: string) => void;
+  /** `imported` lists the library paths of newly imported videos (empty when editing). */
+  onCompleted: (msg: string, imported: string[]) => void;
 }
 
 const MEDIA_EXTS = [
@@ -26,6 +29,7 @@ export function ImportModal({
   onCompleted,
 }: Props) {
   const { t } = useI18n();
+  const caps = useCapabilities();
   const isEdit = !!editItem;
   const initVideos = (initialPaths ?? []).filter((p) => !/\.(srt|vtt)$/i.test(p));
   const initSub = (initialPaths ?? []).find((p) => /\.(srt|vtt)$/i.test(p)) ?? "";
@@ -55,6 +59,14 @@ export function ImportModal({
         const name = picked[0].split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
         setTitle(name);
       }
+    }
+  };
+
+  const pickFolders = async () => {
+    const picked = await open({ directory: true, multiple: true });
+    const dirs = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    if (dirs.length > 0) {
+      setPaths((prev) => [...prev.filter((p) => !dirs.includes(p)), ...dirs]);
     }
   };
 
@@ -95,7 +107,7 @@ export function ImportModal({
           tags.trim(),
           savedSub ?? "",
         );
-        onCompleted(t("import.updatedMsg", { name: title.trim() || editItem.name }));
+        onCompleted(t("import.updatedMsg", { name: title.trim() || editItem.name }), []);
         return;
       }
 
@@ -110,7 +122,23 @@ export function ImportModal({
         return;
       }
 
-      const copied = await importVideos(paths, destDir.trim());
+      if (!isInsideLibrary(destDir, defaultRoot)) {
+        setErr(t("import.errOutsideLibrary", { root: defaultRoot }));
+        setBusy(false);
+        return;
+      }
+
+      const report = await importVideos(paths, destDir.trim());
+      const copied = report.imported;
+      if (copied.length === 0) {
+        setErr(
+          report.skipped.length > 0
+            ? `${t("import.errNothingImported")} (${report.skipped.slice(0, 5).join(", ")})`
+            : t("import.errNothingImported"),
+        );
+        setBusy(false);
+        return;
+      }
       for (let i = 0; i < copied.length; i++) {
         const destVideo = copied[i];
         const fallbackName = destVideo.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ?? "Video";
@@ -132,7 +160,11 @@ export function ImportModal({
           );
         }
       }
-      onCompleted(t("import.importedMsg", { n: copied.length }));
+      const msg = t("import.importedMsg", { n: copied.length });
+      onCompleted(
+        report.skipped.length > 0 ? `${msg} · ${t("import.skippedMsg", { n: report.skipped.length })}` : msg,
+        copied,
+      );
     } catch (e) {
       setErr(String(e));
       setBusy(false);
@@ -166,6 +198,12 @@ export function ImportModal({
                     <PlusIcon size={14} />
                     <span>{t("import.pickVideo")}</span>
                   </button>
+                  {caps.folder_picker && (
+                    <button className="btn" onClick={() => void pickFolders()}>
+                      <FolderIcon size={14} />
+                      <span>{t("import.pickFolder")}</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -173,10 +211,12 @@ export function ImportModal({
                 <label>{t("import.destDir")}</label>
                 <div className="field-row">
                   <div className="field-path" title={destDir}>{destDir || t("import.notChosen")}</div>
-                  <button className="btn" onClick={() => void pickDestDir()}>
-                    <FolderIcon size={14} />
-                    <span>{t("settings.changeFolder")}</span>
-                  </button>
+                  {caps.folder_picker && (
+                    <button className="btn" onClick={() => void pickDestDir()}>
+                      <FolderIcon size={14} />
+                      <span>{t("settings.changeFolder")}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </>
