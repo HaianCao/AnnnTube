@@ -3,11 +3,14 @@ import { DICTS, type I18nKey } from "../i18n";
 import {
   balancedSearchTree,
   fromLocalVideo,
+  fromRemoteMeta,
   rankMediaItems,
   sourceLabel,
   suggestQueries,
 } from "../media/adapter";
-import { fmtDuration, fmtSize } from "../api";
+import { fmtDuration, fmtSize, type UpdateInfo } from "../api";
+import { formatBytes, pickNotes, progressPercent, usableCachedUpdate } from "../updates";
+import { chunkRows } from "../components/VirtualGrid";
 import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
 describe("i18n dictionary integrity", () => {
@@ -105,10 +108,32 @@ describe("media adapter & balanced search tree", () => {
     expect(suggestQueries("n", locals, metas)).toEqual([]);
   });
 
-  it("maps known extension IDs and capitalizes unknown ones", () => {
+  it("takes a saved video's kind from its extension, not from the site name", () => {
+    const meta = (id: string, duration: number, media_kind?: string): RemoteMediaMeta => ({
+      uri: `https://example.com/${id}`,
+      source_id: id,
+      title: id,
+      thumbnail: null,
+      duration,
+      progress: 0,
+      watched: false,
+      updated_at: 1,
+      media_kind,
+    });
+    expect(fromRemoteMeta(meta("youtube", 170, "short")).mediaKind).toBe("short");
+    expect(fromRemoteMeta(meta("tiktok", 30, "video")).mediaKind).toBe("video");
+    expect(fromRemoteMeta(meta("tiktok", 300)).mediaKind).toBe("video");
+    expect(fromRemoteMeta(meta("any", 40)).mediaKind).toBe("short");
+  });
+
+  it("names sources after their installed extension and capitalizes unknown ones", async () => {
+    const { setSourceNames } = await import("../media/adapter");
+    setSourceNames([{ id: "soundcloud", name: "SoundCloud" }, { id: "twitch", name: "Twitch" }]);
     expect(sourceLabel("soundcloud")).toBe("SoundCloud");
     expect(sourceLabel("twitch")).toBe("Twitch");
     expect(sourceLabel("customsource")).toBe("Customsource");
+    expect(sourceLabel("local")).toBe("Local");
+    setSourceNames([]);
   });
 
   it("ranks prefix matches above substring matches", () => {
@@ -134,5 +159,179 @@ describe("formatting utilities", () => {
     expect(fmtSize(512)).toBe("512 B");
     expect(fmtSize(1024 * 1024)).toBe("1.0 MB");
     expect(fmtSize(2.5 * 1024 ** 3)).toBe("2.5 GB");
+  });
+});
+
+describe("capabilities fallback", () => {
+  it("assumes a full desktop on desktop user agents", async () => {
+    const { guessCapabilities } = await import("../capabilities");
+    const c = guessCapabilities("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36");
+    expect(c.desktop).toBe(true);
+    expect(c.compress).toBe(true);
+    expect(c.window_controls).toBe(true);
+  });
+
+  it("hides desktop-only features on Android phones and TV boxes", async () => {
+    const { guessCapabilities } = await import("../capabilities");
+    const c = guessCapabilities("Mozilla/5.0 (Linux; Android 12; BRAVIA 4K) AppleWebKit/537.36 Chrome/120 Safari/537.36");
+    expect(c.os).toBe("android");
+    expect(c.desktop).toBe(false);
+    expect(c.compress).toBe(false);
+    expect(c.browser_cookies).toBe(false);
+    expect(c.window_controls).toBe(false);
+    expect(c.trash).toBe(false);
+  });
+});
+
+describe("library destination check", () => {
+  it("accepts the library folder and its subfolders only", async () => {
+    const { isInsideLibrary } = await import("../paths");
+    const root = "D:\\AnnnTube\\AnnnTube\\videos";
+    expect(isInsideLibrary("D:\\AnnnTube\\AnnnTube\\videos", root)).toBe(true);
+    expect(isInsideLibrary("d:/annntube/annntube/videos/Anime/", root)).toBe(true);
+    expect(isInsideLibrary("D:\\AnnnTube\\AnnnTube\\videos-old", root)).toBe(false);
+    expect(isInsideLibrary("C:\\Users\\me\\Desktop", root)).toBe(false);
+    expect(isInsideLibrary("C:\\anything", "")).toBe(true);
+  });
+});
+
+describe("media detail formatting", () => {
+  it("formats upload dates only as precisely as the source", async () => {
+    const { fmtUploadDate, fmtUploadAgo, parseUploadDate } = await import("../mediaFormat");
+    expect(fmtUploadDate("2026-12-08", "vi")).toBe("08/12/2026");
+    expect(fmtUploadDate("1916", "en")).toBe("1916");
+    expect(fmtUploadDate("2026-12", "en")).toBe("December 2026");
+    expect(fmtUploadDate("2026-02-30", "vi")).toBeNull();
+    expect(fmtUploadDate(null, "vi")).toBeNull();
+    expect(parseUploadDate("12/08/2026")).toBeNull();
+    const now = Date.UTC(2026, 11, 15, 12);
+    expect(fmtUploadAgo("2026-12-08", "en", now)).toBe("last week");
+    expect(fmtUploadAgo("2026-12-15", "en", now)).toBe("today");
+    expect(fmtUploadAgo("2023-01-01", "en", now)).toBe("3 years ago");
+    expect(fmtUploadAgo("2006", "en", now)).toBe("2006");
+  });
+
+  it("labels resolution and compacts counts", async () => {
+    const { qualityLabel, fmtCompact } = await import("../mediaFormat");
+    expect(qualityLabel(3840, 2160)).toBe("4K");
+    expect(qualityLabel(720, 1280)).toBe("720p");
+    expect(qualityLabel(1920, 800)).toBe("1080p");
+    expect(qualityLabel(640, 360)).toBeNull();
+    expect(qualityLabel(null, 1080)).toBeNull();
+    expect(fmtCompact(455159, "en")).toBe("455.2K");
+    expect(fmtCompact(-1, "en")).toBeNull();
+    expect(fmtCompact(undefined, "vi")).toBeNull();
+  });
+
+  it("stores history details without the description and reads old rows", async () => {
+    const { detailsForStorage, storedDetails } = await import("../mediaFormat");
+    const json = detailsForStorage({
+      plugin_id: "youtube", title: "t", stream_url: "https://x", webpage_url: "https://y",
+      thumbnail: null, duration: 10, uploader: "Kênh", description: "long text",
+      view_count: 5, channel_verified: true, upload_date: "2026-12-08",
+    });
+    const parsed = JSON.parse(json);
+    expect(parsed.description).toBeUndefined();
+    expect(parsed).toMatchObject({ uploader: "Kênh", view_count: 5, channel_verified: true });
+    const base = { uri: "u", source_id: "youtube", title: "t", thumbnail: null, duration: 1, progress: 0, watched: false, updated_at: 1 };
+    expect(storedDetails({ ...base, details: null })).toEqual({});
+    expect(storedDetails({ ...base, details: { uploader: "A", view_count: 2 } })).toEqual({ uploader: "A", view_count: 2 });
+  });
+
+  it("uses the extension's smaller thumbnail for 16:9 cards only", async () => {
+    const { cardThumbnail, setCardThumbnailRules } = await import("../mediaFormat");
+    const big = "https://i.ytimg.com/vi/6LaF9SWQkyE/maxresdefault.jpg";
+    setCardThumbnailRules([]);
+    expect(cardThumbnail(big)).toBe(big);
+    // The rule the YouTube extension ships (extensions/youtube/manifest.json).
+    setCardThumbnailRules([
+      { pattern: "[", replace: "https://bad" },
+      {
+        pattern:
+          "^https?://i\\.ytimg\\.com/(?:vi|vi_webp)/([\\w-]{11})/(?:maxresdefault|sddefault|hq720|hqdefault)\\.(?:jpg|webp)(?:\\?.*)?$",
+        replace: "https://i.ytimg.com/vi/$1/mqdefault.jpg",
+      },
+    ]);
+    const mq = "https://i.ytimg.com/vi/6LaF9SWQkyE/mqdefault.jpg";
+    expect(cardThumbnail("https://i.ytimg.com/vi/6LaF9SWQkyE/maxresdefault.jpg")).toBe(mq);
+    expect(cardThumbnail("https://i.ytimg.com/vi_webp/6LaF9SWQkyE/maxresdefault.webp")).toBe(mq);
+    expect(cardThumbnail("https://i.ytimg.com/vi/6LaF9SWQkyE/hq720.jpg?sqp=-oaymwEc&rs=AOn4")).toBe(mq);
+    expect(cardThumbnail("https://i.ytimg.com/vi/6LaF9SWQkyE/hqdefault.jpg?sqp=x")).toBe(mq);
+    expect(cardThumbnail("https://i.ytimg.com/vi/6LaF9SWQkyE/maxresdefault.jpg", true)).toContain("maxresdefault");
+    expect(cardThumbnail(mq)).toBe(mq);
+    expect(cardThumbnail("http://i0.hdslb.com/bfs/archive/a.jpg")).toBe("http://i0.hdslb.com/bfs/archive/a.jpg");
+    expect(cardThumbnail(null)).toBeNull();
+    setCardThumbnailRules([]);
+  });
+
+  it("never stacks Shorts shelves without videos between them", async () => {
+    const { planRecBlocks } = await import("../homeLayout");
+    const kinds = (b: { kind: string }[]) => b.map((x) => x.kind[0]).join("");
+    // Many more Shorts than videos: one shelf per video block, the rest wait.
+    const many = planRecBlocks(20, 60, 3, 5, true);
+    expect(kinds(many)).toBe("vsvs");
+    expect(many[2]).toEqual({ kind: "videos", start: 9, count: 9 });
+    // End of the feed: the last partial block is shown, then one shelf.
+    expect(kinds(planRecBlocks(20, 60, 3, 5, false))).toBe("vsvsvs");
+    expect(planRecBlocks(20, 60, 3, 5, false)[4]).toEqual({ kind: "videos", start: 18, count: 2 });
+    // While more can load, only full rows and full shelves.
+    expect(planRecBlocks(10, 3, 3, 5, true)).toEqual([{ kind: "videos", start: 0, count: 9 }]);
+    // A first load smaller than a row still shows; a feed of Shorts only shows one shelf.
+    expect(planRecBlocks(2, 0, 3, 5, true)).toEqual([{ kind: "videos", start: 0, count: 2 }]);
+    expect(planRecBlocks(0, 12, 3, 5, true)).toEqual([{ kind: "shorts", start: 0, count: 5 }]);
+    expect(planRecBlocks(0, 0, 3, 5, true)).toEqual([]);
+  });
+
+  it("pages Continue Watching one row at a time", async () => {
+    const { pageInfo } = await import("../components/PagedRow");
+    expect(pageInfo(7, 3, 0)).toEqual({ pages: 3, page: 0 });
+    expect(pageInfo(7, 3, 5)).toEqual({ pages: 3, page: 2 });
+    expect(pageInfo(3, 3, 1)).toEqual({ pages: 1, page: 0 });
+    expect(pageInfo(0, 3, 0)).toEqual({ pages: 1, page: 0 });
+  });
+});
+
+describe("app updates", () => {
+  const info = (over: Partial<UpdateInfo> = {}): UpdateInfo => ({
+    current: "0.1.0",
+    available: true,
+    required: true,
+    version: "0.2.0",
+    date: null,
+    notes: {},
+    size: null,
+    ...over,
+  });
+
+  it("picks notes in the UI language with fallbacks", () => {
+    const notes = { vi: ["a"], en: ["b"], ja: ["c"] };
+    expect(pickNotes(notes, "vi")).toEqual(["a"]);
+    expect(pickNotes(notes, "fr")).toEqual(["b"]);
+    expect(pickNotes({ ja: ["c"] }, "vi")).toEqual(["c"]);
+    expect(pickNotes(undefined, "vi")).toEqual([]);
+  });
+
+  it("keeps a cached update only for the version it was checked from", () => {
+    expect(usableCachedUpdate(info(), "0.1.0")?.version).toBe("0.2.0");
+    expect(usableCachedUpdate(info(), "0.2.0")).toBeNull();
+    expect(usableCachedUpdate(info({ available: false }), "0.1.0")).toBeNull();
+    expect(usableCachedUpdate(null, "0.1.0")).toBeNull();
+  });
+
+  it("formats progress", () => {
+    expect(progressPercent(50, 200)).toBe(25);
+    expect(progressPercent(10, null)).toBeNull();
+    expect(progressPercent(300, 200)).toBe(100);
+    expect(formatBytes(23_676_803)).toBe("22.6 MB");
+    expect(formatBytes(0)).toBe("");
+  });
+});
+
+describe("windowed card grids", () => {
+  it("splits cards into rows of the column count", () => {
+    expect(chunkRows([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(chunkRows([1, 2, 3], 4)).toEqual([[1, 2, 3]]);
+    expect(chunkRows([], 3)).toEqual([]);
+    expect(chunkRows([1, 2], 0)).toEqual([[1], [2]]);
   });
 });
