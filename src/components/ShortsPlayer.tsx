@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
+import { detailsForStorage } from "../mediaFormat";
 import {
   addHistory,
   pluginResolve,
@@ -22,11 +23,14 @@ interface Props {
   onClose: () => void;
   onDownload?: (url: string, title: string) => void;
   onReachEnd?: () => void;
+  /** Streams already resolved for one item, so it is not resolved twice. */
+  preloaded?: { key: string; src: string; audioSrc?: string };
 }
 
 export function ShortsPlayer({
   items,
   initialIndex,
+  preloaded,
   onClose,
   onDownload,
   onReachEnd,
@@ -42,12 +46,17 @@ export function ShortsPlayer({
   const [err, setErr] = useState("");
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  // Titles learned when a Short is resolved: some sources list Shorts without
+  // one (the list shows a stand-in such as "lofi - Shorts").
+  const [resolvedTitles, setResolvedTitles] = useState<Record<string, string>>({});
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const wheelLock = useRef(0);
   const touchY = useRef<number | null>(null);
-  const resolvedCache = useRef<Map<string, { src: string; audioSrc?: string; ts: number }>>(new Map());
+  const resolvedCache = useRef<Map<string, { src: string; audioSrc?: string; ts: number }>>(
+    new Map(preloaded ? [[preloaded.key, { ...preloaded, ts: Date.now() }]] : []),
+  );
   const inflightCache = useRef<Map<string, Promise<{ src: string; audioSrc?: string }>>>(new Map());
 
   const current = items[safeIndex];
@@ -89,9 +98,14 @@ export function ShortsPlayer({
         return res;
       }
       const info = await pluginResolve(item.key);
-      const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent);
+      if (info.title) {
+        setResolvedTitles((prev) =>
+          prev[item.key] === info.title ? prev : { ...prev, [item.key]: info.title },
+        );
+      }
+      const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
       const proxiedAudio = info.audio_url
-        ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent)
+        ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent, info.stream_session)
         : undefined;
       void upsertMediaMeta(
         info.webpage_url,
@@ -99,6 +113,13 @@ export function ShortsPlayer({
         info.title || item.title,
         info.thumbnail,
         info.duration,
+        undefined,
+        undefined,
+        undefined,
+        detailsForStorage(info),
+        // Everything played here is a Short, even when its page link (a
+        // `watch?v=` one) no longer says so.
+        "short",
       ).catch(() => undefined);
       const res = { src: proxied, audioSrc: proxiedAudio };
       putCache(item.key, res);
@@ -314,7 +335,7 @@ export function ShortsPlayer({
 
           <div className="shorts-overlay-info">
             <div className="shorts-source-pill">{current.sourceName}</div>
-            <div className="shorts-title">{current.title}</div>
+            <div className="shorts-title">{resolvedTitles[current.key] ?? current.title}</div>
           </div>
         </div>
 
@@ -349,7 +370,7 @@ export function ShortsPlayer({
           {current.capabilities.canDownload && onDownload && (
             <button
               className="shorts-nav-btn"
-              onClick={() => onDownload(current.key, current.title)}
+              onClick={() => onDownload(current.key, resolvedTitles[current.key] ?? current.title)}
               title={t("shorts.save")}
             >
               <DownloadIcon size={16} />
