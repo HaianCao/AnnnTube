@@ -1,16 +1,27 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+// Use the plugin's `confirm` and await it: inside Tauri `window.confirm` is replaced
+// by one that returns a Promise, which is always truthy, so `if (!confirm(...))`
+// never stopped anything.
+import { confirm as askConfirm, open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import Player from "./components/Player";
 import QueuePanel from "./components/QueuePanel";
 import SettingsPanel from "./components/SettingsPanel";
 import { ExtensionsPanel } from "./components/ExtensionsPanel";
+import { ProgressDock } from "./components/ProgressDock";
+import { UpdateModal } from "./components/UpdateModal";
+import { VirtualGrid } from "./components/VirtualGrid";
+import { useAppUpdate } from "./updates";
 import { ShortsPlayer } from "./components/ShortsPlayer";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
+import { StatsLine, ThumbBadges, VerifiedMark } from "./components/MediaBadges";
+import { planRecBlocks } from "./homeLayout";
+import { cardThumbnail, detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
 import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./theme";
 import { LANG_KEY, useI18n, type Lang } from "./i18n";
+import { useCapabilities } from "./capabilities";
 import {
   BrandLogo,
   CheckIcon,
@@ -40,7 +51,6 @@ import {
   WinRestoreIcon,
 } from "./components/Icons";
 import {
-  cancelDownload,
   checkFfmpeg,
   clearHistory,
   clearProgress,
@@ -49,10 +59,9 @@ import {
   fmtDuration,
   fmtSize,
   getAppPaths,
-  getEngineStatus,
   getSetting,
-  installYtdlpEngine,
   listHistory,
+  autoUpdateExtensions,
   listPlugins,
   listRemoteMedia,
   markWatched,
@@ -72,36 +81,39 @@ import {
   balancedSearchTree,
   fromLocalVideo,
   fromRemoteSearch,
+  setSourceNames,
   sourceLabel,
   suggestQueries,
   type MediaKind,
   type UnifiedMediaItem,
 } from "./media/adapter";
 import type { DownloadEvent, HistoryEntry, PluginInfo, RemoteMediaMeta, RemoteVideoItem, VideoItem } from "./types";
+import { CardTitle } from "./components/CardTitle";
+import { PagedRow } from "./components/PagedRow";
 
 type View = "home" | "shorts" | "continue" | "all" | "history" | "queue" | "extensions" | "settings";
 type SortBy = "recent" | "name" | "duration";
 type FilterBy = "all" | "unwatched" | "compressed";
 
 function Thumb({ item }: { item: VideoItem }) {
-  const [url, setUrl] = useState<string>("");
+  const thumb = item.thumbnail;
+  const isRemote = !!thumb && (thumb.startsWith("http://") || thumb.startsWith("https://"));
+  // Worked out on every render, so it follows the extensions' rules once they load.
+  const remoteUrl = isRemote ? cardThumbnail(thumb) ?? "" : "";
+  const [localUrl, setLocalUrl] = useState<string>("");
   useEffect(() => {
     let alive = true;
-    if (item.thumbnail) {
-      if (item.thumbnail.startsWith("http://") || item.thumbnail.startsWith("https://")) {
-        setUrl(item.thumbnail);
-      } else {
-        void thumbUrl(item.thumbnail).then((u) => {
-          if (alive) setUrl(u);
-        });
-      }
-    } else {
-      setUrl("");
+    setLocalUrl("");
+    if (thumb && !isRemote) {
+      void thumbUrl(thumb).then((u) => {
+        if (alive) setLocalUrl(u);
+      });
     }
     return () => {
       alive = false;
     };
-  }, [item.thumbnail]);
+  }, [thumb, isRemote]);
+  const url = isRemote ? remoteUrl : localUrl;
   if (!url) {
     return (
       <div className="thumb-placeholder">
@@ -109,11 +121,15 @@ function Thumb({ item }: { item: VideoItem }) {
       </div>
     );
   }
-  return <img className="thumb-img" src={url} alt="" loading="lazy" />;
+  // No Referer: image CDNs such as Bilibili's refuse requests from other sites.
+  return <img className="thumb-img" src={url} alt="" loading="lazy" referrerPolicy="no-referrer" />;
 }
 
 export default function App() {
   const { setLang, t } = useI18n();
+  const update = useAppUpdate();
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const caps = useCapabilities();
   useEffect(() => {
     if (localStorage.getItem(LANG_KEY)) return;
     getSetting(LANG_KEY).then((v) => {
@@ -135,7 +151,20 @@ export default function App() {
   const [filterBy, setFilterBy] = useState<FilterBy>("all");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
   const [playing, setPlaying] = useState<VideoItem | null>(null);
-  const [shortsFeed, setShortsFeed] = useState<{ mode: "feed" | "search" | "recs" | "single"; custom?: UnifiedMediaItem[]; index: number } | null>(null);
+  const [shortsFeed, setShortsFeed] = useState<{
+    mode: "feed" | "search" | "recs" | "single";
+    custom?: UnifiedMediaItem[];
+    index: number;
+    preloaded?: { key: string; src: string; audioSrc?: string };
+  } | null>(null);
+  // A required update blocks the app: stop whatever plays behind it.
+  const updateRequired = !!update?.required;
+  useEffect(() => {
+    if (updateRequired) {
+      setPlaying(null);
+      setShortsFeed(null);
+    }
+  }, [updateRequired]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [remoteMedia, setRemoteMedia] = useState<RemoteMediaMeta[]>([]);
   const [draggingOver, setDraggingOver] = useState(false);
@@ -161,8 +190,9 @@ export default function App() {
   const remoteUrlsRef = useRef<Set<string>>(new Set());
   const remoteEmptyStreak = useRef(0);
   const [resolvingUrl, setResolvingUrl] = useState("");
-  const [activeDownload, setActiveDownload] = useState<DownloadEvent | null>(null);
   const [kindFilter, setKindFilter] = useState<"all" | MediaKind>("all");
+  /** "all", "local" or a source plugin id. */
+  const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [recs, setRecs] = useState<RemoteVideoItem[]>([]);
   const [recsLoading, setRecsLoading] = useState(false);
   const [recsLoadingMore, setRecsLoadingMore] = useState(false);
@@ -205,22 +235,52 @@ export default function App() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [importModal, setImportModal] = useState<{ paths?: string[]; editItem?: VideoItem | null } | null>(null);
 
+  useEffect(() => {
+    if (view === "queue" && !caps.compress) setView("home");
+  }, [view, caps.compress]);
+
+  // Set during render, before the cards below read them.
+  useMemo(() => {
+    setCardThumbnailRules(plugins.flatMap((p) => p.card_thumbnail_rules ?? []));
+    setSourceNames(plugins);
+  }, [plugins]);
+
   const reloadPlugins = () => {
     void listPlugins().then(setPlugins).catch(() => undefined);
   };
 
+  // Extension updates: shortly after start, when the network comes back and
+  // every 6 hours. Each install shows in the corner; the list reloads after.
+  useEffect(() => {
+    let running = false;
+    const check = () => {
+      if (running || !navigator.onLine) return;
+      running = true;
+      void autoUpdateExtensions()
+        .then((names) => {
+          if (names.length > 0) reloadPlugins();
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          running = false;
+        });
+    };
+    const first = window.setTimeout(check, 10_000);
+    const every = window.setInterval(check, 6 * 60 * 60 * 1000);
+    window.addEventListener("online", check);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(every);
+      window.removeEventListener("online", check);
+    };
+  }, []);
+
   useEffect(() => {
     reloadPlugins();
+    // Progress, completion and cancel are shown in the corner (ProgressDock);
+    // errors by downloadRemote, with the reason.
     const unlisten = listen<DownloadEvent>("download://update", (ev) => {
-      setActiveDownload(ev.payload);
-      if (ev.payload.status === "done") {
-        showToast(t("app.toastDlDone", { title: ev.payload.title }));
-        setRefreshKey((k) => k + 1);
-      } else if (ev.payload.status === "cancelled") {
-        showToast(t("app.toastDlCancel", { title: ev.payload.title }));
-      } else if (ev.payload.status === "error") {
-        showToast(t("app.toastDlError", { title: ev.payload.title }));
-      }
+      if (ev.payload.status === "done") setRefreshKey((k) => k + 1);
     });
     return () => {
       void unlisten.then((fn) => fn());
@@ -229,6 +289,19 @@ export default function App() {
 
   const hasSearchPlugin = plugins.some((p) => p.id !== "local" && p.enabled && p.capabilities.search);
   const hasAnyPlugin = plugins.some((p) => p.id !== "local" && p.enabled);
+  const sourceOptions = useMemo(
+    () => plugins.filter((p) => p.id !== "local" && p.enabled && p.kind === "source"),
+    [plugins],
+  );
+  const matchesSource = (id: string | undefined) =>
+    sourceFilter === "all" || (id ?? "local") === sourceFilter;
+  const showLocal = sourceFilter === "all" || sourceFilter === "local";
+  useEffect(() => {
+    // Drop a filter whose plugin was disabled or uninstalled.
+    if (sourceFilter !== "all" && sourceFilter !== "local" && !sourceOptions.some((p) => p.id === sourceFilter)) {
+      setSourceFilter("all");
+    }
+  }, [sourceFilter, sourceOptions]);
 
   const shortOnlyPlugins = useMemo(
     () =>
@@ -307,8 +380,11 @@ export default function App() {
       if (append) {
         const fresh = list.filter((x) => !recsUrlsRef.current.has(x.webpage_url));
         for (const item of fresh) recsUrlsRef.current.add(item.webpage_url);
-        if (fresh.length > 0) {
-          setRecs((prev) => [...prev, ...fresh]);
+        if (fresh.length > 0) setRecs((prev) => [...prev, ...fresh]);
+        // Shorts only wait for videos to be placed between them (see planRecBlocks),
+        // so a page that brings no new video does not make Home longer and the
+        // bottom stays in view. Count it like an empty page so loading stops.
+        if (fresh.some((x) => x.media_kind !== "short")) {
           recsEmptyStreak.current = 0;
         } else {
           recsEmptyStreak.current += 1;
@@ -418,18 +494,33 @@ export default function App() {
     setResolvingUrl(url);
     showToast(t("app.toastResolving"));
     try {
-      const eng = await getEngineStatus();
-      if (!eng.installed) {
-        showToast(t("ext.preparingEngine"));
-        await installYtdlpEngine();
-      }
+      // pluginResolve installs the engine first when it is missing, with its
+      // progress in the corner.
       const info = await pluginResolve(url);
       if (reqId !== resolveReqRef.current) return;
-      const isShort =
-        shortOnlyPlugins.has(info.plugin_id) ||
-        /\/(shorts|reel|reels)\//i.test(info.webpage_url) ||
-        (info.duration > 0 && info.duration <= 62);
+      // Decided by the backend from the source's extension (see classify_media_kind).
+      const isShort = info.media_kind
+        ? info.media_kind === "short"
+        : shortOnlyPlugins.has(info.plugin_id) || (info.duration > 0 && info.duration <= 62);
       if (isShort) {
+        // Hand the resolved streams over, so the Shorts player starts at once.
+        const src = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
+        const audioSrc = info.audio_url
+          ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent, info.stream_session)
+          : undefined;
+        if (reqId !== resolveReqRef.current) return;
+        void upsertMediaMeta(
+          info.webpage_url,
+          info.plugin_id,
+          info.title || fallbackTitle || "Short",
+          info.thumbnail,
+          info.duration,
+          undefined,
+          undefined,
+          undefined,
+          detailsForStorage(info),
+          "short",
+        ).catch(() => undefined);
         const single = fromRemoteSearch({
           id: info.webpage_url,
           plugin_id: info.plugin_id,
@@ -444,17 +535,22 @@ export default function App() {
           score: 1,
         });
         setPlaying(null);
-        setShortsFeed({ mode: "single", custom: [single], index: 0 });
+        setShortsFeed({
+          mode: "single",
+          custom: [single],
+          index: 0,
+          preloaded: { key: single.key, src, audioSrc },
+        });
         return;
       }
-      const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent);
+      const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
       const proxiedAudio = info.audio_url
-        ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent)
+        ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent, info.stream_session)
         : undefined;
       const proxiedSubs = await Promise.all(
         (info.subtitles ?? []).map(async (s) => ({
           ...s,
-          url: await remoteProxyUrl(s.url, info.referer, info.user_agent),
+          url: await remoteProxyUrl(s.url, info.referer, info.user_agent, info.stream_session),
         })),
       );
       if (reqId !== resolveReqRef.current) return;
@@ -465,6 +561,11 @@ export default function App() {
         finalTitle,
         info.thumbnail,
         info.duration,
+        undefined,
+        undefined,
+        undefined,
+        detailsForStorage(info),
+        info.media_kind,
       ).catch(() => undefined);
       setPlaying({
         path: proxied,
@@ -480,6 +581,13 @@ export default function App() {
         watched: false,
         audioSrc: proxiedAudio,
         subtitles: proxiedSubs,
+        uploader: info.uploader,
+        description: info.description ?? undefined,
+        uploadDate: info.upload_date ?? undefined,
+        viewCount: info.view_count ?? undefined,
+        likeCount: info.like_count ?? undefined,
+        tagsList: info.tags ?? [],
+        details: pickDetails(info),
       });
     } catch (e) {
       if (reqId === resolveReqRef.current) {
@@ -497,11 +605,11 @@ export default function App() {
       showToast(t("app.toastNoRoot"));
       return;
     }
-    showToast(t("app.toastDlStart", { title: title ?? url }));
     try {
       await pluginDownload(url, root, title);
     } catch (e) {
-      showToast(t("app.toastDlError", { title: String(e) }));
+      // A cancel already has its own toast.
+      if (!/hủy tải/i.test(String(e))) showToast(t("app.toastDlError", { title: String(e) }));
     }
   };
 
@@ -759,9 +867,11 @@ export default function App() {
   );
 
   const treeResults = useMemo(() => {
-    const merged = balancedSearchTree(query, localWithMeta, remoteResults);
+    const merged = balancedSearchTree(query, localWithMeta, remoteResults).filter(
+      (m) => sourceFilter === "all" || m.sourceId === sourceFilter,
+    );
     return kindFilter === "all" ? merged : merged.filter((m) => m.mediaKind === kindFilter);
-  }, [query, localWithMeta, remoteResults, kindFilter]);
+  }, [query, localWithMeta, remoteResults, kindFilter, sourceFilter]);
 
   const treeVideos = useMemo(
     () => treeResults.filter((m) => m.mediaKind !== "short"),
