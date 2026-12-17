@@ -2,13 +2,18 @@ export type RecBlock = { kind: "videos" | "shorts"; start: number; count: number
 
 /**
  * Lays out Home recommendations as video blocks (`rowsPerBlock` full rows) with
- * one Shorts shelf after each block.
+ * one Shorts shelf after each full block.
  *
- * Shelves are only placed after a video block. The feed often brings more Shorts
- * than videos, and placing every shelf that was full used to leave the bottom of
- * the page as Shorts only once the videos ran out. Shorts beyond that wait for
- * more videos (or appear in the Shorts page). While more items can load, only
- * full rows and full shelves are shown so the grid never ends on a half row.
+ * `from` is the layout already on screen. It is kept as it is and only extended
+ * below, so loading more never pushes new rows in above something the user has
+ * seen; only a last video block that is not full yet may grow, and its shelf
+ * comes once it is full. Pass [] after a refresh or when the column count or
+ * the list changes.
+ *
+ * Shelves are only placed after a video block: the feed often brings more Shorts
+ * than videos, and placing every full shelf used to leave the bottom of the page
+ * as Shorts only once the videos ran out. While more items can load, only full
+ * rows and full shelves are shown so the grid never ends on a half row.
  */
 export function planRecBlocks(
   videos: number,
@@ -17,31 +22,48 @@ export function planRecBlocks(
   shortCols: number,
   hasMore: boolean,
   rowsPerBlock = 3,
+  from: RecBlock[] = [],
 ): RecBlock[] {
   const perBlock = cols * rowsPerBlock;
-  const out: RecBlock[] = [];
+  const out = from.slice();
+  const tail = out[out.length - 1];
+  if (tail && tail.kind === "videos" && tail.count < perBlock) out.pop();
   let v = 0;
   let s = 0;
-  for (;;) {
-    const remV = videos - v;
-    let takeV = remV >= perBlock ? perBlock : hasMore ? Math.floor(remV / cols) * cols : remV;
-    // A first load that is too small for a full row still shows what it has.
-    if (takeV === 0 && out.length === 0 && remV > 0 && shorts < shortCols) takeV = remV;
-    if (takeV > 0) {
-      out.push({ kind: "videos", start: v, count: takeV });
-      v += takeV;
-    } else if (!(out.length === 0 && videos === 0)) {
-      // No videos to place: stop, unless the feed has no videos at all, where
-      // one shelf is better than an empty section.
-      break;
-    }
+  for (const b of out) {
+    if (b.kind === "videos") v += b.count;
+    else s += b.count;
+  }
+  if (v > videos || s > shorts) {
+    return from.length > 0 ? planRecBlocks(videos, shorts, cols, shortCols, hasMore, rowsPerBlock) : [];
+  }
+  const placeShelf = () => {
     const remS = shorts - s;
     const takeS = remS >= shortCols ? shortCols : hasMore ? 0 : remS;
     if (takeS > 0) {
       out.push({ kind: "shorts", start: s, count: takeS });
       s += takeS;
     }
-    if (takeV === 0) break;
+  };
+  // A full block kept from before whose shelf could not be filled then.
+  if (out.length > 0 && out[out.length - 1].kind === "videos") placeShelf();
+  for (;;) {
+    const remV = videos - v;
+    let takeV = remV >= perBlock ? perBlock : hasMore ? Math.floor(remV / cols) * cols : remV;
+    // A first load that is too small for a full row still shows what it has.
+    if (takeV === 0 && out.length === 0 && remV > 0 && shorts < shortCols) takeV = remV;
+    if (takeV === 0) {
+      // No videos to place. A feed with no videos at all still shows one shelf.
+      if (out.length === 0 && videos === 0) placeShelf();
+      break;
+    }
+    out.push({ kind: "videos", start: v, count: takeV });
+    v += takeV;
+    // A block that is not full yet stays last, so it can grow without moving
+    // anything below it; its shelf waits until it is full.
+    if (takeV < perBlock && hasMore) break;
+    placeShelf();
+    if (takeV < perBlock) break;
   }
   return out;
 }

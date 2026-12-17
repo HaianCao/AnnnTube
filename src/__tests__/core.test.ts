@@ -282,6 +282,33 @@ describe("media detail formatting", () => {
     expect(planRecBlocks(0, 0, 3, 5, true)).toEqual([]);
   });
 
+  it("only adds Home rows below what is already shown", async () => {
+    const { planRecBlocks } = await import("../homeLayout");
+    const kinds = (b: { kind: string }[]) => b.map((x) => x.kind[0]).join("");
+    // Two rows of videos and plenty of Shorts: no shelf until the block is full,
+    // otherwise the third row would later appear above the shelf.
+    const first = planRecBlocks(6, 10, 3, 5, true);
+    expect(first).toEqual([{ kind: "videos", start: 0, count: 6 }]);
+    const second = planRecBlocks(15, 10, 3, 5, true, 3, first);
+    expect(kinds(second)).toBe("vsv");
+    expect(second[2]).toEqual({ kind: "videos", start: 9, count: 6 });
+    // A shelf that could not be filled is not pushed in later above newer rows.
+    expect(kinds(planRecBlocks(12, 2, 3, 5, true))).toBe("vv");
+    const thin2 = planRecBlocks(21, 12, 3, 5, true, 3, planRecBlocks(18, 2, 3, 5, true));
+    expect(kinds(thin2)).toBe("vvsv");
+    expect(thin2.slice(0, 2)).toEqual(planRecBlocks(18, 2, 3, 5, true));
+    // Every earlier block stays the same as the feed grows.
+    let shown = planRecBlocks(9, 0, 3, 5, true);
+    for (const [v, s] of [[12, 3], [20, 9], [27, 14], [40, 30]]) {
+      const next = planRecBlocks(v, s, 3, 5, true, 3, shown);
+      const kept = shown.filter((b, i) => !(i === shown.length - 1 && b.kind === "videos" && b.count < 9));
+      expect(next.slice(0, kept.length)).toEqual(kept);
+      shown = next;
+    }
+    // Planning again from its own result changes nothing.
+    expect(planRecBlocks(40, 30, 3, 5, true, 3, shown)).toEqual(shown);
+  });
+
   it("pages Continue Watching one row at a time", async () => {
     const { pageInfo } = await import("../components/PagedRow");
     expect(pageInfo(7, 3, 0)).toEqual({ pages: 3, page: 0 });
