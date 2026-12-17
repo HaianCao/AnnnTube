@@ -40,6 +40,70 @@ pub struct PluginCapabilities {
     /// it separately instead of picking Shorts out of a normal search.
     #[serde(default)]
     pub shorts: bool,
+    /// Lists videos to watch next. Sources that can search get this too: the
+    /// app then searches the video's title (see `default_related`).
+    #[serde(default)]
+    pub related: bool,
+    /// Opens channel and playlist pages (`SourcePlugin::collection`).
+    #[serde(default)]
+    pub collections: bool,
+    /// Finds channels, playlists or series by name (`SourcePlugin::search_collections`).
+    #[serde(default)]
+    pub collection_search: bool,
+}
+
+/// What a list of media is. The app only uses it for labels and for what it
+/// asks the source; what is inside, and in which order, is the source's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollectionKind {
+    /// Everything one uploader put up.
+    Channel,
+    /// Videos someone put together, in their order.
+    Playlist,
+    /// Episodes of one show, film series or course; may hold seasons, which
+    /// are collections themselves.
+    Series,
+}
+
+impl CollectionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CollectionKind::Channel => "channel",
+            CollectionKind::Playlist => "playlist",
+            CollectionKind::Series => "series",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "channel" => Some(CollectionKind::Channel),
+            "playlist" => Some(CollectionKind::Playlist),
+            "series" => Some(CollectionKind::Series),
+            _ => None,
+        }
+    }
+}
+
+/// One page of a collection: a channel's, playlist's or series' entries. An
+/// entry is a video, or a collection itself (a series' seasons, a channel's
+/// playlists), marked with `media_kind: "collection"`.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct RemoteCollection {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    /// "channel", "playlist" or "series".
+    pub kind: String,
+    pub url: String,
+    /// Its name; empty when the source gives none.
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+    /// How many entries it has in all, when the source knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_count: Option<u32>,
+    pub items: Vec<RemoteVideoItem>,
 }
 
 /// What kind of media the app is asking a source for. The source decides what
@@ -99,6 +163,12 @@ pub struct PluginInfo {
     pub short_search_suffix: Option<String>,
     pub short_url_contains: Vec<String>,
     pub short_title_contains: Vec<String>,
+    /// A link containing one of these is a channel / a playlist page, which
+    /// the app opens as a list instead of playing (see `link_kind`).
+    pub channel_url_contains: Vec<String>,
+    pub playlist_url_contains: Vec<String>,
+    #[serde(default)]
+    pub series_url_contains: Vec<String>,
     /// How long a Short may be on this source (see `short_max_seconds`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short_max_seconds: Option<u32>,
@@ -123,9 +193,19 @@ pub struct RemoteVideoItem {
     pub thumbnail: Option<String>,
     pub duration: f64,
     pub uploader: Option<String>,
-    pub media_kind: String, // "video" | "short"
+    /// "video", "short", or "collection" for a channel, playlist or series
+    /// that opens as a list (`collection_kind` says which).
+    pub media_kind: String,
     pub tags: Vec<String>,
     pub score: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection_kind: Option<String>,
+    /// A collection's number of entries, when the source knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_count: Option<u32>,
+    /// An episode's number in its series or season.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episode: Option<u32>,
     #[serde(flatten)]
     pub details: details::MediaDetails,
 }
@@ -2271,6 +2351,9 @@ mod tests {
                 short_search_suffix: None,
                 short_url_contains: vec![],
                 short_title_contains: vec![],
+                channel_url_contains: vec![],
+                playlist_url_contains: vec![],
+                series_url_contains: vec![],
                 short_max_seconds: None,
                 stream_headers: Default::default(),
             },
@@ -2364,6 +2447,9 @@ mod tests {
             media_kind: "video".into(),
             tags: vec![],
             score: 1.0,
+            collection_kind: None,
+            item_count: None,
+            episode: None,
             details: Default::default(),
         };
         let balanced = interleave_buckets(
@@ -2413,6 +2499,9 @@ mod tests {
             short_search_suffix: None,
             short_url_contains: vec![],
             short_title_contains: vec![],
+            channel_url_contains: vec![],
+            playlist_url_contains: vec![],
+            series_url_contains: vec![],
             short_max_seconds: None,
             stream_headers: Default::default(),
         };
@@ -2452,6 +2541,9 @@ mod tests {
             short_search_suffix: None,
             short_url_contains: vec![],
             short_title_contains: vec![],
+            channel_url_contains: vec![],
+            playlist_url_contains: vec![],
+            series_url_contains: vec![],
             short_max_seconds: None,
             stream_headers: Default::default(),
         };
@@ -2492,6 +2584,9 @@ mod tests {
             short_search_suffix: None,
             short_url_contains: vec![],
             short_title_contains: vec![],
+            channel_url_contains: vec![],
+            playlist_url_contains: vec![],
+            series_url_contains: vec![],
             short_max_seconds: None,
             stream_headers: Default::default(),
         };
@@ -2540,6 +2635,9 @@ mod tests {
             media_kind: "video".into(),
             tags: vec![],
             score: 1.0,
+            collection_kind: None,
+            item_count: None,
+            episode: None,
             details: Default::default(),
         };
         let input = vec![

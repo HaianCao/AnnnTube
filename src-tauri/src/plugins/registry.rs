@@ -97,6 +97,17 @@ pub struct PluginManifest {
     /// A title containing one of these (any case) is a Short, e.g. `"#shorts"`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub short_title_contains: Vec<String>,
+    /// A link containing one of these is a channel page, e.g. `"/@"`; the app
+    /// opens it as a list of the channel's videos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_url_contains: Vec<String>,
+    /// A link containing one of these is a playlist page, e.g. `"/playlist?"`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub playlist_url_contains: Vec<String>,
+    /// A link containing one of these is a series page (a show's or film
+    /// series' episodes, maybe in seasons), e.g. `"/series/"`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series_url_contains: Vec<String>,
     /// How long a Short may be here, in seconds (1–600, default 62). A source
     /// whose `media_types` leaves out "short" has no Shorts by length at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,6 +138,10 @@ pub struct YtdlpOptions {
     /// often a few words of a title, which together are rarely a real hashtag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shorts_hashtag_tries: Option<u32>,
+    /// Added to a channel's link to reach the page listing its videos, e.g.
+    /// `"/videos"` where the channel's own page only lists its tabs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_url_suffix: Option<String>,
     /// A yt-dlp format selector replacing the app's own (`STREAM_FORMAT`),
     /// for sites whose usual pick does not play.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,6 +165,18 @@ pub struct YtdlpOptions {
     /// Search results whose link contains one of these are left out.
     #[serde(default)]
     pub skip_url_contains: Vec<String>,
+    /// Pages that list channels, playlists or series for a search, e.g.
+    /// YouTube's results filtered to playlists. Every entry found there is
+    /// one of `kind`, unless its link says otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collection_search: Vec<CollectionSearch>,
+}
+
+/// One `ytdlp.collection_search` page: `url_template` has `{query}`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CollectionSearch {
+    pub kind: String,
+    pub url_template: String,
 }
 
 /// Rewrites a thumbnail URL: `pattern` is a regular expression and
@@ -252,6 +279,9 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
         short_search_suffix: m.short_search_suffix.clone(),
         short_url_contains: m.short_url_contains.clone(),
         short_title_contains: m.short_title_contains.clone(),
+        channel_url_contains: m.channel_url_contains.clone(),
+        playlist_url_contains: m.playlist_url_contains.clone(),
+        series_url_contains: m.series_url_contains.clone(),
         short_max_seconds: m.short_max_seconds,
         capabilities: PluginCapabilities {
             search: m.kind == "source" && m.search_prefix.is_some(),
@@ -264,6 +294,13 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
                     || m.ytdlp
                         .as_ref()
                         .is_some_and(|o| o.shorts_url_template.is_some())),
+            related: m.kind == "source" && m.search_prefix.is_some(),
+            // yt-dlp lists any channel or playlist page of a site it knows.
+            collections: m.kind == "source",
+            collection_search: m.kind == "source"
+                && m.ytdlp
+                    .as_ref()
+                    .is_some_and(|o| !o.collection_search.is_empty()),
         },
     }
 }

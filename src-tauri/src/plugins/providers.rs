@@ -199,6 +199,13 @@ pub fn ytdlp_search(
             media_kind,
             tags: vec![plugin_id.into()],
             score: 1.0 - (idx as f32 * 0.01),
+            collection_kind: None,
+            item_count: v["playlist_count"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok()),
+            episode: v["episode_number"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok()),
             details: details::from_ytdlp(&v, details::SNIPPET_CHARS),
         });
     }
@@ -243,6 +250,9 @@ impl SourcePlugin for LocalPlugin {
             short_search_suffix: None,
             short_url_contains: vec![],
             short_title_contains: vec![],
+            channel_url_contains: vec![],
+            playlist_url_contains: vec![],
+            series_url_contains: vec![],
             short_max_seconds: None,
             capabilities: PluginCapabilities {
                 search: true,
@@ -250,6 +260,9 @@ impl SourcePlugin for LocalPlugin {
                 resolve: true,
                 download: false,
                 shorts: false,
+                related: false,
+                collections: false,
+                collection_search: false,
             },
         }
     }

@@ -105,6 +105,9 @@ const EXPORTS: &str = r#"JSON.stringify({
   search: typeof globalThis.search === "function",
   recommend: typeof globalThis.recommend === "function",
   resolve: typeof globalThis.resolve === "function",
+  related: typeof globalThis.related === "function",
+  collection: typeof globalThis.collection === "function",
+  searchCollections: typeof globalThis.searchCollections === "function",
 })"#;
 
 /// Which hooks a script implements, found by evaluating it once.
@@ -113,6 +116,12 @@ pub struct JsExports {
     pub search: bool,
     pub recommend: bool,
     pub resolve: bool,
+    #[serde(default)]
+    pub related: bool,
+    #[serde(default)]
+    pub collection: bool,
+    #[serde(default, rename = "searchCollections")]
+    pub search_collections: bool,
 }
 
 /// Everything a running script is allowed to touch.
@@ -527,6 +536,14 @@ fn cached_exports(script: &JsScript) -> JsExports {
     exports
 }
 
+/// A whole number from a script, or nothing when it gave something else.
+fn lenient_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_f64()
+        .filter(|n| n.is_finite() && *n >= 0.0 && *n <= u32::MAX as f64)
+        .map(|n| n as u32))
+}
+
 /// Item shape a plugin returns from `search` / `recommend`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -544,8 +561,16 @@ struct JsItem {
     #[serde(default)]
     tags: Vec<String>,
     /// `"video"` or `"short"`; guessed from URL/title/duration when absent.
+    /// `"channel"`, `"playlist"` or `"series"` make it a collection that
+    /// opens as a list (e.g. a series' seasons inside the series).
     #[serde(default)]
     kind: Option<String>,
+    /// A collection's number of entries.
+    #[serde(default, rename = "itemCount", deserialize_with = "lenient_u32")]
+    item_count: Option<u32>,
+    /// An episode's number.
+    #[serde(default, deserialize_with = "lenient_u32")]
+    episode: Option<u32>,
     #[serde(flatten)]
     details: JsDetails,
 }
@@ -744,7 +769,13 @@ impl JsSourcePlugin {
                     .duration
                     .filter(|d| d.is_finite() && *d >= 0.0)
                     .unwrap_or(0.0);
+                let collection_kind = it
+                    .kind
+                    .as_deref()
+                    .and_then(super::CollectionKind::parse)
+                    .map(|k| k.as_str().to_string());
                 let media_kind = match it.kind.as_deref() {
+                    _ if collection_kind.is_some() => "collection".to_string(),
                     Some("short") => "short".to_string(),
                     Some("video") if !short_only => "video".to_string(),
                     _ => classify_media_kind(&it.url, &it.title, duration, short_only, &markers),
@@ -761,6 +792,9 @@ impl JsSourcePlugin {
                     media_kind,
                     tags: it.tags.into_iter().take(30).collect(),
                     score: 0.0,
+                    collection_kind,
+                    item_count: it.item_count,
+                    episode: it.episode,
                     details: it.details.sanitize(details::SNIPPET_CHARS),
                 }
             })
@@ -781,6 +815,9 @@ impl SourcePlugin for JsSourcePlugin {
             download: true,
             // A script gets the wanted kind and picks its own Shorts.
             shorts: ex.search || ex.recommend,
+            related: ex.related || ex.search,
+            collections: ex.collection,
+            collection_search: ex.search_collections,
         };
         info
     }
@@ -1037,7 +1074,10 @@ mod tests {
             JsExports {
                 search: true,
                 recommend: false,
-                resolve: true
+                resolve: true,
+                related: false,
+                collection: false,
+                search_collections: false,
             }
         );
         let out = s
