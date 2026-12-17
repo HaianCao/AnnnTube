@@ -13,6 +13,7 @@ import {
 } from "../api";
 import { THEMES, type ThemeId } from "../theme";
 import { useI18n, type Lang } from "../i18n";
+import { useCapabilities } from "../capabilities";
 import type { CompressPreset, EngineStatus, StorageStats, VideoItem } from "../types";
 import {
   CheckIcon,
@@ -31,6 +32,7 @@ interface Props {
   root: string;
   videos: VideoItem[];
   onChooseFolder: () => void;
+  onResetFolder: () => void;
   onRescan: () => void;
   onDeleteVideo: (item: VideoItem) => void;
   onResetAll: () => void;
@@ -41,6 +43,8 @@ const VOLUME_KEY = "annntube_volume";
 const PRESET_KEY = "annntube_compress_preset";
 const COOKIES_KEY = "plugin.cookies_browser";
 const REGISTRY_KEY = "plugin.registry_url";
+/** Most yt-dlp searches at once; "" means no limit (see providers.rs). */
+const SEARCH_LIMIT_KEY = "ytdlp_max_parallel";
 
 export default function SettingsPanel({
   theme,
@@ -48,22 +52,29 @@ export default function SettingsPanel({
   root,
   videos,
   onChooseFolder,
+  onResetFolder,
   onRescan,
   onDeleteVideo,
   onResetAll,
 }: Props) {
   const { lang, setLang, availableLangs, t } = useI18n();
+  const caps = useCapabilities();
   const [dbDir, setDbDir] = useState("");
+  const [defaultRoot, setDefaultRoot] = useState("");
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [showFiles, setShowFiles] = useState(false);
   const [cookiesBrowser, setCookiesBrowser] = useState("none");
   const [registryUrl, setRegistryUrl] = useState("");
+  const [searchLimit, setSearchLimit] = useState("");
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [updatingEngine, setUpdatingEngine] = useState(false);
 
   useEffect(() => {
     void getSetting(COOKIES_KEY).then((v) => setCookiesBrowser(v || "none")).catch(() => undefined);
     void getSetting(REGISTRY_KEY).then((v) => setRegistryUrl(v || "")).catch(() => undefined);
+    void getSetting(SEARCH_LIMIT_KEY)
+      .then((v) => setSearchLimit(["2", "3", "4"].includes(v.trim()) ? v.trim() : ""))
+      .catch(() => undefined);
     void getEngineStatus().then(setEngine).catch(() => undefined);
   }, []);
   const [enhance, setEnhance] = useState(() => {
@@ -91,7 +102,10 @@ export default function SettingsPanel({
   }, [root]);
 
   useEffect(() => {
-    void getAppPaths().then((p) => setDbDir(p.db_dir)).catch(() => undefined);
+    void getAppPaths().then((p) => {
+      setDbDir(p.db_dir);
+      setDefaultRoot(p.default_root);
+    }).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -255,7 +269,7 @@ export default function SettingsPanel({
                 </button>
               </div>
 
-              {stats.work_bytes > 0 && (
+              {caps.compress && stats.work_bytes > 0 && (
                 <div className="setting-row">
                   <div>
                     <div className="setting-label">{t("settings.clearWork")} ({fmtSize(stats.work_bytes)})</div>
@@ -303,14 +317,16 @@ export default function SettingsPanel({
                           {v.path.toLowerCase().endsWith(".annntube.mp4") ? " · AV1" : ""}
                         </div>
                       </div>
-                      <button
-                        className="danger-btn slim-btn"
-                        onClick={() => onDeleteVideo(v)}
-                        title={t("ctx.delete")}
-                      >
-                        <TrashIcon size={13} />
-                        <span>{t("settings.deleteBtn")}</span>
-                      </button>
+                      {caps.trash && (
+                        <button
+                          className="danger-btn slim-btn"
+                          onClick={() => onDeleteVideo(v)}
+                          title={t("ctx.delete")}
+                        >
+                          <TrashIcon size={13} />
+                          <span>{t("settings.deleteBtn")}</span>
+                        </button>
+                      )}
                     </div>
                   ))
                 )}
@@ -336,10 +352,18 @@ export default function SettingsPanel({
               <RefreshIcon size={14} />
               <span>{t("topbar.rescan")}</span>
             </button>
-            <button className="primary-btn" onClick={onChooseFolder}>
-              <FolderIcon size={14} />
-              <span>{t("settings.changeFolder")}</span>
-            </button>
+            {caps.folder_picker && defaultRoot && root !== defaultRoot && (
+              <button className="ghost-btn" onClick={onResetFolder}>
+                <FolderIcon size={14} />
+                <span>{t("settings.defaultFolder")}</span>
+              </button>
+            )}
+            {caps.folder_picker && (
+              <button className="primary-btn" onClick={onChooseFolder}>
+                <FolderIcon size={14} />
+                <span>{t("settings.changeFolder")}</span>
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -391,6 +415,7 @@ export default function SettingsPanel({
           />
         </div>
 
+        {caps.compress && (
         <div className="setting-row">
           <div>
             <div className="setting-label">{t("settings.defaultPreset")}</div>
@@ -410,6 +435,7 @@ export default function SettingsPanel({
             <option value="quality">{t("settings.presetQuality")}</option>
           </select>
         </div>
+        )}
       </section>
 
       {/* 5. Nguồn online & Extensions */}
@@ -435,6 +461,7 @@ export default function SettingsPanel({
             }}
           />
         </div>
+        {caps.browser_cookies && (
         <div className="setting-row">
           <div>
             <div className="setting-label">{t("ext.cookiesLabel")}</div>
@@ -456,6 +483,28 @@ export default function SettingsPanel({
             <option value="firefox">Firefox</option>
           </select>
         </div>
+        )}
+        <div className="setting-row">
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div className="setting-label">{t("settings.searchLimit")}</div>
+            <div className="setting-desc">{t("settings.searchLimitDesc")}</div>
+          </div>
+          <select
+            className="setting-select"
+            value={searchLimit}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSearchLimit(v);
+              setPref(SEARCH_LIMIT_KEY, v);
+            }}
+          >
+            <option value="">{t("settings.searchLimitAuto")}</option>
+            <option value="4">{t("settings.searchLimitN", { n: 4 })}</option>
+            <option value="3">{t("settings.searchLimitN", { n: 3 })}</option>
+            <option value="2">{t("settings.searchLimitMin")}</option>
+          </select>
+        </div>
+        {caps.external_engine && (
         <div className="setting-row">
           <div>
             <div className="setting-label">
@@ -483,6 +532,7 @@ export default function SettingsPanel({
             </button>
           )}
         </div>
+        )}
       </section>
 
       {/* 6. Dữ liệu ứng dụng */}

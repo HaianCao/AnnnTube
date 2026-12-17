@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
+import { useCapabilities } from "../capabilities";
 import {
   fetchMarketplaceExtensions,
   getEngineStatus,
@@ -111,6 +112,7 @@ function ExtAvatar({
 
 export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const { setLang, registerLocale, t } = useI18n();
+  const caps = useCapabilities();
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [market, setMarket] = useState<MarketplaceItem[]>([]);
   const [marketError, setMarketError] = useState("");
@@ -125,6 +127,23 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const [marketOpen, setMarketOpen] = useState(true);
   const [extCookies, setExtCookies] = useState<string>("default");
   const [justInstalledId, setJustInstalledId] = useState<string>("");
+  // On unless the user turned it off ("0"); see `auto_update_extensions`.
+  const [autoUpdate, setAutoUpdate] = useState(true);
+
+  useEffect(() => {
+    if (!selectedId || BUILTIN_IDS.has(selectedId)) return;
+    let alive = true;
+    void getSetting(`plugin.${selectedId}.auto_update`)
+      .then((v) => {
+        if (alive) setAutoUpdate(v.trim() !== "0");
+      })
+      .catch(() => {
+        if (alive) setAutoUpdate(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedId]);
 
   useEffect(() => {
     if (!selectedId || selectedId === "local") {
@@ -167,6 +186,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   }, []);
 
   async function ensureEngineForSource() {
+    if (!caps.external_engine) return;
     const st = await getEngineStatus();
     if (st.installed) return;
     setStatusMsg(t("ext.preparingEngine"));
@@ -183,34 +203,30 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     setBusyId(item.id);
     setStatusMsg("");
     try {
-      if ((item.kind ?? "source") === "source") {
+      const isSource = (item.kind ?? "source") === "source";
+      // yt-dlp source plugins need the engine up front; JS plugins only if they lack resolve().
+      if (isSource && !item.main_url) {
         await ensureEngineForSource();
       }
+      const {
+        installed: _installed,
+        installed_version: _iv,
+        has_update: _hu,
+        update_needs_review: _review,
+        compatible: _c,
+        ...manifest
+      } = item;
       await installMarketplaceExtension({
+        ...manifest,
         schema_version: item.schema_version ?? 1,
         min_app_version: item.min_app_version ?? "0.1.0",
-        id: item.id,
-        name: item.name,
-        version: item.version,
-        author: item.author,
         license: item.license ?? "GPL-3.0",
-        homepage: item.homepage ?? null,
         kind: item.kind ?? "source",
-        description: item.description,
-        tags: item.tags ?? [],
-        media_types: item.media_types ?? [],
-        color_scheme: item.color_scheme ?? null,
-        domains: item.domains,
-        search_prefix: item.search_prefix ?? null,
-        login_url: item.login_url ?? null,
-        icon_svg: item.icon_svg ?? null,
-        readme: item.readme ?? null,
-        changelog: item.changelog ?? null,
-        theme_vars: item.theme_vars ?? null,
-        locale_code: item.locale_code ?? null,
-        locale_name: item.locale_name ?? null,
-        locale_dict: item.locale_dict ?? null,
       });
+      if (isSource && item.main_url) {
+        const info = (await listPlugins()).find((p) => p.id === item.id);
+        if (info?.needs_engine) await ensureEngineForSource();
+      }
       if ((item.kind ?? "source") === "theme" && item.theme_vars) {
         applyCustomThemeVars(item.theme_vars, item.color_scheme);
       }
@@ -482,6 +498,15 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           const canSearch = isInst ? selected.plugin.capabilities.search : !!selected.market.search_prefix;
           const canRecommend = isInst ? selected.plugin.capabilities.recommend : !!selected.market.search_prefix;
           const canDownload = isInst ? selected.plugin.capabilities.download : kind === "source";
+          // An update waiting for review shows what the new version asks for.
+          const showNew = !isInst || !!marketItem?.update_needs_review;
+          const permissions = (showNew ? marketItem?.permissions : selected.plugin.permissions) ?? [];
+          const extraHosts = (showNew ? marketItem?.hosts : selected.plugin.hosts) ?? [];
+          const runtime = isInst
+            ? selected.plugin.runtime
+            : selected.market.main_url
+              ? "js"
+              : undefined;
 
           return (
             <>
@@ -499,6 +524,9 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                   </div>
                   <p className="ext-detail-desc">{desc}</p>
 
+                  {isInst && marketItem?.has_update && marketItem.update_needs_review && (
+                    <p className="ext-review-note">{t("ext.updateNeedsReview")}</p>
+                  )}
                   <div className="ext-detail-actions">
                     {isInst ? (
                       <>
@@ -524,6 +552,20 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             <RefreshIcon size={14} />
                             <span>{busyId === id ? "..." : `${t("ext.update")} v${marketItem.version}`}</span>
                           </button>
+                        )}
+                        {!BUILTIN_IDS.has(id) && (
+                          <label className="ext-auto-update" title={t("ext.autoUpdateDesc")}>
+                            <input
+                              type="checkbox"
+                              checked={autoUpdate}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                setAutoUpdate(on);
+                                setPref(`plugin.${id}.auto_update`, on ? "1" : "0");
+                              }}
+                            />
+                            <span>{t("ext.autoUpdate")}</span>
+                          </label>
                         )}
                         {!BUILTIN_IDS.has(id) && (
                           <button
@@ -577,11 +619,18 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     ) : (
                       <button
                         className="btn accent"
-                        disabled={busyId === id}
+                        disabled={busyId === id || selected.market.compatible === false}
+                        title={selected.market.compatible === false ? t("ext.incompatible") : undefined}
                         onClick={() => void handleInstallExt(selected.market)}
                       >
                         <DownloadIcon size={14} />
-                        <span>{busyId === id ? "..." : t("ext.install")}</span>
+                        <span>
+                          {busyId === id
+                            ? "..."
+                            : selected.market.compatible === false
+                              ? t("ext.incompatible")
+                              : t("ext.install")}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -619,11 +668,13 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                           <div>
                             <div className="setting-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                               <span>{t("ext.accountTitle")}</span>
+                              {caps.browser_cookies && (
                               <span className="pill-tag">
                                 {extCookies !== "default" && extCookies !== "none"
                                   ? t("ext.linkedAs", { browser: extCookies[0].toUpperCase() + extCookies.slice(1) })
                                   : t("ext.notLinked")}
                               </span>
+                              )}
                             </div>
                             <div className="setting-desc">
                               {justInstalledId === id ? t("ext.justInstalledAuth") : t("ext.accountHint")}
@@ -638,6 +689,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             <GlobeIcon size={14} />
                             <span>{t("ext.openLoginPage")}</span>
                           </button>
+                          {caps.browser_cookies && (
                           <select
                             className="setting-select"
                             value={extCookies}
@@ -655,7 +707,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             <option value="brave">Brave</option>
                             <option value="firefox">Firefox</option>
                           </select>
-                          {extCookies !== "default" && extCookies !== "none" && (
+                          )}
+                          {caps.browser_cookies && extCookies !== "default" && extCookies !== "none" && (
                             <button
                               className="btn"
                               onClick={() => {
@@ -686,6 +739,27 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                       <MarkdownView content={readmeText} />
                     ) : (
                       <p className="ext-body-p">{desc}</p>
+                    )}
+                    {(permissions.length > 0 || runtime === "js") && (
+                      <div className="ext-detail-block">
+                        <h4>{t("ext.permissions")}</h4>
+                        <ul className="ext-feat-list">
+                          {permissions.length === 0 && (
+                            <li><CheckIcon size={14} /> <span>{t("ext.permNone")}</span></li>
+                          )}
+                          {permissions.includes("network") && (
+                            <li>
+                              <GlobeIcon size={14} />{" "}
+                              <span>
+                                {t("ext.permNetwork", { hosts: [...((showNew ? marketItem?.domains : null) ?? domains), ...extraHosts].join(", ") })}
+                              </span>
+                            </li>
+                          )}
+                          {permissions.includes("storage") && (
+                            <li><CheckIcon size={14} /> <span>{t("ext.permStorage")}</span></li>
+                          )}
+                        </ul>
+                      </div>
                     )}
                     {domains.length > 0 && (
                       <div className="ext-detail-block">
