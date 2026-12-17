@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
 import { useCapabilities } from "../capabilities";
@@ -65,6 +65,10 @@ interface Props {
   onNext?: () => void;
   nextTitle?: string;
   onReloadStream?: () => void;
+  /** Opens the uploader's channel inside the app (its source lists channels). */
+  onOpenChannel?: (url: string) => void;
+  /** Shown under the details, e.g. related videos. */
+  belowInfo?: ReactNode;
   onClose: () => void;
 }
 
@@ -206,6 +210,8 @@ export default function Player({
   onNext,
   nextTitle,
   onReloadStream,
+  onOpenChannel,
+  belowInfo,
   onClose,
 }: Props) {
   const { t, lang } = useI18n();
@@ -1552,7 +1558,9 @@ export default function Player({
                 <button
                   className="player-meta-uploader as-link"
                   title={t("player.openChannel")}
-                  onClick={() => void openExternalUrl(details.channel_url!)}
+                  onClick={() =>
+                    onOpenChannel ? onOpenChannel(details.channel_url!) : void openExternalUrl(details.channel_url!)
+                  }
                 >
                   {uploader}
                   <VerifiedMark details={details} />
@@ -1644,6 +1652,7 @@ export default function Player({
           </button>
         )}
       </section>
+      {belowInfo}
 
       <p className="keys-hint">
         {t("player.shortcuts")}
