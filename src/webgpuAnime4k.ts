@@ -1,4 +1,4 @@
-import { ModeA } from "anime4k-webgpu";
+import { CNNM, ModeA, type Anime4KPipeline } from "anime4k-webgpu";
 
 const BLIT_WGSL = `
 struct VSOut {
@@ -27,7 +27,13 @@ fn vert_main(@builtin(vertex_index) idx: u32) -> VSOut {
 
 @fragment
 fn frag_main(@location(0) uv: vec2f) -> @location(0) vec4f {
-  return textureSample(tex, samp, uv);
+  let c = textureSample(tex, samp, uv);
+  // Apply subtle brightness/contrast/saturation directly in WGSL (avoids extra Chromium CSS filter pass)
+  var rgb = c.rgb * 1.02;
+  rgb = (rgb - 0.5) * 1.08 + 0.5;
+  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  rgb = mix(vec3f(luma), rgb, 1.18);
+  return vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)), 1.0);
 }
 `;
 
@@ -35,22 +41,26 @@ export class WebGPUAnime4KRenderer {
   private device: GPUDevice;
   private context: GPUCanvasContext;
   private inputTexture: GPUTexture;
-  private preset: ModeA;
+  private preset: Anime4KPipeline;
   private pipeline: GPURenderPipeline;
   private bindGroup: GPUBindGroup;
   private srcW: number;
   private srcH: number;
   private destroyed = false;
+  private inFlight = false;
+  private slowStreak = 0;
+  private onSlow?: () => void;
 
   private constructor(
     device: GPUDevice,
     context: GPUCanvasContext,
     inputTexture: GPUTexture,
-    preset: ModeA,
+    preset: Anime4KPipeline,
     pipeline: GPURenderPipeline,
     bindGroup: GPUBindGroup,
     srcW: number,
     srcH: number,
+    onSlow?: () => void,
   ) {
     this.device = device;
     this.context = context;
@@ -60,12 +70,14 @@ export class WebGPUAnime4KRenderer {
     this.bindGroup = bindGroup;
     this.srcW = srcW;
     this.srcH = srcH;
+    this.onSlow = onSlow;
   }
 
   static async create(
     video: HTMLVideoElement,
     canvas: HTMLCanvasElement,
     isAlive: () => boolean,
+    onSlow?: () => void,
   ): Promise<WebGPUAnime4KRenderer | null> {
     if (!("gpu" in navigator)) {
       throw new Error("WebGPU not supported");
@@ -90,8 +102,11 @@ export class WebGPUAnime4KRenderer {
 
     const srcW = video.videoWidth;
     const srcH = video.videoHeight;
-    // Uniform scale capped by 1920x1080 so non-16:9 (ultrawide/vertical) videos never stretch!
-    const scale = Math.max(1, Math.min(2, 1920 / srcW, 1080 / srcH));
+    const isHighRes = srcW * srcH >= 1280 * 720;
+
+    // For HD/1080p streams, run fast single-stage CNNM Restore at native resolution (4-6x faster than ModeA).
+    // For SD (<720p) videos, run ModeA Restore + 2x Upscale capped uniformly at 1920x1080.
+    const scale = isHighRes ? 1 : Math.max(1, Math.min(2, 1920 / srcW, 1080 / srcH));
     const targetW = Math.max(1, Math.round(srcW * scale));
     const targetH = Math.max(1, Math.round(srcH * scale));
     canvas.width = targetW;
@@ -109,12 +124,17 @@ export class WebGPUAnime4KRenderer {
         GPUTextureUsage.RENDER_ATTACHMENT,
     });
 
-    const preset = new ModeA({
-      device,
-      inputTexture,
-      nativeDimensions: { width: srcW, height: srcH },
-      targetDimensions: { width: targetW, height: targetH },
-    });
+    const preset: Anime4KPipeline = isHighRes
+      ? new CNNM({
+          device,
+          inputTexture,
+        })
+      : new ModeA({
+          device,
+          inputTexture,
+          nativeDimensions: { width: srcW, height: srcH },
+          targetDimensions: { width: targetW, height: targetH },
+        });
 
     const shaderModule = device.createShaderModule({ code: BLIT_WGSL });
     const bindGroupLayout = device.createBindGroupLayout({
@@ -147,11 +167,12 @@ export class WebGPUAnime4KRenderer {
       bindGroup,
       srcW,
       srcH,
+      onSlow,
     );
   }
 
   renderFrame(video: HTMLVideoElement): boolean {
-    if (this.destroyed) return false;
+    if (this.destroyed || this.inFlight) return false;
     if (video.readyState < 2 || video.seeking || video.videoWidth === 0 || video.videoHeight === 0) {
       return false;
     }
@@ -159,7 +180,9 @@ export class WebGPUAnime4KRenderer {
   }
 
   renderSource(source: HTMLVideoElement | HTMLCanvasElement): boolean {
-    if (this.destroyed) return false;
+    if (this.destroyed || this.inFlight) return false;
+    this.inFlight = true;
+    const t0 = performance.now();
     try {
       this.device.queue.copyExternalImageToTexture(
         { source },
@@ -183,8 +206,23 @@ export class WebGPUAnime4KRenderer {
       pass.draw(6);
       pass.end();
       this.device.queue.submit([encoder.finish()]);
+      void this.device.queue.onSubmittedWorkDone().then(() => {
+        this.inFlight = false;
+        if (this.destroyed) return;
+        const dt = performance.now() - t0;
+        if (dt > 50) {
+          this.slowStreak += 1;
+          if (this.slowStreak >= 12) {
+            this.slowStreak = 0;
+            this.onSlow?.();
+          }
+        } else {
+          this.slowStreak = 0;
+        }
+      });
       return true;
     } catch {
+      this.inFlight = false;
       return false;
     }
   }
@@ -192,8 +230,8 @@ export class WebGPUAnime4KRenderer {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.inFlight = false;
     try { this.inputTexture.destroy(); } catch { /* ignore */ }
     try { this.device.destroy(); } catch { /* ignore */ }
   }
 }
-

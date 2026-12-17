@@ -1,42 +1,129 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
-import { addHistory, fmtDuration, getProgress, saveProgress, setPref, streamUrl, subtitleUrl, thumbUrl } from "../api";
-import type { RemoteSubtitle } from "../types";
+import { useCapabilities } from "../capabilities";
+import {
+  addHistory,
+  fmtDuration,
+  fmtSize,
+  getProgress,
+  openExternalUrl,
+  saveProgress,
+  setPref,
+  streamUrl,
+  subtitleUrl,
+  thumbUrl,
+} from "../api";
+import type { MediaDetails, RemoteSubtitle } from "../types";
+import { fmtUploadDate, qualityLabel } from "../mediaFormat";
+import { VerifiedMark } from "./MediaBadges";
 import { WebGLCasRenderer, type CasParams } from "../webglCas";
 import type { WebGPUAnime4KRenderer } from "../webgpuAnime4k";
 import {
   ArrowLeftIcon,
+  CheckIcon,
+  DownloadIcon,
   FastForwardIcon,
   FastRewindIcon,
   Forward10Icon,
   FullscreenIcon,
+  GlobeIcon,
   PauseSolidIcon,
   PlaySolidIcon,
   Rewind10Icon,
+  SettingsIcon,
   SparklesIcon,
   VolumeIcon,
+  WinCloseIcon,
+  WinMinIcon,
+  WindowScreenIcon,
   ZapIcon,
 } from "./Icons";
 
 interface Props {
   path: string;
   mediaKey?: string;
+  sourceName?: string;
+  uploader?: string | null;
+  description?: string;
+  tags?: string[];
+  uploadDate?: string | null;
+  viewCount?: number | null;
+  likeCount?: number | null;
+  /** Optional source details (online) or probe results (local: width/height). */
+  details?: MediaDetails | null;
+  videoCodec?: string | null;
+  fileSize?: number;
+  fileExt?: string;
+  modifiedAt?: number;
   audioSrc?: string;
   subtitles?: RemoteSubtitle[];
   subtitlePath?: string;
   thumbnail?: string | null;
   title: string;
+  onDownload?: () => void;
   onNext?: () => void;
   nextTitle?: string;
   onReloadStream?: () => void;
   onClose: () => void;
 }
 
+interface SubtitleCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function parseTimestampSec(raw: string): number {
+  const parts = raw.trim().replace(",", ".").split(":");
+  if (parts.length === 3) {
+    return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  }
+  if (parts.length === 2) {
+    return Number(parts[0]) * 60 + Number(parts[1]);
+  }
+  return NaN;
+}
+
+function parseVttCues(rawText: string): SubtitleCue[] {
+  const clean = rawText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const blocks = clean.split(/\n{2,}/);
+  const cues: SubtitleCue[] = [];
+  for (const block of blocks) {
+    const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+    const tsIdx = lines.findIndex((l) => l.includes("-->"));
+    if (tsIdx < 0) continue;
+    const [rawStart, rawEndRest] = lines[tsIdx].split("-->");
+    const rawEnd = (rawEndRest ?? "").trim().split(/\s+/)[0] ?? "";
+    const start = parseTimestampSec(rawStart);
+    const end = parseTimestampSec(rawEnd);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const textLines = lines
+      .slice(tsIdx + 1)
+      .map((l) =>
+        l
+          .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
+          .replace(/<\/?[^>]+>/g, "")
+          .replace(/&amp;/g, "&")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&nbsp;/g, " ")
+          .trim(),
+      )
+      .filter(Boolean);
+    if (textLines.length === 0) continue;
+    const text = textLines.join("\n");
+    cues.push({ start, end, text });
+  }
+  return cues;
+}
+
 function srtToVttBlobUrl(text: string, isVtt: boolean): string {
+  const clean = text.replace(/^\uFEFF/, "");
   const vtt = isVtt
-    ? text
+    ? clean
     : "WEBVTT\n\n" +
-      text
+      clean
         .replace(/\r+/g, "")
         .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
   return URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
@@ -98,20 +185,42 @@ function loadMuted(): boolean {
 export default function Player({
   path,
   mediaKey,
+  sourceName,
+  uploader,
+  description,
+  tags,
+  uploadDate,
+  viewCount,
+  likeCount,
+  details,
+  videoCodec,
+  fileSize,
+  fileExt,
+  modifiedAt,
   audioSrc,
   subtitles,
   subtitlePath,
   thumbnail,
   title,
+  onDownload,
   onNext,
   nextTitle,
   onReloadStream,
   onClose,
 }: Props) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const caps = useCapabilities();
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [windowMode, setWindowMode] = useState(false);
+  const [topBarVisible, setTopBarVisible] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"main" | "speed" | "enhance" | "cc">("main");
   const [mediaErr, setMediaErr] = useState(false);
   useEffect(() => {
     setMediaErr(false);
+    setDescExpanded(false);
+    setSettingsOpen(false);
+    setSettingsTab("main");
   }, [path]);
   const enhanceLabels: Record<EnhanceMode, string> = {
     off: t("player.enhanceOff"),
@@ -121,6 +230,14 @@ export default function Player({
   };
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  // Recent reloads of the separate audio track after it failed (see onError).
+  const audioReloads = useRef<number[]>([]);
+  // The video is paused by us (not the user) until the separate audio track
+  // can play, so picture and sound start together after a seek.
+  const holdingForAudio = useRef(false);
+  const holdTimer = useRef<number | null>(null);
+  // When the stream was last reloaded on its own after breaking off.
+  const autoReloadAt = useRef(0);
   const subInputRef = useRef<HTMLInputElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -131,8 +248,11 @@ export default function Player({
   const rendererRef = useRef<WebGLCasRenderer | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const seekPreviewRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<number | null>(null);
   const osdTimer = useRef<number | null>(null);
+  const topBarTimer = useRef<number | null>(null);
+  const topBarHovered = useRef(false);
   const [src, setSrc] = useState<string>("");
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(loadMuted);
@@ -151,10 +271,22 @@ export default function Player({
   const [webglFailed, setWebglFailed] = useState(false);
   const [webgpuFailed, setWebgpuFailed] = useState<string>("");
   const [localSubs, setLocalSubs] = useState<RemoteSubtitle[]>([]);
+  const localSubsRef = useRef<RemoteSubtitle[]>([]);
+  localSubsRef.current = localSubs;
   const [activeSub, setActiveSub] = useState<string>("off");
+  const [subCues, setSubCues] = useState<SubtitleCue[]>([]);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
   const [isAudioOnly, setIsAudioOnly] = useState(false);
+  const [audioOnlyMode, setAudioOnlyMode] = useState(false);
+  const pendingSeekRef = useRef<{ time: number; play: boolean } | null>(null);
   const [coverUrl, setCoverUrl] = useState("");
+
+  const effectiveAudioOnly = isAudioOnly || audioOnlyMode;
+  const audioIsMaster = audioOnlyMode && !!audioSrc;
+  const getActiveMedia = useCallback(
+    (): HTMLMediaElement | null => (audioIsMaster ? audioRef.current : videoRef.current),
+    [audioIsMaster],
+  );
 
   const allSubs = [...(subtitles ?? []), ...localSubs];
 
@@ -164,6 +296,11 @@ export default function Player({
     setCur(0);
     setDur(0);
     setIsAudioOnly(false);
+    setAudioOnlyMode(false);
+    pendingSeekRef.current = null;
+    setHasPreviewFrame(false);
+    setPreviewActive(false);
+    lastPreviewSec.current = -1;
     setLocalSubs((prev) => {
       for (const s of prev) {
         if (s.url.startsWith("blob:")) URL.revokeObjectURL(s.url);
@@ -185,6 +322,26 @@ export default function Player({
       alive = false;
     };
   }, [path, subtitlePath]);
+
+  useEffect(() => {
+    if (activeSub === "off") {
+      setSubCues([]);
+      return;
+    }
+    let alive = true;
+    void fetch(activeSub)
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((txt) => {
+        if (!alive) return;
+        setSubCues(txt ? parseVttCues(txt) : []);
+      })
+      .catch(() => {
+        if (alive) setSubCues([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeSub]);
 
   useEffect(() => {
     let alive = true;
@@ -222,6 +379,9 @@ export default function Player({
   }, []);
 
   const isRemote = path.startsWith("http://") || path.startsWith("https://");
+  const numLocale = lang === "vi" ? "vi-VN" : lang === "en" ? "en-US" : lang;
+  const uploadedText = fmtUploadDate(uploadDate, lang);
+  const quality = qualityLabel(details?.width, details?.height);
   const storageKey = mediaKey ?? path;
 
   useEffect(() => {
@@ -233,23 +393,57 @@ export default function Player({
   }, [volume, muted, rate, audioSrc]);
 
   const persist = useCallback(() => {
-    const v = videoRef.current;
-    if (!v || !v.duration) return;
-    void saveProgress(storageKey, v.currentTime, v.duration);
-  }, [storageKey]);
+    const m = getActiveMedia();
+    if (!m || !m.duration) return;
+    void saveProgress(storageKey, m.currentTime, m.duration);
+  }, [storageKey, getActiveMedia]);
 
   const togglePlay = useCallback(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    if (v.paused) {
-      void v.play();
-      flashOsd("play", "Phát");
-    } else {
-      v.pause();
+    const m = getActiveMedia();
+    if (!m) return;
+    if (holdingForAudio.current) {
+      // Paused by us for the audio; the user wants it paused for real.
+      holdingForAudio.current = false;
+      if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
+      holdTimer.current = null;
+      setPlaying(false);
       persist();
-      flashOsd("pause", "Tạm dừng");
+      flashOsd("pause", t("shorts.pause"));
+      return;
     }
-  }, [persist, flashOsd]);
+    if (m.paused) {
+      void m.play();
+      flashOsd("play", t("shorts.play"));
+    } else {
+      m.pause();
+      persist();
+      flashOsd("pause", t("shorts.pause"));
+    }
+  }, [getActiveMedia, persist, flashOsd, t]);
+
+  const toggleAudioOnlyMode = useCallback(() => {
+    if (!audioOnlyMode) {
+      const v = videoRef.current;
+      const a = audioRef.current;
+      const time = v?.currentTime ?? 0;
+      const wasPlaying = v ? !v.paused : false;
+      if (audioSrc && a) {
+        v?.pause();
+        a.currentTime = time;
+        a.volume = volume;
+        a.muted = muted;
+        a.playbackRate = rate;
+        if (wasPlaying) void a.play().catch(() => undefined);
+      }
+      setAudioOnlyMode(true);
+    } else {
+      const a = audioRef.current;
+      if (audioSrc && a) {
+        pendingSeekRef.current = { time: a.currentTime, play: !a.paused };
+      }
+      setAudioOnlyMode(false);
+    }
+  }, [audioOnlyMode, audioSrc, volume, muted, rate]);
 
   const toggleFullscreen = useCallback(() => {
     const el = wrapRef.current;
@@ -258,11 +452,27 @@ export default function Player({
     else void el.requestFullscreen();
   }, []);
 
+  const pingTopBar = useCallback(() => {
+    setTopBarVisible(true);
+    if (topBarTimer.current != null) window.clearTimeout(topBarTimer.current);
+    topBarTimer.current = window.setTimeout(() => {
+      if (!topBarHovered.current) setTopBarVisible(false);
+    }, 1800);
+  }, []);
+
   const handleBoxMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const fromBottom = rect.bottom - e.clientY;
     const nearBottom = fromBottom <= Math.max(110, rect.height * 0.25);
     setControlsVisible(nearBottom);
+    if (windowMode) {
+      pingTopBar();
+    }
+  }, [windowMode, pingTopBar]);
+
+  const setEnhanceMode = useCallback((next: EnhanceMode) => {
+    setEnhance(next);
+    setPref(ENHANCE_KEY, next);
   }, []);
 
   useEffect(() => {
@@ -270,15 +480,6 @@ export default function Player({
     const t = window.setTimeout(() => setShowResume(0), 6000);
     return () => window.clearTimeout(t);
   }, [showResume]);
-
-  const cycleEnhance = useCallback(() => {
-    setEnhance((m) => {
-      const order: EnhanceMode[] = ["off", "sharp", "vivid", "anime4k"];
-      const next = order[(order.indexOf(m) + 1) % order.length];
-      setPref(ENHANCE_KEY, next);
-      return next;
-    });
-  }, []);
 
   const useAnime4K = enhance === "anime4k" && !webgpuFailed;
   const activeWebGLMode: "sharp" | "vivid" | null =
@@ -290,7 +491,7 @@ export default function Player({
 
   // WebGL2 CAS render loop synced to video frames
   useEffect(() => {
-    if (!activeWebGLMode || webglFailed) {
+    if (!activeWebGLMode || webglFailed || effectiveAudioOnly) {
       rendererRef.current?.destroy();
       rendererRef.current = null;
       return;
@@ -365,12 +566,12 @@ export default function Player({
       }
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [activeWebGLMode, webglFailed, src]);
+  }, [activeWebGLMode, webglFailed, effectiveAudioOnly, src]);
 
   // Anime4K WebGPU pipeline (self-managed loop, safe against seek/StrictMode)
   useEffect(() => {
     setCanvasReady(false);
-    if (!useAnime4K) return;
+    if (!useAnime4K || effectiveAudioOnly) return;
     const video = videoRef.current;
     const canvas = webgpuCanvasRef.current;
     if (!video || !canvas) return;
@@ -418,7 +619,15 @@ export default function Player({
       try {
         const { WebGPUAnime4KRenderer } = await import("../webgpuAnime4k");
         if (!alive) return;
-        const created = await WebGPUAnime4KRenderer.create(video, canvas, () => alive);
+        const created = await WebGPUAnime4KRenderer.create(
+          video,
+          canvas,
+          () => alive,
+          () => {
+            // Smoothly fall back to 60fps WebGL2 Vivid if GPU cannot sustain WebGPU CNN on high-res streams
+            if (alive) setWebgpuFailed("GPU frame time exceeded budget");
+          },
+        );
         if (!created || !alive) return;
         renderer = created;
         draw();
@@ -460,15 +669,29 @@ export default function Player({
       renderer?.destroy();
       renderer = null;
     };
-  }, [useAnime4K, src]);
+  }, [useAnime4K, effectiveAudioOnly, src]);
+
+  useEffect(() => {
+    // A new track starts unheld, with a fresh reload budget.
+    holdingForAudio.current = false;
+    audioReloads.current = [];
+    return () => {
+      if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
+      holdTimer.current = null;
+    };
+  }, [audioSrc, audioOnlyMode]);
 
   useEffect(() => {
     return () => {
       if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
       if (osdTimer.current != null) window.clearTimeout(osdTimer.current);
+      if (topBarTimer.current != null) window.clearTimeout(topBarTimer.current);
       if (previewSeekTimer.current != null) window.clearTimeout(previewSeekTimer.current);
       rendererRef.current?.destroy();
       rendererRef.current = null;
+      for (const s of localSubsRef.current) {
+        if (s.url.startsWith("blob:")) URL.revokeObjectURL(s.url);
+      }
     };
   }, []);
 
@@ -496,10 +719,26 @@ export default function Player({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-      const v = videoRef.current;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      const v = getActiveMedia();
       if (!v) return;
       const k = e.key.toLowerCase();
+      if (e.key === "Escape") {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
+        if (windowMode) {
+          setWindowMode(false);
+          return;
+        }
+      }
       if (e.code === "Space" || k === "k") {
         e.preventDefault();
         togglePlay();
@@ -541,10 +780,10 @@ export default function Player({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, toggleFullscreen, flashOsd, volume]);
+  }, [getActiveMedia, togglePlay, toggleFullscreen, flashOsd, volume, settingsOpen, windowMode]);
 
   const seekTo = (clientX: number) => {
-    const v = videoRef.current;
+    const v = getActiveMedia();
     const bar = barRef.current;
     if (!v || !bar || !v.duration) return;
     const rect = bar.getBoundingClientRect();
