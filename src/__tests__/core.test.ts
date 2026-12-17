@@ -7,6 +7,8 @@ import {
   rankMediaItems,
   sourceLabel,
   suggestQueries,
+  isShortLength,
+  setSourceNames,
 } from "../media/adapter";
 import { fmtDuration, fmtSize, type UpdateInfo } from "../api";
 import { formatBytes, pickNotes, progressPercent, usableCachedUpdate } from "../updates";
@@ -360,5 +362,23 @@ describe("windowed card grids", () => {
     expect(chunkRows([1, 2, 3], 4)).toEqual([[1, 2, 3]]);
     expect(chunkRows([], 3)).toEqual([]);
     expect(chunkRows([1, 2], 0)).toEqual([[1], [2]]);
+  });
+});
+
+describe("Shorts by length", () => {
+  it("follows each source's own rule", () => {
+    setSourceNames([
+      { id: "tube", name: "Tube", media_types: ["video", "short"] },
+      { id: "films", name: "Films", media_types: ["video"] },
+      { id: "clips", name: "Clips", media_types: ["short"], short_max_seconds: 180 },
+    ]);
+    expect(isShortLength("tube", 50)).toBe(true);
+    expect(isShortLength("tube", 70)).toBe(false);
+    // A film site without Shorts: a trailer stays a video.
+    expect(isShortLength("films", 50)).toBe(false);
+    expect(isShortLength("clips", 170)).toBe(true);
+    expect(isShortLength("unknown", 50)).toBe(true);
+    expect(isShortLength("tube", 0)).toBe(false);
+    setSourceNames([]);
   });
 });

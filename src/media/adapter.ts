@@ -37,10 +37,30 @@ export interface UnifiedMediaItem {
 /** Display names of the installed sources, from their extensions. */
 let sourceNames: Record<string, string> = { local: "Local" };
 
-export function setSourceNames(plugins: { id: string; name: string }[]): void {
+/** How long a Short may be, per source; mirrors the backend's `short_max_seconds`. */
+let shortLimits: Record<string, number> = {};
+export const DEFAULT_SHORT_MAX_SECONDS = 62;
+
+export function setSourceNames(
+  plugins: { id: string; name: string; media_types?: string[]; short_max_seconds?: number }[],
+): void {
   const next: Record<string, string> = { local: "Local" };
-  for (const p of plugins) if (p.id !== "local" && p.name) next[p.id] = p.name;
+  const limits: Record<string, number> = {};
+  for (const p of plugins) {
+    if (p.id !== "local" && p.name) next[p.id] = p.name;
+    const types = p.media_types ?? [];
+    // A source that lists its media without Shorts has none by length.
+    limits[p.id] =
+      types.length > 0 && !types.includes("short") ? 0 : (p.short_max_seconds ?? DEFAULT_SHORT_MAX_SECONDS);
+  }
   sourceNames = next;
+  shortLimits = limits;
+}
+
+/** Whether `duration` makes a Short on this source, when nothing else says. */
+export function isShortLength(sourceId: string | undefined, duration: number): boolean {
+  const max = sourceId && sourceId in shortLimits ? shortLimits[sourceId] : DEFAULT_SHORT_MAX_SECONDS;
+  return duration > 0 && duration <= max;
 }
 
 export function sourceLabel(sourceId: string): string {
@@ -108,7 +128,7 @@ export function fromRemoteMeta(m: RemoteMediaMeta): UnifiedMediaItem {
   const mediaKind: MediaKind =
     m.media_kind === "short" || m.media_kind === "video"
       ? m.media_kind
-      : m.duration > 0 && m.duration <= 62
+      : isShortLength(m.source_id, m.duration)
         ? "short"
         : "video";
   const details = storedDetails(m);

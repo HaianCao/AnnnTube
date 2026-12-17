@@ -150,6 +150,8 @@ export interface PluginInfo {
   short_search_suffix?: string | null;
   short_url_contains?: string[];
   short_title_contains?: string[];
+  /** How long a Short may be on this source (default 62 s). */
+  short_max_seconds?: number;
   capabilities: PluginCapabilities;
 }
 

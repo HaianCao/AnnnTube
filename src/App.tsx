@@ -81,6 +81,7 @@ import {
   balancedSearchTree,
   fromLocalVideo,
   fromRemoteSearch,
+  isShortLength,
   setSourceNames,
   sourceLabel,
   suggestQueries,
@@ -315,7 +316,7 @@ export default function App() {
 
   const openVideoItem = (v: VideoItem) => {
     const isShort =
-      (!!v.sourceId && shortOnlyPlugins.has(v.sourceId)) || (v.duration > 0 && v.duration <= 62);
+      (!!v.sourceId && shortOnlyPlugins.has(v.sourceId)) || isShortLength(v.sourceId, v.duration);
     if (isShort) {
       const idx = allShortsFeed.findIndex((s) => s.key === (v.mediaKey ?? v.path));
       if (idx >= 0) {
@@ -501,7 +502,7 @@ export default function App() {
       // Decided by the backend from the source's extension (see classify_media_kind).
       const isShort = info.media_kind
         ? info.media_kind === "short"
-        : shortOnlyPlugins.has(info.plugin_id) || (info.duration > 0 && info.duration <= 62);
+        : shortOnlyPlugins.has(info.plugin_id) || isShortLength(info.plugin_id, info.duration);
       if (isShort) {
         // Hand the resolved streams over, so the Shorts player starts at once.
         const src = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
