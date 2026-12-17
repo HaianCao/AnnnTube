@@ -2380,6 +2380,229 @@ pub async fn plugin_download(
     Ok(res)
 }
 
+/// Leaves out the page itself from a list of videos.
+fn without_page(url: &str, items: Vec<RemoteVideoItem>) -> Vec<RemoteVideoItem> {
+    items
+        .into_iter()
+        .filter(|i| !same_link(&i.webpage_url, url))
+        .collect()
+}
+
+fn uses_engine(info: &PluginInfo) -> bool {
+    info.needs_engine || info.runtime == "ytdlp"
+}
+
+/// Videos to watch after `url`, from the source that plays it.
+#[tauri::command]
+pub async fn plugin_related(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    url: String,
+    title: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let Some(adapter) = find_enabled_adapter(&app, &db, &url) else {
+        return Ok(Vec::new());
+    };
+    let info = adapter.info();
+    if !info.capabilities.related {
+        return Ok(Vec::new());
+    }
+    if uses_engine(&info) {
+        ensure_engine(&app).await?;
+    }
+    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    let limit = limit.unwrap_or(12).clamp(1, 30);
+    let title = title.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = PluginContext {
+            app: &app,
+            ytdlp_bin: ytdlp_path(&app),
+            cookies_browser: cookies,
+            extra_args: Vec::new(),
+            want: WantKind::Any,
+        };
+        let items = adapter.related(&ctx, &url, &title, limit)?;
+        Ok(without_page(&url, items))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Marks entries that are collections: those the source already said are, and
+/// links its extension declares as series, playlist or channel pages.
+pub fn mark_collections(info: &PluginInfo, items: &mut [RemoteVideoItem]) {
+    for it in items.iter_mut() {
+        let declared = it
+            .collection_kind
+            .as_deref()
+            .and_then(CollectionKind::parse)
+            .filter(|_| it.media_kind == "collection");
+        if let Some(kind) = declared.or_else(|| link_kind(info, &it.webpage_url)) {
+            it.media_kind = "collection".into();
+            it.collection_kind = Some(kind.as_str().into());
+            it.duration = 0.0;
+        } else if it.media_kind == "collection" {
+            it.collection_kind = Some(CollectionKind::Playlist.as_str().into());
+        }
+    }
+}
+
+/// "channel", "playlist" or "series" when `url` is such a page of an enabled source, so
+/// the app opens it as a list; null otherwise.
+#[tauri::command]
+pub fn plugin_link_kind(app: AppHandle, db: State<'_, DbState>, url: String) -> Option<String> {
+    let adapter = find_enabled_adapter(&app, &db, &url)?;
+    let info = adapter.info();
+    if !info.capabilities.collections {
+        return None;
+    }
+    link_kind(&info, &url).map(|k| k.as_str().to_string())
+}
+
+/// One page of a channel's or playlist's videos. `kind` is "channel" when the
+/// link came from a video's channel; otherwise it is read from the link.
+#[tauri::command]
+pub async fn plugin_collection(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    url: String,
+    kind: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<RemoteCollection, String> {
+    let adapter = find_enabled_adapter(&app, &db, &url)
+        .ok_or_else(|| "URL chưa khớp với plugin nào đang bật trong Extensions".to_string())?;
+    let info = adapter.info();
+    if !info.capabilities.collections {
+        return Err(format!("{} chưa mở được kênh hoặc playlist", info.name));
+    }
+    let kind = kind
+        .as_deref()
+        .and_then(CollectionKind::parse)
+        .or_else(|| link_kind(&info, &url))
+        .unwrap_or(CollectionKind::Playlist);
+    if uses_engine(&info) {
+        ensure_engine(&app).await?;
+    }
+    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    let limit = limit.unwrap_or(24).clamp(1, 60);
+    let offset = offset.unwrap_or(0).min(5000);
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = PluginContext {
+            app: &app,
+            ytdlp_bin: ytdlp_path(&app),
+            cookies_browser: cookies,
+            extra_args: Vec::new(),
+            want: WantKind::Any,
+        };
+        let mut c = adapter.collection(&ctx, &url, kind, limit, offset)?;
+        c.items = without_page(&url, std::mem::take(&mut c.items));
+        c.items.truncate(limit as usize);
+        mark_collections(&info, &mut c.items);
+        c.description = c
+            .description
+            .map(|d| d.chars().take(details::SNIPPET_CHARS).collect());
+        c.thumbnail = c
+            .thumbnail
+            .filter(|t| t.starts_with("https://") || t.starts_with("http://"));
+        c.plugin_id = info.id.clone();
+        c.plugin_name = info.name.clone();
+        c.kind = kind.as_str().into();
+        c.url = url.clone();
+        c.title = c.title.chars().take(200).collect();
+        Ok(c)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Channels, playlists and series from every enabled source that can find
+/// them: `query`'s, or the feed's topics (picked by `seed`, as on Home) when
+/// `query` is empty.
+#[tauri::command]
+pub async fn plugin_search_collections(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    query: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+    seed: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let count = limit.unwrap_or(12).clamp(1, 30);
+    let offset = offset.unwrap_or(0).min(400);
+    let queries: Vec<String> = match query.map(|q| q.trim().to_string()) {
+        Some(q) if !q.is_empty() => vec![q],
+        _ => {
+            let seed = seed.unwrap_or(0);
+            let (user, explore) = build_seed_queries(&db, offset / 6 + seed % 997, seed);
+            user.into_iter()
+                .take(2)
+                .chain(std::iter::once(explore))
+                .filter(|q| !q.trim().is_empty())
+                .collect()
+        }
+    };
+    if queries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sources = enabled_sources(&app, &db, |c| c.collection_search);
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    if sources.iter().any(|a| a.needs_engine) {
+        ensure_engine(&app).await?;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let bin = ytdlp_path(&app);
+        let per = (count / queries.len() as u32).max(3);
+        let results: Vec<Vec<RemoteVideoItem>> = std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for src in &sources {
+                for q in &queries {
+                    let ctx = PluginContext {
+                        app: &app,
+                        ytdlp_bin: bin.clone(),
+                        cookies_browser: src.cookies.clone(),
+                        extra_args: Vec::new(),
+                        want: WantKind::Any,
+                    };
+                    let adapter = &src.adapter;
+                    handles.push(s.spawn(move || {
+                        let info = adapter.info();
+                        let mut items = adapter
+                            .search_collections(&ctx, q, per, offset)
+                            .unwrap_or_default();
+                        for it in items.iter_mut() {
+                            it.plugin_id = info.id.clone();
+                            it.plugin_name = info.name.clone();
+                            if it.media_kind != "collection" {
+                                it.media_kind = "collection".into();
+                            }
+                        }
+                        mark_collections(&info, &mut items);
+                        items
+                    }));
+                }
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_default())
+                .collect()
+        });
+        let buckets: Vec<Vec<RemoteVideoItem>> =
+            results.into_iter().filter(|b| !b.is_empty()).collect();
+        let mut seen = std::collections::HashSet::new();
+        Ok(interleave_buckets(buckets, count as usize * 2)
+            .into_iter()
+            .filter(|i| seen.insert(i.webpage_url.clone()))
+            .take(count as usize)
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
