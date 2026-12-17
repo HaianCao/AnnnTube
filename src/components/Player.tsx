@@ -814,6 +814,19 @@ export default function Player({
     }, 60);
   };
 
+  // Centres the hover label on the pointer. Measured, because the box is 160 px
+  // wide only once a preview frame shows; online videos show just the time.
+  useLayoutEffect(() => {
+    const el = seekPreviewRef.current;
+    const bar = barRef.current;
+    if (!el || !bar || !hoverSeek) return;
+    const parent = el.offsetParent as HTMLElement | null;
+    const room = parent?.clientWidth ?? bar.offsetLeft * 2 + hoverSeek.width;
+    const w = el.offsetWidth;
+    const left = bar.offsetLeft + hoverSeek.x - w / 2;
+    el.style.left = `${Math.min(Math.max(8, left), Math.max(8, room - w - 8))}px`;
+  }, [hoverSeek, hasPreviewFrame]);
+
   const drawPreviewFrame = () => {
     const pv = previewVideoRef.current;
     const pc = previewCanvasRef.current;
@@ -827,7 +840,7 @@ export default function Player({
   const handleBoxDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.closest(".player-controls") || target.closest(".resume-banner")) return;
-    const v = videoRef.current;
+    const v = getActiveMedia();
     if (!v) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / rect.width;
@@ -842,13 +855,101 @@ export default function Player({
     }
   };
 
+  /** Reloads a failed or stuck audio track at the video's time, a few times a
+   *  minute at most. */
+  const reloadAudio = () => {
+    const a = audioRef.current;
+    const v = videoRef.current;
+    if (!a || !v || audioIsMaster || !audioSrc) return false;
+    const now = Date.now();
+    audioReloads.current = audioReloads.current.filter((t) => now - t < 60_000);
+    if (audioReloads.current.length >= 3) return false;
+    audioReloads.current.push(now);
+    a.load();
+    a.addEventListener(
+      "loadedmetadata",
+      () => {
+        const cur = videoRef.current;
+        if (!cur) return;
+        a.currentTime = cur.currentTime;
+        if (!cur.paused) void a.play().catch(() => undefined);
+      },
+      { once: true },
+    );
+    return true;
+  };
+
+  const clearHoldTimer = () => {
+    if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  };
+
+  /** Resumes a video held for its audio track. */
+  const releaseAudioHold = () => {
+    if (!holdingForAudio.current) return;
+    holdingForAudio.current = false;
+    clearHoldTimer();
+    const v = videoRef.current;
+    if (v && v.paused) void v.play().catch(() => undefined);
+  };
+
+  /** Pauses a playing video while its audio track is still loading. A track
+   *  that stays stuck is reloaded; when reloads run out the video goes on
+   *  without waiting, so it never stays frozen. */
+  const holdForAudio = () => {
+    const v = videoRef.current;
+    const a = audioRef.current;
+    if (!v || !a || !audioSrc || audioIsMaster || v.paused || holdingForAudio.current) return;
+    holdingForAudio.current = true;
+    v.pause();
+    if (!a.paused) a.pause();
+    const wait = () => {
+      holdTimer.current = window.setTimeout(() => {
+        if (!holdingForAudio.current) return;
+        if (reloadAudio()) wait();
+        else releaseAudioHold();
+      }, 8000);
+    };
+    wait();
+  };
+
+  /** Lets a held video go once the audio track can play. */
+  const onAudioReady = () => {
+    const a = audioRef.current;
+    if (a && !a.seeking && a.readyState >= 3) releaseAudioHold();
+  };
+
+  /** Moves the separate audio track to the video's time. Skips a track that is
+   *  already there or still seeking: the built-in HLS player fails on a seek
+   *  issued on top of another one, and the track then stays silent. */
+  const syncAudioTime = (threshold: number) => {
+    const a = audioRef.current;
+    const v = videoRef.current;
+    if (!a || !v || !audioSrc || a.seeking) return;
+    if (Math.abs(a.currentTime - v.currentTime) > threshold) a.currentTime = v.currentTime;
+  };
+
   const onTimeUpdate = () => {
     const v = videoRef.current;
     if (!v) return;
     setCur(v.currentTime);
     const a = audioRef.current;
-    if (a && audioSrc && Math.abs(a.currentTime - v.currentTime) > 0.25) {
-      a.currentTime = v.currentTime;
+    if (a && audioSrc) {
+      // Only correct drift once the audio has caught up: re-seeking a track
+      // that is still loading (HLS after a seek) restarts its load each time,
+      // and it would never play.
+      const drift = Math.abs(a.currentTime - v.currentTime);
+      if (!a.seeking && a.readyState >= 3 && drift > 0.25) {
+        a.currentTime = v.currentTime;
+      } else if (a.seeking && drift > 3 && !v.paused) {
+        // Stuck on an old seek while the video plays on elsewhere.
+        reloadAudio();
+      }
+      if (!v.paused && (a.seeking || a.readyState < 3)) {
+        holdForAudio();
+      } else if (!v.paused && a.paused) {
+        void a.play().catch(() => undefined);
+      }
     }
     if (saveTimer.current == null) {
       saveTimer.current = window.setTimeout(() => {
@@ -866,6 +967,14 @@ export default function Player({
     v.volume = volume;
     v.muted = muted;
     v.playbackRate = rate;
+    const pending = pendingSeekRef.current;
+    if (pending) {
+      pendingSeekRef.current = null;
+      v.currentTime = pending.time;
+      if (pending.play) void v.play().catch(() => undefined);
+      else v.pause();
+      return;
+    }
     if (showResume > 3 && showResume < (v.duration || 0) - 5) {
       v.currentTime = showResume;
     }
@@ -875,7 +984,7 @@ export default function Player({
   const pct = dur > 0 ? (cur / dur) * 100 : 0;
 
   return (
-    <div className="player-wrap" ref={wrapRef}>
+    <div className={`player-wrap${windowMode ? " window-mode" : ""}`} ref={wrapRef}>
       <div className="player-header">
         <button
           className="player-back"
@@ -893,15 +1002,106 @@ export default function Player({
         className="player-box"
         onMouseMove={handleBoxMouseMove}
         onMouseLeave={() => {
-          setControlsVisible(false);
+          if (!settingsOpen) setControlsVisible(false);
           setHoverSeek(null);
+        }}
+        onClick={(e) => {
+          if (settingsOpen && !(e.target as HTMLElement).closest(".player-settings-wrap")) {
+            setSettingsOpen(false);
+          }
         }}
         onDoubleClick={handleBoxDoubleClick}
       >
-        {audioSrc && <audio ref={audioRef} src={audioSrc} preload="auto" style={{ display: "none" }} />}
+        {windowMode && (
+          <div
+            className={`player-win-bar${topBarVisible ? " visible" : ""}`}
+            data-tauri-drag-region
+            onMouseEnter={() => {
+              topBarHovered.current = true;
+              setTopBarVisible(true);
+              if (topBarTimer.current != null) window.clearTimeout(topBarTimer.current);
+            }}
+            onMouseLeave={() => {
+              topBarHovered.current = false;
+              pingTopBar();
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="player-win-title" data-tauri-drag-region>{title}</span>
+            <div className="player-win-actions">
+              <button
+                className="player-win-btn"
+                onClick={() => setWindowMode(false)}
+                title={t("player.exitWindowMode")}
+              >
+                <WindowScreenIcon size={14} />
+              </button>
+              <button
+                className="player-win-btn"
+                onClick={() => void getCurrentWindow().minimize()}
+                title="Minimize"
+              >
+                <WinMinIcon size={13} />
+              </button>
+              <button
+                className="player-win-btn close"
+                onClick={() => void getCurrentWindow().close()}
+                title="Close"
+              >
+                <WinCloseIcon size={13} />
+              </button>
+            </div>
+          </div>
+        )}
+        {audioSrc && (
+          <audio
+            ref={audioRef}
+            src={audioSrc}
+            muted={muted}
+            preload="auto"
+            style={{ display: "none" }}
+            onPlay={() => {
+              if (audioIsMaster) setPlaying(true);
+            }}
+            onError={() => void reloadAudio()}
+            onWaiting={() => {
+              if (!audioIsMaster) holdForAudio();
+            }}
+            onCanPlay={onAudioReady}
+            onSeeked={onAudioReady}
+            onPause={() => {
+              if (audioIsMaster) {
+                setPlaying(false);
+                persist();
+              }
+            }}
+            onTimeUpdate={() => {
+              if (!audioIsMaster) return;
+              const a = audioRef.current;
+              if (!a) return;
+              setCur(a.currentTime);
+              if (saveTimer.current == null) {
+                saveTimer.current = window.setTimeout(() => {
+                  saveTimer.current = null;
+                  persist();
+                }, 5000);
+              }
+            }}
+            onDurationChange={() => {
+              if (!audioIsMaster) return;
+              const a = audioRef.current;
+              if (a && a.duration) setDur(a.duration);
+            }}
+            onEnded={() => {
+              if (!audioIsMaster) return;
+              persist();
+              if (onNext) setNextCountdown(5);
+            }}
+          />
+        )}
         <video
           ref={videoRef}
-          src={src || undefined}
+          src={audioIsMaster ? undefined : (src || undefined)}
           crossOrigin="anonymous"
           style={{
             filter:
@@ -916,22 +1116,18 @@ export default function Player({
             const a = audioRef.current;
             const v = videoRef.current;
             if (a && audioSrc && v) {
-              if (Math.abs(a.currentTime - v.currentTime) > 0.2) a.currentTime = v.currentTime;
+              syncAudioTime(0.2);
               void a.play().catch(() => undefined);
             }
           }}
           onPause={() => {
+            // Our own pause while the audio catches up: still "playing".
+            if (holdingForAudio.current) return;
             setPlaying(false);
             audioRef.current?.pause();
             persist();
           }}
-          onSeeked={() => {
-            const a = audioRef.current;
-            const v = videoRef.current;
-            if (a && audioSrc && v) {
-              a.currentTime = v.currentTime;
-            }
-          }}
+          onSeeked={() => syncAudioTime(0.05)}
           onWaiting={() => {
             audioRef.current?.pause();
           }}
@@ -939,7 +1135,7 @@ export default function Player({
             const a = audioRef.current;
             const v = videoRef.current;
             if (a && audioSrc && v && !v.paused) {
-              if (Math.abs(a.currentTime - v.currentTime) > 0.2) a.currentTime = v.currentTime;
+              syncAudioTime(0.2);
               void a.play().catch(() => undefined);
             }
           }}
@@ -949,7 +1145,17 @@ export default function Player({
             void e;
           }}
           onError={() => {
-            if (src) setMediaErr(true);
+            if (!src) return;
+            // A remote link that expired or was refused mid-play: fetch a fresh
+            // one once and carry on from here; ask the user only if it breaks
+            // again soon after.
+            if (onReloadStream && Date.now() - autoReloadAt.current > 30_000) {
+              autoReloadAt.current = Date.now();
+              persist();
+              onReloadStream();
+              return;
+            }
+            setMediaErr(true);
           }}
           onTimeUpdate={onTimeUpdate}
           onDurationChange={() => {
@@ -957,15 +1163,12 @@ export default function Player({
             if (v) setDur(v.duration || 0);
           }}
           onEnded={() => {
+            audioRef.current?.pause();
             persist();
             if (onNext) setNextCountdown(5);
           }}
           playsInline
-        >
-          {activeSub !== "off" && (
-            <track key={activeSub} kind="subtitles" src={activeSub} label="Phụ đề" default />
-          )}
-        </video>
+        />
         <video
           ref={previewVideoRef}
           src={!isRemote && previewActive && src ? src : undefined}
@@ -975,7 +1178,7 @@ export default function Player({
           onSeeked={drawPreviewFrame}
           style={{ position: "fixed", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
         />
-        {isAudioOnly && (
+        {effectiveAudioOnly && (
           <div className="audio-cover-stage" onClick={togglePlay}>
             {coverUrl ? (
               <img src={coverUrl} alt="" className="audio-cover-img" referrerPolicy="no-referrer" />
@@ -996,12 +1199,25 @@ export default function Player({
           <canvas
             ref={webgpuCanvasRef}
             className="enhance-canvas"
-            style={{
-              opacity: canvasReady ? 1 : 0,
-              filter: "contrast(1.08) saturate(1.20) brightness(1.02)",
-            }}
+            style={{ opacity: canvasReady ? 1 : 0 }}
           />
         )}
+        {activeSub !== "off" && subCues.length > 0 && (() => {
+          const activeLines: string[] = [];
+          for (const c of subCues) {
+            if (cur >= c.start && cur <= c.end) {
+              for (const line of c.text.split("\n")) {
+                if (line && !activeLines.includes(line)) activeLines.push(line);
+              }
+            }
+          }
+          if (activeLines.length === 0) return null;
+          return (
+            <div className={`player-sub-overlay${controlsVisible ? " lifted" : ""}`}>
+              <span className="player-sub-text">{activeLines.join("\n")}</span>
+            </div>
+          );
+        })()}
         {mediaErr && (
           <div className="resume-banner">
             <span>{t("player.streamErr")}</span>
@@ -1060,14 +1276,9 @@ export default function Player({
             <span>{osd.text}</span>
           </div>
         )}
-        <div className={`player-controls${!controlsVisible ? " hidden" : ""}`}>
+        <div className={`player-controls${!controlsVisible && !settingsOpen ? " hidden" : ""}`}>
           {hoverSeek && (
-            <div
-              className="seek-preview"
-              style={{
-                left: `${Math.min(Math.max(8, hoverSeek.x - 80), Math.max(8, hoverSeek.width - 168))}px`,
-              }}
-            >
+            <div className="seek-preview" ref={seekPreviewRef}>
               <canvas
                 ref={previewCanvasRef}
                 width={160}
@@ -1098,34 +1309,68 @@ export default function Player({
             <div className="seekbar-knob" style={{ left: `${pct}%` }} />
           </div>
           <div className="controls-row">
-            <button className="ctl-btn" onClick={togglePlay} title="Phát/Dừng (Space/K)">
+            <button className="ctl-btn" onClick={togglePlay} title="Space / K">
               {playing ? <PauseSolidIcon size={18} /> : <PlaySolidIcon size={18} />}
             </button>
             <button
               className="ctl-btn"
               onClick={() => {
-                const v = videoRef.current;
-                if (v) v.currentTime = Math.max(0, v.currentTime - 10);
+                const m = getActiveMedia();
+                if (m) m.currentTime = Math.max(0, m.currentTime - 10);
                 flashOsd("rewind", "−10s");
               }}
-              title="Lùi 10s (J)"
+              title="−10s (J)"
             >
               <Rewind10Icon size={18} />
             </button>
             <button
               className="ctl-btn"
               onClick={() => {
-                const v = videoRef.current;
-                if (v) v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
+                const m = getActiveMedia();
+                if (m) m.currentTime = Math.min(m.duration || 0, m.currentTime + 10);
                 flashOsd("forward", "+10s");
               }}
-              title="Tới 10s (L)"
+              title="+10s (L)"
             >
               <Forward10Icon size={18} />
             </button>
             <span className="time-label">
               {fmtDuration(cur)} / {fmtDuration(dur)}
             </span>
+            <button
+              className="ctl-btn"
+              onClick={() => {
+                const m = getActiveMedia();
+                if (!m) return;
+                m.muted = !m.muted;
+                setMuted(m.muted);
+                setPref(MUTED_KEY, m.muted ? "1" : "0");
+                flashOsd(m.muted ? "mute" : "vol", m.muted ? t("player.muted") : t("player.unmuted"));
+              }}
+              title="M"
+            >
+              <VolumeIcon size={18} muted={muted || volume === 0} />
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : volume}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                setVolume(val);
+                const m = getActiveMedia();
+                if (m) {
+                  m.volume = val;
+                  m.muted = val === 0;
+                  setMuted(val === 0);
+                }
+                setPref(VOLUME_KEY, String(val));
+                setPref(MUTED_KEY, val === 0 ? "1" : "0");
+              }}
+              className="vol-slider"
+            />
             <span style={{ flex: 1 }} />
             <input
               ref={subInputRef}
@@ -1140,29 +1385,9 @@ export default function Player({
                 const url = srtToVttBlobUrl(txt, f.name.toLowerCase().endsWith(".vtt"));
                 setLocalSubs((prev) => [...prev, { lang: "local", label: f.name, url }]);
                 setActiveSub(url);
+                setSettingsOpen(false);
               }}
             />
-            <select
-              className="ctl-btn"
-              style={{ maxWidth: 120 }}
-              value={activeSub}
-              onChange={(e) => {
-                if (e.target.value === "__pick__") {
-                  subInputRef.current?.click();
-                } else {
-                  setActiveSub(e.target.value);
-                }
-              }}
-              title="Phụ đề (CC / .srt / .vtt)"
-            >
-              <option value="off">{t("player.ccOff")}</option>
-              {allSubs.map((s, i) => (
-                <option key={`${s.lang}-${i}`} value={s.url}>
-                  CC: {s.label}
-                </option>
-              ))}
-              <option value="__pick__">{t("player.ccPick")}</option>
-            </select>
             {onNext && (
               <button
                 className="ctl-btn"
