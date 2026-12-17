@@ -15,6 +15,8 @@ import type {
   RemoteVideoItem,
   StorageStats,
   VideoItem,
+  RemoteCollection,
+  CollectionKind,
 } from "./types";
 
 export const listJobs = () => invoke<JobItem[]>("list_jobs");
@@ -157,7 +159,25 @@ export const pluginRecommendations = (
   limit = 12,
   kind: "all" | "video" | "short" = "all",
   offset = 0,
-) => invoke<RemoteVideoItem[]>("plugin_recommendations", { limit, kind, offset });
+  seed = 0,
+) => invoke<RemoteVideoItem[]>("plugin_recommendations", { limit, kind, offset, seed });
+/** A random seed for a recommendation feed: a new one gives a different mix. */
+export const newFeedSeed = () => 1 + Math.floor(Math.random() * 2_000_000_000);
+export const pluginRelated = (url: string, title: string, limit = 12) =>
+  invoke<RemoteVideoItem[]>("plugin_related", { url, title, limit });
+/** "channel" / "playlist" when a link is such a page of an enabled source. */
+export const pluginLinkKind = (url: string) =>
+  invoke<CollectionKind | null>("plugin_link_kind", { url });
+/** Channels, playlists and series for `query`, or for the feed's topics
+ * (picked by `seed`) when it is null. */
+export const pluginSearchCollections = (query: string | null, limit = 12, offset = 0, seed = 0) =>
+  invoke<RemoteVideoItem[]>("plugin_search_collections", { query, limit, offset, seed });
+export const pluginCollection = (
+  url: string,
+  kind: CollectionKind | null,
+  limit = 24,
+  offset = 0,
+) => invoke<RemoteCollection>("plugin_collection", { url, kind, limit, offset });
 export const pluginResolve = (url: string) =>
   invoke<RemoteStreamInfo>("plugin_resolve", { url });
 export const pluginDownload = (url: string, destDir: string, title?: string) =>

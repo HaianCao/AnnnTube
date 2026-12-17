@@ -111,6 +111,12 @@ export interface PluginCapabilities {
   download: boolean;
   /** Can search for Shorts on its own. */
   shorts?: boolean;
+  /** Lists videos to watch next (its own list, or a search for the title). */
+  related?: boolean;
+  /** Opens channel, playlist and series pages. */
+  collections?: boolean;
+  /** Finds channels, playlists or series by name. */
+  collection_search?: boolean;
 }
 
 export type ExtensionKind = "source" | "theme" | "language";
@@ -150,6 +156,9 @@ export interface PluginInfo {
   short_search_suffix?: string | null;
   short_url_contains?: string[];
   short_title_contains?: string[];
+  channel_url_contains?: string[];
+  playlist_url_contains?: string[];
+  series_url_contains?: string[];
   /** How long a Short may be on this source (default 62 s). */
   short_max_seconds?: number;
   capabilities: PluginCapabilities;
@@ -213,10 +222,19 @@ export interface RemoteVideoItem extends MediaDetails {
   thumbnail: string | null;
   duration: number;
   uploader: string | null;
-  media_kind: "video" | "short";
+  /** "collection" is a channel, playlist or series that opens as a list. */
+  media_kind: "video" | "short" | "collection";
   tags: string[];
   score: number;
+  collection_kind?: CollectionKind;
+  /** A collection's number of entries, when the source knows. */
+  item_count?: number;
+  /** An episode's number in its series or season. */
+  episode?: number;
 }
+
+/** What a list of media is; its entries and their order are the source's. */
+export type CollectionKind = "channel" | "playlist" | "series";
 
 export interface RemoteStreamInfo extends MediaDetails {
   plugin_id: string;
@@ -266,4 +284,18 @@ export interface DownloadEvent {
   status: "running" | "done" | "error" | "cancelled";
   progress: number;
   path?: string;
+}
+
+/** One page of a channel's or playlist's videos (Rust `RemoteCollection`). */
+export interface RemoteCollection {
+  plugin_id: string;
+  plugin_name: string;
+  kind: CollectionKind;
+  url: string;
+  title: string;
+  description?: string;
+  thumbnail?: string;
+  item_count?: number;
+  /** Videos, or collections themselves (a series' seasons). */
+  items: RemoteVideoItem[];
 }
