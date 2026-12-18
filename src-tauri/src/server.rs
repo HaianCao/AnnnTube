@@ -519,6 +519,83 @@ fn handle_client(mut stream: TcpStream) {
 }
 
 const MAX_PLAYLIST_BYTES: u64 = 8 * 1024 * 1024;
+/// Redirect hops the proxy follows for one request.
+const MAX_PROXY_REDIRECTS: u32 = 5;
+/// Longest a request of known size may take, so a server that stops
+/// answering does not hold a connection forever. Generous: a whole chunk
+/// (`CHUNK_BYTES`) is read within it, also on a slow line.
+const BOUNDED_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+/// The same for a HEAD request or a playlist.
+const SMALL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The client the proxy fetches streams with. It follows no redirect by
+/// itself (`fetch_following_redirects` does, choosing the headers again for
+/// each host), and keeps connections alive with TCP keep-alive so a peer that
+/// is gone is noticed even while a long stream has no deadline.
+fn proxy_client() -> &'static reqwest::blocking::Client {
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(None::<Duration>)
+            .tcp_keepalive(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new())
+    })
+}
+
+/// Whether a `Range` header asks for a closed range, `bytes=a-b`.
+fn is_closed_range(range: &str) -> bool {
+    range
+        .trim()
+        .strip_prefix("bytes=")
+        .and_then(|r| r.split_once('-'))
+        .is_some_and(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty())
+}
+
+/// Sends a request and follows its redirects one hop at a time. Each hop is
+/// sent with the headers allowed for its own host (`headers::for_url`), so a
+/// credential meant for the stream's host never reaches another one it is
+/// sent on to.
+fn fetch_following_redirects(
+    url: &str,
+    is_head: bool,
+    timeout: Option<Duration>,
+    headers_for: &dyn Fn(&str) -> Vec<(String, String)>,
+) -> Option<reqwest::blocking::Response> {
+    let mut url = reqwest::Url::parse(url).ok()?;
+    for _ in 0..=MAX_PROXY_REDIRECTS {
+        let mut req = if is_head {
+            proxy_client().head(url.clone())
+        } else {
+            proxy_client().get(url.clone())
+        };
+        if let Some(t) = timeout {
+            req = req.timeout(t);
+        }
+        for (name, value) in headers_for(url.as_str()) {
+            let clean = sanitize_header_value(&value);
+            if !clean.is_empty() {
+                req = req.header(name.as_str(), clean);
+            }
+        }
+        let resp = req.send().ok()?;
+        if !resp.status().is_redirection() {
+            return Some(resp);
+        }
+        let next = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|l| l.to_str().ok())
+            .and_then(|l| resp.url().join(l).ok())?;
+        if !matches!(next.scheme(), "http" | "https") {
+            return None;
+        }
+        url = next;
+    }
+    None
+}
 const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 const FIRST_PROBE_BYTES: u64 = 64 * 1024;
 
@@ -676,45 +753,43 @@ fn stream_remote_proxy(
     session_id: Option<&str>,
     stream: &mut TcpStream,
 ) {
-    let client = crate::utils::http_client();
     let session = stream_session(session_id);
-    let extra: Vec<(String, String)> = session
-        .as_ref()
-        .map(|s| {
-            crate::plugins::headers::for_url(&s.headers, &s.credential_hosts, remote_url)
-                .into_iter()
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
     // A playlist is rewritten whole, so it is never fetched in parts.
     let playlist_url = url_path_is_playlist(remote_url);
     let range_hdr = if playlist_url { None } else { range_hdr };
     let send = |range: Option<&str>| {
-        let mut req = if is_head {
-            client.head(remote_url)
-        } else {
-            client.get(remote_url)
-        };
-        for (name, value) in &extra {
-            let clean = sanitize_header_value(value);
-            if !clean.is_empty() {
-                req = req.header(name.as_str(), clean);
-            }
-        }
-        for (name, value) in [
-            ("Range", range),
-            ("Referer", referer),
-            ("User-Agent", user_agent),
-        ] {
-            if let Some(v) = value {
-                let clean = sanitize_header_value(v);
-                if !clean.is_empty() {
-                    req = req.header(name, clean);
+        // The headers for one hop: the source's own ones its host may get,
+        // then the range, referer and user agent of this request.
+        let headers_for = |url: &str| -> Vec<(String, String)> {
+            let mut out: Vec<(String, String)> = session
+                .as_ref()
+                .map(|s| {
+                    crate::plugins::headers::for_url(&s.headers, &s.credential_hosts, url)
+                        .into_iter()
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (name, value) in [
+                ("Range", range),
+                ("Referer", referer),
+                ("User-Agent", user_agent),
+            ] {
+                if let Some(v) = value {
+                    out.push((name.to_string(), v.to_string()));
                 }
             }
-        }
-        req.send().ok()
+            out
+        };
+        // A stream of unknown length has no deadline; anything of known size has.
+        let timeout = if is_head || playlist_url {
+            Some(SMALL_REQUEST_TIMEOUT)
+        } else if range.is_some_and(is_closed_range) {
+            Some(BOUNDED_REQUEST_TIMEOUT)
+        } else {
+            None
+        };
+        fetch_following_redirects(remote_url, is_head, timeout, &headers_for)
     };
 
     // A range with no end is fetched in bounded chunks: YouTube slows such
@@ -816,6 +891,70 @@ pub fn start_server() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_do_not_follow_a_redirect_to_another_host() {
+        // Answers one request: `reply` is the status line and headers after it;
+        // the request it got is sent back through the channel.
+        let serve = |reply: String| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            std::thread::spawn(move || {
+                if let Some(mut s) = l.incoming().flatten().next() {
+                    let mut buf = [0u8; 4096];
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_lowercase());
+                    let _ = s.write_all(reply.as_bytes());
+                }
+            });
+            (port, rx)
+        };
+        // B is reached as "localhost", a host the credential is not meant for.
+        let (b_port, b_got) =
+            serve("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into());
+        let (a_port, a_got) = serve(format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://localhost:{b_port}/b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ));
+        let headers = vec![
+            ("X-Api-Key".to_string(), "secret".to_string()),
+            ("Accept".to_string(), "video/*".to_string()),
+        ];
+        let credential_hosts = vec!["127.0.0.1".to_string()];
+        let headers_for = |url: &str| -> Vec<(String, String)> {
+            crate::plugins::headers::for_url(&headers, &credential_hosts, url)
+                .into_iter()
+                .cloned()
+                .collect()
+        };
+        let resp = fetch_following_redirects(
+            &format!("http://127.0.0.1:{a_port}/a"),
+            false,
+            Some(Duration::from_secs(10)),
+            &headers_for,
+        )
+        .expect("the redirect is followed");
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.url().as_str(), format!("http://localhost:{b_port}/b"));
+        let a = a_got.recv().unwrap();
+        let b = b_got.recv().unwrap();
+        assert!(
+            a.contains("x-api-key: secret") && a.contains("accept: video/*"),
+            "{a}"
+        );
+        assert!(
+            !b.contains("x-api-key") && b.contains("accept: video/*"),
+            "{b}"
+        );
+    }
+
+    #[test]
+    fn closed_ranges_are_told_apart() {
+        assert!(is_closed_range("bytes=0-1023"));
+        assert!(!is_closed_range("bytes=1024-"));
+        assert!(!is_closed_range("bytes=-500"));
+        assert!(!is_closed_range("items=0-1"));
+    }
 
     #[test]
     fn auth_token_is_long_and_stable() {
