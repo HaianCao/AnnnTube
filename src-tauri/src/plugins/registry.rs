@@ -1137,7 +1137,52 @@ pub fn plugins_dir(app: &AppHandle) -> PathBuf {
     dir
 }
 
+/// What the manifests of a folder were read from: each `.json` file's name,
+/// size and time of change. Listing a folder is cheap; reading, parsing and
+/// checking every manifest is what the cache saves.
+type ManifestStamp = Vec<(std::ffi::OsString, u64, Option<std::time::SystemTime>)>;
+
+fn manifest_stamp(dir: &Path) -> Option<ManifestStamp> {
+    let mut stamp: ManifestStamp = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
+        .map(|e| {
+            let meta = e.metadata().ok();
+            (
+                e.file_name(),
+                meta.as_ref().map_or(0, |m| m.len()),
+                meta.and_then(|m| m.modified().ok()),
+            )
+        })
+        .collect();
+    stamp.sort();
+    Some(stamp)
+}
+
+/// The installed manifests, read again only when a manifest file of the
+/// folder was added, removed or changed (by the app or by hand).
 pub fn load_installed_manifests_from(dir: &Path) -> Vec<PluginManifest> {
+    type Cached = (PathBuf, ManifestStamp, Vec<PluginManifest>);
+    static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
+    let Some(stamp) = manifest_stamp(dir) else {
+        return Vec::new();
+    };
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((d, st, list)) = cache.as_ref() {
+            if d == dir && *st == stamp {
+                return list.clone();
+            }
+        }
+    }
+    let list = read_installed_manifests(dir);
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some((dir.to_path_buf(), stamp, list.clone()));
+    }
+    list
+}
+
+fn read_installed_manifests(dir: &Path) -> Vec<PluginManifest> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return out;

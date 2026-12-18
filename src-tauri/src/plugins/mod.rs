@@ -3456,6 +3456,33 @@ mod tests {
     }
 
     #[test]
+    fn installed_manifests_are_read_again_when_a_file_changes() {
+        let dir = std::env::temp_dir().join(format!("annntube_manifest_cache_{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut m: registry::PluginManifest = serde_json::from_value(serde_json::json!({
+            "id": "twitch", "name": "Twitch", "version": "1.0.0", "author": "me",
+            "description": "x", "domains": ["twitch.tv"], "search_prefix": "ytsearch",
+            "media_types": ["video"],
+        }))
+        .unwrap();
+        registry::save_manifest_to(&dir, &m).unwrap();
+        assert_eq!(
+            registry::load_installed_manifests_from(&dir)[0].name,
+            m.name
+        );
+        // Changed by hand, as an author testing a manifest would.
+        m.name = "Twitch, renamed".into();
+        std::fs::write(dir.join("twitch.json"), serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(
+            registry::load_installed_manifests_from(&dir)[0].name,
+            "Twitch, renamed"
+        );
+        std::fs::remove_file(dir.join("twitch.json")).unwrap();
+        assert!(registry::load_installed_manifests_from(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn theme_values_cannot_load_anything() {
         use super::registry::is_safe_theme_value;
         for ok in [
