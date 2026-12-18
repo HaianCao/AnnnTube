@@ -91,6 +91,21 @@ pub fn ytdlp_search(
     .map(|(items, _)| items)
 }
 
+/// Whether a source's `locale_extractor_args` value made a listing fail
+/// while the same listing without it worked (an unknown language, say);
+/// `remember` records that it did, for the rest of the session.
+fn refused_locale_args(plugin_id: &str, args: &str, remember: bool) -> bool {
+    static REFUSED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    let Ok(mut refused) = REFUSED.lock() else {
+        return false;
+    };
+    let known = refused.iter().any(|(p, a)| p == plugin_id && a == args);
+    if remember && !known {
+        refused.push((plugin_id.to_string(), args.to_string()));
+    }
+    known
+}
+
 /// Same as `ytdlp_search`, also giving the page's name (a playlist's or
 /// channel's title) when yt-dlp reports one.
 #[allow(clippy::too_many_arguments)]
@@ -107,28 +122,46 @@ pub fn ytdlp_list(
 ) -> Result<(Vec<RemoteVideoItem>, Option<String>), String> {
     let start = offset.saturating_add(1);
     let end = offset.saturating_add(limit);
-    let mut cmd = silent_cmd(&ctx.ytdlp_bin);
-    cmd.args([
-        "--dump-json",
-        "--flat-playlist",
-        "--no-warnings",
-        "--ignore-errors",
-        "--playlist-start",
-        &start.to_string(),
-        "--playlist-end",
-        &end.to_string(),
-    ]);
-    apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
-    // Options go before this: everything after it is read as a link.
-    cmd.args(["--", target]);
-    let out = {
+    let run = |locale_args: Option<&str>| {
+        let mut cmd = silent_cmd(&ctx.ytdlp_bin);
+        cmd.args([
+            "--dump-json",
+            "--flat-playlist",
+            "--no-warnings",
+            "--ignore-errors",
+            "--playlist-start",
+            &start.to_string(),
+            "--playlist-end",
+            &end.to_string(),
+        ]);
+        apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+        if let Some(args) = locale_args {
+            cmd.args(["--extractor-args", args]);
+        }
+        // Options go before this: everything after it is read as a link.
+        cmd.args(["--", target]);
         // Waits before the process starts, so the wait does not use up its timeout.
         let _slot = SearchSlot::acquire();
         run_output_with_timeout(cmd, Duration::from_secs(20))
-    }
-    .map_err(|e| format!("Tìm kiếm {plugin_name} thất bại ({e})"))?;
+            .map_err(|e| format!("Tìm kiếm {plugin_name} thất bại ({e})"))
+    };
+    let failed = |o: &std::process::Output| !o.status.success() && o.stdout.is_empty();
 
-    if !out.status.success() && out.stdout.is_empty() {
+    let locale_args = opts
+        .locale_extractor_args(&ctx.locale)
+        .filter(|a| !refused_locale_args(plugin_id, a, false));
+    let mut out = run(locale_args.as_deref())?;
+    if let Some(args) = locale_args.filter(|_| failed(&out)) {
+        // The site may not know the user's language (yt-dlp then fails the
+        // whole listing): list without it, and from now on when it fails again.
+        let plain = run(None)?;
+        if !failed(&plain) {
+            refused_locale_args(plugin_id, &args, true);
+        }
+        out = plain;
+    }
+
+    if failed(&out) {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if err.is_empty() {
             format!("Tìm kiếm {plugin_name} thất bại (hãy kiểm tra Engine yt-dlp trong Extensions)")

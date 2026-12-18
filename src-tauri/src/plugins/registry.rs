@@ -170,6 +170,12 @@ pub struct YtdlpOptions {
     /// one of `kind`, unless its link says otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collection_search: Vec<CollectionSearch>,
+    /// yt-dlp `--extractor-args` that tailor listings to the user, with
+    /// `{lang}` (`vi`) and `{region}` (`VN`), e.g. `youtube:lang={lang}`.
+    /// Left out when a value it uses is unknown. Only letters, digits and
+    /// `_:=,;.-` besides the placeholders (`validate_locale_extractor_args`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale_extractor_args: Option<String>,
 }
 
 /// One `ytdlp.collection_search` page: `url_template` has `{query}`.
@@ -201,7 +207,43 @@ pub const ALLOWED_RETRY_ARGS: &[&str] = &[
 
 const MAX_RESOLVE_ATTEMPTS: u32 = 5;
 
+/// Checks `ytdlp.locale_extractor_args`: one `extractor:key=value` setting
+/// that uses `{lang}` or `{region}`, and nothing yt-dlp could read as another
+/// option or a file.
+pub fn validate_locale_extractor_args(t: &str) -> Result<(), String> {
+    let plain = t.replace("{lang}", "").replace("{region}", "");
+    let ok_char = |c: char| c.is_ascii_alphanumeric() || "_:=,;.-".contains(c);
+    let well_formed = t.len() <= 120
+        && !t.starts_with('-')
+        && t.split_once(':').is_some_and(|(ie, rest)| {
+            !ie.is_empty()
+                && ie.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && rest.contains('=')
+        });
+    if !well_formed || !plain.chars().all(ok_char) || plain.len() == t.len() {
+        return Err(format!(
+            "locale_extractor_args không hợp lệ: '{t}' (dạng extractor:khoá={{lang}})"
+        ));
+    }
+    Ok(())
+}
+
 impl YtdlpOptions {
+    /// The `--extractor-args` value for `locale`, if the extension asks for
+    /// one and every value it uses is known.
+    pub fn locale_extractor_args(&self, locale: &crate::platform::Locale) -> Option<String> {
+        let t = self.locale_extractor_args.as_deref()?;
+        if (t.contains("{lang}") && locale.lang.is_empty())
+            || (t.contains("{region}") && locale.region.is_empty())
+        {
+            return None;
+        }
+        Some(
+            t.replace("{lang}", &locale.lang)
+                .replace("{region}", &locale.region),
+        )
+    }
+
     /// Two by default: a link the site refuses right away is fetched once more.
     pub fn resolve_attempts(&self) -> u32 {
         self.resolve_attempts
@@ -752,6 +794,9 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
     };
     if m.kind != "source" || m.is_js() {
         return Err("ytdlp chỉ dùng cho plugin nguồn chạy bằng yt-dlp".into());
+    }
+    if let Some(t) = &o.locale_extractor_args {
+        validate_locale_extractor_args(t)?;
     }
     if let Some(n) = o.resolve_attempts {
         if !(1..=MAX_RESOLVE_ATTEMPTS).contains(&n) {

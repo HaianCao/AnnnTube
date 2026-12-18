@@ -3383,6 +3383,62 @@ mod tests {
     }
 
     #[test]
+    fn sources_get_the_users_locale() {
+        use crate::platform::Locale;
+        let vi = Locale {
+            lang: "vi".into(),
+            region: "VN".into(),
+        };
+        let opts = |t: &str| registry::YtdlpOptions {
+            locale_extractor_args: Some(t.into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            opts("youtube:lang={lang}")
+                .locale_extractor_args(&vi)
+                .as_deref(),
+            Some("youtube:lang=vi")
+        );
+        assert_eq!(
+            opts("site:lang={lang};country={region}")
+                .locale_extractor_args(&vi)
+                .as_deref(),
+            Some("site:lang=vi;country=VN")
+        );
+        // A value it needs is unknown: no option at all.
+        let no_region = Locale {
+            lang: "vi".into(),
+            region: String::new(),
+        };
+        assert_eq!(
+            opts("site:country={region}").locale_extractor_args(&no_region),
+            None
+        );
+        assert_eq!(
+            registry::YtdlpOptions::default().locale_extractor_args(&vi),
+            None
+        );
+
+        for ok in ["youtube:lang={lang}", "site:lang={lang};country={region}"] {
+            assert!(registry::validate_locale_extractor_args(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "youtube:lang=vi",
+            "--exec rm {lang}",
+            "youtube lang={lang}",
+            ":lang={lang}",
+            "youtube:{lang}",
+            "youtube:lang={lang}/../x",
+            "youtube:lang={lang} --exec",
+        ] {
+            assert!(
+                registry::validate_locale_extractor_args(bad).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn a_history_gives_its_own_topics() {
         let titles: Vec<String> = [
             "Lofi Hip Hop Radio - beats to relax",
