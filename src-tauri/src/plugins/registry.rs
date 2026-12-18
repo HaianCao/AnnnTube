@@ -1261,3 +1261,479 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
         .filter(|m| validate_manifest(m).is_ok())
         .collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::*;
+    #[test]
+    fn manifest_validation_and_disk_roundtrip_work_safely() {
+        let bad = registry::PluginManifest {
+            schema_version: 1,
+            min_app_version: "0.1.0".into(),
+            id: "local".into(),
+            name: "Bad".into(),
+            version: "1.0.0".into(),
+            author: "x".into(),
+            license: "GPL-3.0".into(),
+            homepage: None,
+            kind: "source".into(),
+            description: "desc".into(),
+            tags: vec![],
+            media_types: vec!["video".into()],
+            color_scheme: None,
+            domains: vec!["bad.com".into()],
+            search_prefix: None,
+            login_url: None,
+            icon_svg: None,
+            readme: None,
+            changelog: None,
+            theme_vars: None,
+            locale_code: None,
+            locale_name: None,
+            locale_dict: None,
+            main_url: None,
+            main_sha256: None,
+            permissions: vec![],
+            hosts: vec![],
+            platforms: vec![],
+            ytdlp: None,
+            card_thumbnail_rules: vec![],
+            short_search_suffix: None,
+            short_url_contains: vec![],
+            short_title_contains: vec![],
+            channel_url_contains: vec![],
+            playlist_url_contains: vec![],
+            series_url_contains: vec![],
+            short_max_seconds: None,
+            stream_headers: Default::default(),
+        };
+        assert!(registry::validate_manifest(&bad).is_err());
+
+        let bad_prefix = registry::PluginManifest {
+            schema_version: 1,
+            min_app_version: "0.1.0".into(),
+            id: "custom".into(),
+            name: "BadPrefix".into(),
+            version: "1.0.0".into(),
+            author: "x".into(),
+            license: "GPL-3.0".into(),
+            homepage: None,
+            kind: "source".into(),
+            description: "desc".into(),
+            tags: vec![],
+            media_types: vec!["video".into()],
+            color_scheme: None,
+            domains: vec!["example.com".into()],
+            search_prefix: Some("yt; rm -rf".into()),
+            login_url: None,
+            icon_svg: None,
+            readme: None,
+            changelog: None,
+            theme_vars: None,
+            locale_code: None,
+            locale_name: None,
+            locale_dict: None,
+            main_url: None,
+            main_sha256: None,
+            permissions: vec![],
+            hosts: vec![],
+            platforms: vec![],
+            ytdlp: None,
+            card_thumbnail_rules: vec![],
+            short_search_suffix: None,
+            short_url_contains: vec![],
+            short_title_contains: vec![],
+            channel_url_contains: vec![],
+            playlist_url_contains: vec![],
+            series_url_contains: vec![],
+            short_max_seconds: None,
+            stream_headers: Default::default(),
+        };
+        assert!(registry::validate_manifest(&bad_prefix).is_err());
+
+        let dir = std::env::temp_dir().join(format!("annntube_ext_test_{}", now_ms()));
+        let good = registry::PluginManifest {
+            schema_version: 1,
+            min_app_version: "0.1.0".into(),
+            id: "twitch".into(),
+            name: "Twitch".into(),
+            version: "1.0.0".into(),
+            author: "Test".into(),
+            license: "GPL-3.0".into(),
+            homepage: None,
+            kind: "source".into(),
+            description: "Twitch clips".into(),
+            tags: vec![],
+            media_types: vec!["video".into()],
+            color_scheme: None,
+            domains: vec!["twitch.tv".into()],
+            search_prefix: None,
+            login_url: Some("https://www.twitch.tv/login".into()),
+            icon_svg: None,
+            readme: None,
+            changelog: None,
+            theme_vars: None,
+            locale_code: None,
+            locale_name: None,
+            locale_dict: None,
+            main_url: None,
+            main_sha256: None,
+            permissions: vec![],
+            hosts: vec![],
+            platforms: vec![],
+            ytdlp: None,
+            card_thumbnail_rules: vec![],
+            short_search_suffix: None,
+            short_url_contains: vec![],
+            short_title_contains: vec![],
+            channel_url_contains: vec![],
+            playlist_url_contains: vec![],
+            series_url_contains: vec![],
+            short_max_seconds: None,
+            stream_headers: Default::default(),
+        };
+        registry::save_manifest_to(&dir, &good).unwrap();
+        let loaded = registry::load_installed_manifests_from(&dir);
+        assert_eq!(loaded, vec![good]);
+        registry::remove_manifest_from(&dir, "twitch").unwrap();
+        assert!(registry::remove_manifest_from(&dir, "../evil").is_err());
+        assert!(registry::load_installed_manifests_from(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn source_manifest(ytdlp: serde_json::Value) -> registry::PluginManifest {
+        serde_json::from_value(serde_json::json!({
+            "id": "demo",
+            "name": "Demo",
+            "version": "1.0.0",
+            "author": "me",
+            "description": "demo source",
+            "domains": ["example.com"],
+            "search_prefix": "demosearch",
+            "ytdlp": ytdlp,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn installed_manifests_are_read_again_when_a_file_changes() {
+        let dir = std::env::temp_dir().join(format!("annntube_manifest_cache_{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut m: registry::PluginManifest = serde_json::from_value(serde_json::json!({
+            "id": "twitch", "name": "Twitch", "version": "1.0.0", "author": "me",
+            "description": "x", "domains": ["twitch.tv"], "search_prefix": "ytsearch",
+            "media_types": ["video"],
+        }))
+        .unwrap();
+        registry::save_manifest_to(&dir, &m).unwrap();
+        assert_eq!(
+            registry::load_installed_manifests_from(&dir)[0].name,
+            m.name
+        );
+        // Changed by hand, as an author testing a manifest would.
+        m.name = "Twitch, renamed".into();
+        std::fs::write(dir.join("twitch.json"), serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(
+            registry::load_installed_manifests_from(&dir)[0].name,
+            "Twitch, renamed"
+        );
+        std::fs::remove_file(dir.join("twitch.json")).unwrap();
+        assert!(registry::load_installed_manifests_from(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_values_cannot_load_anything() {
+        for ok in [
+            "#1a1a2e",
+            "rgba(0, 0, 0, 0.5)",
+            "linear-gradient(90deg, #000, var(--accent))",
+            "'Inter', sans-serif",
+            "color-mix(in srgb, red 40%, blue)",
+        ] {
+            assert!(is_safe_theme_value(ok), "{ok}");
+        }
+        for bad in [
+            "url(https://evil.com/x.png)",
+            "URL (https://evil.com/x.png)",
+            "image-set('https://evil.com/a.png' 1x)",
+            "-webkit-image-set(url(a) 1x)",
+            "linear-gradient(red, blue), url(x)",
+            "\\75 rl(https://evil.com)",
+            "red; background: red",
+            "",
+        ] {
+            assert!(!is_safe_theme_value(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sources_get_the_users_locale() {
+        use crate::platform::Locale;
+        let vi = Locale {
+            lang: "vi".into(),
+            region: "VN".into(),
+        };
+        let opts = |t: &str| registry::YtdlpOptions {
+            locale_extractor_args: Some(t.into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            opts("youtube:lang={lang}")
+                .locale_extractor_args(&vi)
+                .as_deref(),
+            Some("youtube:lang=vi")
+        );
+        assert_eq!(
+            opts("site:lang={lang};country={region}")
+                .locale_extractor_args(&vi)
+                .as_deref(),
+            Some("site:lang=vi;country=VN")
+        );
+        // A value it needs is unknown: no option at all.
+        let no_region = Locale {
+            lang: "vi".into(),
+            region: String::new(),
+        };
+        assert_eq!(
+            opts("site:country={region}").locale_extractor_args(&no_region),
+            None
+        );
+        assert_eq!(
+            registry::YtdlpOptions::default().locale_extractor_args(&vi),
+            None
+        );
+
+        for ok in ["youtube:lang={lang}", "site:lang={lang};country={region}"] {
+            assert!(registry::validate_locale_extractor_args(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "youtube:lang=vi",
+            "--exec rm {lang}",
+            "youtube lang={lang}",
+            ":lang={lang}",
+            "youtube:{lang}",
+            "youtube:lang={lang}/../x",
+            "youtube:lang={lang} --exec",
+        ] {
+            assert!(
+                registry::validate_locale_extractor_args(bad).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn extensions_can_name_a_shorts_page() {
+        let t = "https://www.youtube.com/hashtag/{hashtag}/shorts";
+        assert_eq!(
+            registry::shorts_page_links(t, "Lofi Hip-Hop!", 1),
+            vec!["https://www.youtube.com/hashtag/lofihiphop/shorts"]
+        );
+        assert_eq!(
+            registry::shorts_page_links(t, "Sơn Tùng", 1),
+            vec!["https://www.youtube.com/hashtag/s%C6%A1nt%C3%B9ng/shorts"]
+        );
+        assert!(registry::shorts_page_links(t, " !! ", 3).is_empty());
+        assert_eq!(
+            registry::shorts_page_links("https://x.org/s?q={query}", "a b&c", 4),
+            vec!["https://x.org/s?q=a%20b%26c"]
+        );
+        // Whole topic, neighbouring pairs, then long single words (no plain numbers).
+        assert_eq!(
+            registry::hashtag_candidates("ban jaiti dulhaniya", 6),
+            vec![
+                "banjaitidulhaniya",
+                "banjaiti",
+                "jaitidulhaniya",
+                "dulhaniya",
+                "jaiti",
+                "ban"
+            ]
+        );
+        assert_eq!(
+            registry::hashtag_candidates("top hits 2026", 6),
+            vec!["tophits2026", "tophits", "hits2026", "hits", "top"]
+        );
+        assert_eq!(
+            registry::hashtag_candidates("alan walker greatest", 2).len(),
+            2
+        );
+        let manifest = |extra: serde_json::Value| -> registry::PluginManifest {
+            let mut v = serde_json::json!({
+                "id": "tube", "name": "Tube", "version": "1.0.0", "author": "me",
+                "description": "x", "domains": ["youtube.com"], "search_prefix": "ytsearch",
+                "media_types": ["video", "short"],
+            });
+            for (k, val) in extra.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let good = manifest(
+            serde_json::json!({ "ytdlp": { "shorts_url_template": t, "shorts_hashtag_tries": 4, "channel_url_suffix": "/videos" }, "channel_url_contains": ["/@"], "playlist_url_contains": ["/playlist?"] }),
+        );
+        assert!(registry::validate_manifest(&good).is_ok());
+        assert!(registry::manifest_info(&good).capabilities.shorts);
+        assert!(
+            !registry::manifest_info(&good)
+                .capabilities
+                .collection_search
+        );
+        let lists = manifest(serde_json::json!({
+            "series_url_contains": ["/show/"], "short_max_seconds": 90,
+            "ytdlp": { "collection_search": [{ "kind": "playlist", "url_template": "https://www.youtube.com/results?search_query={query}&sp=EgIQAw%253D%253D" }] }
+        }));
+        assert!(registry::validate_manifest(&lists).is_ok());
+        assert!(
+            registry::manifest_info(&lists)
+                .capabilities
+                .collection_search
+        );
+        assert_eq!(registry::short_markers(&lists).max_seconds, 90.0);
+        for bad in [
+            serde_json::json!({ "short_max_seconds": 0 }),
+            serde_json::json!({ "short_max_seconds": 601 }),
+            serde_json::json!({ "series_url_contains": [""] }),
+        ] {
+            assert!(
+                registry::validate_manifest(&manifest(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            !registry::manifest_info(&manifest(serde_json::json!({})))
+                .capabilities
+                .shorts
+        );
+        for bad in [
+            "https://evil.com/hashtag/{hashtag}",
+            "http://www.youtube.com/hashtag/{hashtag}",
+            "https://www.youtube.com/shorts",
+            "https://www.youtube.com/{id}/{hashtag}",
+        ] {
+            let m = manifest(serde_json::json!({ "ytdlp": { "shorts_url_template": bad } }));
+            assert!(registry::validate_manifest(&m).is_err(), "{bad}");
+        }
+        for bad in [
+            serde_json::json!({ "shorts_url_template": t, "shorts_hashtag_tries": 0 }),
+            serde_json::json!({ "shorts_url_template": t, "shorts_hashtag_tries": 9 }),
+            serde_json::json!({ "shorts_url_template": "https://www.youtube.com/s?q={query}", "shorts_hashtag_tries": 2 }),
+            serde_json::json!({ "shorts_hashtag_tries": 2 }),
+            serde_json::json!({ "channel_url_suffix": "videos" }),
+            serde_json::json!({ "channel_url_suffix": "/vid eos" }),
+            serde_json::json!({ "collection_search": [{ "kind": "album", "url_template": "https://www.youtube.com/r?q={query}" }] }),
+            serde_json::json!({ "collection_search": [{ "kind": "playlist", "url_template": "https://evil.com/r?q={query}" }] }),
+            serde_json::json!({ "collection_search": [{ "kind": "playlist", "url_template": "https://www.youtube.com/hashtag/{hashtag}" }] }),
+            serde_json::json!({ "collection_search": [{ "kind": "playlist", "url_template": "https://www.youtube.com/results" }] }),
+        ] {
+            let m = manifest(serde_json::json!({ "ytdlp": bad.clone() }));
+            assert!(registry::validate_manifest(&m).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn stream_headers_and_format_are_checked() {
+        let base = serde_json::json!({
+            "id": "hdr", "name": "Hdr", "version": "1.0.0", "author": "me",
+            "description": "x", "domains": ["example.org"],
+        });
+        let with = |extra: serde_json::Value| -> registry::PluginManifest {
+            let mut v = base.clone();
+            for (k, val) in extra.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let good = with(serde_json::json!({
+            "stream_headers": { "Origin": "https://example.org", "X-Api-Key": "k" },
+            "ytdlp": { "format": "bv*[height<=720]+ba/b" },
+        }));
+        assert!(registry::validate_manifest(&good).is_ok());
+        for bad in [
+            serde_json::json!({ "stream_headers": { "Host": "evil.com" } }),
+            serde_json::json!({ "stream_headers": { "Cookie": "a=1\r\nX: y" } }),
+            serde_json::json!({ "ytdlp": { "format": "best --exec calc" } }),
+            serde_json::json!({ "ytdlp": { "format": "-o/tmp/x" } }),
+            serde_json::json!({ "ytdlp": { "format": "b;rm" } }),
+        ] {
+            assert!(
+                registry::validate_manifest(&with(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+        // The manifest's headers come first; the stream's own win on a clash.
+        let merged = registry::with_manifest_headers(
+            &good,
+            vec![("origin".into(), "https://cdn.example.org".into())],
+        );
+        assert!(merged.contains(&("origin".to_string(), "https://cdn.example.org".to_string())));
+        assert!(merged.iter().any(|(k, _)| k == "X-Api-Key"));
+        assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn source_options_come_from_the_manifest() {
+        let plain: registry::PluginManifest = serde_json::from_value(serde_json::json!({
+            "id": "plain", "name": "Plain", "version": "1.0.0", "author": "me",
+            "description": "plain source", "domains": ["example.org"],
+        }))
+        .unwrap();
+        assert!(registry::validate_manifest(&plain).is_ok());
+        let policy = registry::DynamicYtdlpAdapter { manifest: plain }.resolve_policy();
+        // A refused link is fetched once more even when the source says nothing.
+        assert_eq!(policy.attempts, 2);
+        assert!(policy.retry_args.is_empty());
+
+        let m = source_manifest(serde_json::json!({
+            "resolve_attempts": 5,
+            "retry_args": ["--no-js-runtimes"],
+            "watch_url_template": "https://www.example.com/watch?v={id}",
+            "thumbnail_template": "https://img.example-cdn.com/{id}/hq.jpg",
+            "skip_extractors": ["ExampleTab"],
+            "skip_url_contains": ["/channel/"],
+        }));
+        assert!(registry::validate_manifest(&m).is_ok());
+        let policy = registry::DynamicYtdlpAdapter { manifest: m }.resolve_policy();
+        assert_eq!(policy.attempts, 5);
+        assert_eq!(policy.retry_args, vec!["--no-js-runtimes".to_string()]);
+    }
+
+    #[test]
+    fn unsafe_source_options_are_refused() {
+        for bad in [
+            serde_json::json!({ "retry_args": ["--exec", "calc"] }),
+            serde_json::json!({ "retry_args": ["--output"] }),
+            serde_json::json!({ "resolve_attempts": 9 }),
+            serde_json::json!({ "watch_url_template": "https://evil.com/watch?v={id}" }),
+            serde_json::json!({ "watch_url_template": "http://example.com/{id}" }),
+            serde_json::json!({ "thumbnail_template": "https://cdn.example.com/x.jpg" }),
+            serde_json::json!({ "thumbnail_template": "https://cdn.example.com/{id}/{name}.jpg" }),
+            serde_json::json!({ "skip_extractors": ["Bad Tab"] }),
+        ] {
+            assert!(
+                registry::validate_manifest(&source_manifest(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn id_templates_only_take_plain_ids() {
+        let t = "https://www.example.com/watch?v={id}";
+        assert_eq!(
+            registry::fill_id_template(t, "dQw4w9WgXcQ").as_deref(),
+            Some("https://www.example.com/watch?v=dQw4w9WgXcQ")
+        );
+        assert_eq!(registry::fill_id_template(t, ""), None);
+        assert_eq!(registry::fill_id_template(t, "a/../b"), None);
+        assert_eq!(registry::fill_id_template(t, "a&x=1"), None);
+    }
+
+    #[test]
+    fn registry_needs_https_off_this_machine() {
+        let err = registry::fetch_remote_registry("http://example.com/registry.json").unwrap_err();
+        assert!(err.contains("https"), "{err}");
+    }
+}
