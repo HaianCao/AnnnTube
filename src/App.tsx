@@ -18,9 +18,8 @@ import { CollectionPage, type CollectionView } from "./components/CollectionPage
 import { CollectionShelf } from "./components/CollectionCard";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
-import { StatsLine, ThumbBadges, VerifiedMark } from "./components/MediaBadges";
 import { planRecBlocks, type RecBlock } from "./homeLayout";
-import { cardThumbnail, detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
+import { detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
 import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./theme";
 import { isErrorCode, LANG_KEY, useI18n, type Lang } from "./i18n";
 import { useCapabilities } from "./capabilities";
@@ -31,13 +30,11 @@ import {
   CloseIcon,
   CompressIcon,
   DownloadIcon,
-  FilmIcon,
   FolderIcon,
   GridIcon,
   HistoryIcon,
   HomeIcon,
   MenuIcon,
-  PlaySolidIcon,
   PlusIcon,
   PuzzleIcon,
   RefreshIcon,
@@ -57,9 +54,6 @@ import {
   clearHistory,
   clearProgress,
   deleteVideo,
-  fmtDate,
-  fmtDuration,
-  fmtSize,
   getAppPaths,
   getSetting,
   listHistory,
@@ -81,7 +75,6 @@ import {
   revealInFolder,
   scanVideos,
   setSetting,
-  thumbUrl,
   upsertMediaMeta,
 } from "./api";
 import {
@@ -104,48 +97,22 @@ import type {
   RemoteVideoItem,
   VideoItem,
 } from "./types";
-import { CardTitle } from "./components/CardTitle";
+import { Card, Thumb } from "./components/LibraryCard";
+import { useGridCols } from "./hooks/useGridCols";
+import { useToast } from "./hooks/useToast";
+import { useWindowFrame } from "./hooks/useWindowFrame";
 import { PagedRow } from "./components/PagedRow";
 
 type View = "home" | "shorts" | "continue" | "all" | "history" | "queue" | "extensions" | "settings";
 type SortBy = "recent" | "name" | "duration";
 type FilterBy = "all" | "unwatched" | "compressed";
 
-function Thumb({ item }: { item: VideoItem }) {
-  const thumb = item.thumbnail;
-  const isRemote = !!thumb && (thumb.startsWith("http://") || thumb.startsWith("https://"));
-  // Worked out on every render, so it follows the extensions' rules once they load.
-  const remoteUrl = isRemote ? cardThumbnail(thumb) ?? "" : "";
-  const [localUrl, setLocalUrl] = useState<string>("");
-  useEffect(() => {
-    let alive = true;
-    setLocalUrl("");
-    if (thumb && !isRemote) {
-      void thumbUrl(thumb).then((u) => {
-        if (alive) setLocalUrl(u);
-      });
-    }
-    return () => {
-      alive = false;
-    };
-  }, [thumb, isRemote]);
-  const url = isRemote ? remoteUrl : localUrl;
-  if (!url) {
-    return (
-      <div className="thumb-placeholder">
-        <FilmIcon size={34} />
-      </div>
-    );
-  }
-  // No Referer: image CDNs such as Bilibili's refuse requests from other sites.
-  return <img className="thumb-img" src={url} alt="" loading="lazy" referrerPolicy="no-referrer" />;
-}
-
 export default function App() {
   const { setLang, t } = useI18n();
   const update = useAppUpdate();
   const [updateOpen, setUpdateOpen] = useState(false);
   const caps = useCapabilities();
+  const { toast, showToast } = useToast();
   useEffect(() => {
     if (localStorage.getItem(LANG_KEY)) return;
     getSetting(LANG_KEY).then((v) => {
@@ -162,7 +129,6 @@ export default function App() {
     typeof window !== "undefined" ? window.innerWidth > 720 : true,
   );
   const [theme, setTheme] = useState<ThemeId>(loadTheme);
-  const [maximized, setMaximized] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>("recent");
   const [filterBy, setFilterBy] = useState<FilterBy>("all");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
@@ -183,13 +149,11 @@ export default function App() {
   }, [updateRequired]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [remoteMedia, setRemoteMedia] = useState<RemoteMediaMeta[]>([]);
-  const [draggingOver, setDraggingOver] = useState(false);
-  const [toast, setToast] = useState("");
   const [ffmpegMissing, setFfmpegMissing] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(60);
-  const toastTimer = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+  const gridCols = useGridCols(mainRef);
   const searchReqRef = useRef(0);
   const resolveReqRef = useRef(0);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -243,29 +207,10 @@ export default function App() {
   const shortRecsUrlsRef = useRef<Set<string>>(new Set());
   const shortRecsEmptyStreak = useRef(0);
   const checkAutoLoadRef = useRef<() => void>(() => {});
-  const [gridCols, setGridCols] = useState<{ video: number; short: number }>({ video: 4, short: 5 });
 
-  useEffect(() => {
-    const el = mainRef.current;
-    if (!el) return;
-    const calc = () => {
-      const style = window.getComputedStyle(el);
-      const pad = parseFloat(style.paddingLeft || "24") + parseFloat(style.paddingRight || "24");
-      const inner = Math.max(240, el.clientWidth - pad);
-      const gap = window.innerWidth <= 720 ? 14 : 18;
-      const vMin = window.innerWidth <= 500 ? inner : window.innerWidth <= 720 ? 170 : 252;
-      const sMin = 150;
-      const vCols = Math.max(1, Math.floor((inner + gap) / (vMin + gap)));
-      const sCols = Math.max(2, Math.floor((inner + gap) / (sMin + gap)));
-      setGridCols((prev) => (prev.video === vCols && prev.short === sCols ? prev : { video: vCols, short: sCols }));
-    };
-    calc();
-    const ro = new ResizeObserver(calc);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
   const [searchFocused, setSearchFocused] = useState(false);
   const [importModal, setImportModal] = useState<{ paths?: string[]; editItem?: VideoItem | null } | null>(null);
+  const { maximized, draggingOver } = useWindowFrame((paths) => setImportModal({ paths }));
 
   useEffect(() => {
     if (view === "queue" && !caps.compress) setView("home");
@@ -872,50 +817,6 @@ export default function App() {
     applyTheme(theme);
   }, [theme]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    if (toastTimer.current != null) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => {
-      toastTimer.current = null;
-      setToast("");
-    }, 3000);
-  };
-
-  useEffect(() => {
-    const win = getCurrentWindow();
-    let disposed = false;
-    void win.isMaximized().then((m) => { if (!disposed) setMaximized(m); }).catch(() => undefined);
-    let unResize: (() => void) | undefined;
-    let unDrop: (() => void) | undefined;
-    void win.onResized(() => {
-      void win.isMaximized().then((m) => { if (!disposed) setMaximized(m); }).catch(() => undefined);
-    }).then((u) => {
-      if (disposed) u();
-      else unResize = u;
-    });
-    void win.onDragDropEvent((event) => {
-      if (disposed) return;
-      if (event.payload.type === "enter" || event.payload.type === "over") {
-        setDraggingOver(true);
-      } else if (event.payload.type === "leave") {
-        setDraggingOver(false);
-      } else if (event.payload.type === "drop") {
-        setDraggingOver(false);
-        if (event.payload.paths.length > 0) {
-          setImportModal({ paths: event.payload.paths });
-        }
-      }
-    }).then((u) => {
-      if (disposed) u();
-      else unDrop = u;
-    });
-    return () => {
-      disposed = true;
-      unResize?.();
-      unDrop?.();
-    };
-  }, []);
-
   useEffect(() => {
     void checkFfmpeg().then((ok) => setFfmpegMissing(!ok)).catch(() => undefined);
     // Hydrate preferences from SQLite if localStorage was cleared
@@ -940,9 +841,6 @@ export default function App() {
         setRoot("");
       }
     })();
-    return () => {
-      if (toastTimer.current != null) window.clearTimeout(toastTimer.current);
-    };
   }, []);
 
   useEffect(() => {
@@ -2438,74 +2336,6 @@ export default function App() {
       {update?.available && (update.required || updateOpen) && (
         <UpdateModal info={update} onClose={update.required ? undefined : () => setUpdateOpen(false)} />
       )}
-    </div>
-  );
-}
-
-function Card({
-  item,
-  onPlay,
-  onMenu,
-}: {
-  item: VideoItem;
-  onPlay: () => void;
-  onMenu: (x: number, y: number) => void;
-}) {
-  const { t } = useI18n();
-  const pct = Math.round(item.progress * 100);
-  const isRemote = !!item.sourceId && item.sourceId !== "local";
-  const details = isRemote ? item.details : { width: item.width, height: item.height };
-  const watchedPct = pct >= 1 && !item.watched ? ` · ${t("card.watchedPct", { n: pct })}` : "";
-  return (
-    <div
-      className="card"
-      onClick={onPlay}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        onMenu(e.clientX, e.clientY);
-      }}
-      title={item.description || item.path}
-    >
-      <div className="thumb-wrap">
-        <Thumb item={item} />
-        <div className="thumb-play-hover" aria-hidden="true">
-          <PlaySolidIcon size={22} />
-        </div>
-        {item.duration > 0 && <span className="dur-badge">{fmtDuration(item.duration)}</span>}
-        {item.watched && (
-          <span className="watched-badge">
-            <CheckIcon size={11} /> {t("card.watched")}
-          </span>
-        )}
-        {item.path.toLowerCase().endsWith(".annntube.mp4") && <span className="compressed-badge">AV1</span>}
-        <ThumbBadges details={details} />
-        {item.progress > 0 && !item.watched && (
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-      </div>
-      <div className="card-meta">
-        <CardTitle text={item.name} />
-        {isRemote ? (
-          <>
-            <div className="card-sub">
-              {item.uploader ? `${sourceLabel(item.sourceId!)} · ${item.uploader}` : sourceLabel(item.sourceId!)}
-              <VerifiedMark details={details} />
-            </div>
-            <StatsLine details={details} />
-            <div className="card-sub">
-              {t("card.lastWatched", { date: fmtDate(item.modified) })}
-              {watchedPct}
-            </div>
-          </>
-        ) : (
-          <div className="card-sub">
-            {`${item.ext.toUpperCase()} · ${fmtSize(item.size)} · ${fmtDate(item.modified)}`}
-            {watchedPct}
-          </div>
-        )}
-      </div>
     </div>
   );
 }
