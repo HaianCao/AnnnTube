@@ -1421,7 +1421,7 @@ export default function Player({
                           <SparklesIcon size={13} />
                           {t("player.enhance")}
                         </span>
-                        <span className="psm-val">{enhanceLabels[enhance].replace(/^[^:]+:\s*/, "")} ›</span>
+                        <span className="psm-val">{enhanceLabels[enhance]} ›</span>
                       </button>
                       <button className="psm-row" onClick={() => setSettingsTab("speed")}>
                         <span>{t("player.speed")}</span>
