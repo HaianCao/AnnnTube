@@ -508,7 +508,7 @@ pub trait SourcePlugin: Send + Sync {
         _limit: u32,
         _offset: u32,
     ) -> Result<RemoteCollection, String> {
-        Err("Nguồn này chưa mở được kênh hoặc playlist".into())
+        Err(err!("collections.unsupportedHere"))
     }
 
     /// Channels, playlists or series matching `query`, as items with
@@ -640,7 +640,7 @@ pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
         || u.chars()
             .any(|c| c.is_whitespace() || c.is_control() || c == '"')
     {
-        return Err("URL đăng nhập không hợp lệ".into());
+        return Err(err!("login.badUrl"));
     }
     crate::platform::open_url(&app, u)
 }
@@ -740,8 +740,6 @@ const STREAM_FORMAT: &str = concat!(
     "/ba[ext=m4a][protocol!*=m3u8]/ba[protocol!*=m3u8]/b",
 );
 
-const DRM_ERR: &str = "Video này được bảo vệ bản quyền (DRM) nên AnnnTube không phát được";
-
 /// yt-dlp flags DRM it knows about; HLS playlists can still carry FairPlay or
 /// Widevine keys it misses (Vimeo's player links), which no player here can
 /// open, so the chosen playlist is read once to check.
@@ -818,7 +816,7 @@ pub fn default_ytdlp_resolve(
     // Last, after "--": a link can never be read as an option.
     cmd.args(["--", url]);
     let out = run_output_with_timeout(cmd, Duration::from_secs(25))
-        .map_err(|e| format!("Không lấy được luồng phát ({e})"))?;
+        .map_err(|e| err!("stream.failed", e = e))?;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -827,32 +825,26 @@ pub fn default_ytdlp_resolve(
             || lower.contains("there is no video")
             || lower.contains("slideshow")
         {
-            return Err(
-                "Bài đăng này chỉ chứa hình ảnh, AnnnTube hiện chỉ hỗ trợ phát video và âm thanh."
-                    .into(),
-            );
+            return Err(err!("stream.imagesOnly"));
         }
         return Err(if err.is_empty() {
-            "Không lấy được luồng phát từ URL này".into()
+            err!("stream.none")
         } else {
             err.chars().take(240).collect()
         });
     }
 
     let v: serde_json::Value =
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("Lỗi đọc metadata stream: {e}"))?;
+        serde_json::from_slice(&out.stdout).map_err(|e| err!("stream.badMetadata", e = e))?;
     let (stream_url, audio_url) =
-        extract_stream_urls(&v).ok_or_else(|| "Không tìm thấy stream URL trực tiếp".to_string())?;
+        extract_stream_urls(&v).ok_or_else(|| err!("stream.noDirectUrl"))?;
     let thumbnail = v["thumbnail"].as_str().map(String::from);
     let duration = v["duration"].as_f64().unwrap_or(0.0);
     let uploader = v["uploader"]
         .as_str()
         .or_else(|| v["channel"].as_str())
         .map(String::from);
-    let title = details::clean_title(
-        v["title"].as_str().unwrap_or("Video trực tuyến"),
-        uploader.as_deref(),
-    );
+    let title = details::clean_title(v["title"].as_str().unwrap_or(""), uploader.as_deref());
     let tags = v["tags"]
         .as_array()
         .map(|arr| {
@@ -868,7 +860,7 @@ pub fn default_ytdlp_resolve(
     let (referer, user_agent) = extract_http_headers(&v);
     let stream_headers = extract_stream_headers(&v);
     if is_drm_protected(&v, &stream_url, referer.as_deref(), user_agent.as_deref()) {
-        return Err(DRM_ERR.into());
+        return Err(err!("stream.drm"));
     }
 
     Ok(RemoteStreamInfo {
@@ -1101,7 +1093,7 @@ pub fn default_ytdlp_download(
 
     let mut child = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
-        Err(e) => return job.finish(dest_dir, Err(format!("Không chạy được yt-dlp: {e}"))),
+        Err(e) => return job.finish(dest_dir, Err(err!("ytdlp.start", e = e))),
     };
     if let Ok(mut g) = DOWNLOAD_PID.lock() {
         *g = Some(child.id());
@@ -1131,9 +1123,7 @@ pub fn default_ytdlp_download(
     let ok = matches!(status, Ok(s) if s.success());
     let result = match (ok, final_path) {
         (true, Some(tmp)) => Ok(tmp),
-        (true, None) => {
-            finished_file_in(&work_dir).ok_or_else(|| "yt-dlp không báo file đầu ra".into())
-        }
+        (true, None) => finished_file_in(&work_dir).ok_or_else(|| err!("download.noOutput")),
         (false, _) => Err(failure_message(&err_lines, |l| l.contains("ERROR"))),
     };
     job.finish(dest_dir, result)
@@ -1153,7 +1143,7 @@ struct DownloadJob<'a> {
 impl<'a> DownloadJob<'a> {
     fn start(app: &'a AppHandle, dest_dir: &Path, label: &str) -> Result<Self, String> {
         if DOWNLOAD_RUNNING.swap(true, Ordering::SeqCst) {
-            return Err("Đang tải một video khác — hãy chờ tải xong hoặc bấm Hủy trước".into());
+            return Err(err!("download.busy"));
         }
         let guard = DownloadRunningGuard;
         // Only one download runs at a time, so any other temp folder is a
@@ -1171,8 +1161,7 @@ impl<'a> DownloadJob<'a> {
         }
         let id = format!("dl-{}", now_ms());
         let work_dir = dest_dir.join(format!(".annntube-tmp-{id}"));
-        std::fs::create_dir_all(&work_dir)
-            .map_err(|e| format!("Không tạo được thư mục tải tạm: {e}"))?;
+        std::fs::create_dir_all(&work_dir).map_err(|e| err!("download.tempDir", e = e))?;
         DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
         let job = DownloadJob {
             app,
@@ -1201,7 +1190,7 @@ impl<'a> DownloadJob<'a> {
         if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
             remove_dir_with_retry(&self.work_dir);
             self.emit("cancelled", 0.0, serde_json::json!({}));
-            return Err("Đã hủy tải video".into());
+            return Err(err!("download.cancelled"));
         }
         let moved = result.and_then(|tmp| {
             let name = tmp
@@ -1211,7 +1200,7 @@ impl<'a> DownloadJob<'a> {
             let dest = crate::scanner::unique_dest(dest_dir, &name);
             std::fs::rename(&tmp, &dest)
                 .map(|_| dest)
-                .map_err(|e| format!("Không chuyển được file đã tải vào thư viện: {e}"))
+                .map_err(|e| err!("download.move", e = e))
         });
         remove_dir_with_retry(&self.work_dir);
         match moved {
@@ -1243,9 +1232,9 @@ fn failure_message(lines: &Mutex<Vec<String>>, telling: impl Fn(&str) -> bool) -
         .unwrap_or_default();
     let tail: String = tail.trim().chars().take(240).collect();
     if tail.is_empty() {
-        "Tải video thất bại".into()
+        err!("download.failed")
     } else {
-        format!("Tải video thất bại: {tail}")
+        err!("download.failedWith", detail = tail)
     }
 }
 
@@ -1325,7 +1314,7 @@ pub fn download_resolved(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("Không chạy được ffmpeg: {e}"))?;
+            .map_err(|e| err!("ffmpeg.start", e = e))?;
         if let Ok(mut g) = DOWNLOAD_PID.lock() {
             *g = Some(child.id());
         }
@@ -1569,7 +1558,7 @@ pub async fn install_marketplace_extension(
     let manifest = catalog
         .into_iter()
         .find(|m| m.id == id)
-        .ok_or_else(|| format!("Registry không có extension \"{id}\""))?;
+        .ok_or_else(|| err!("ext.notInRegistry", id = id))?;
     let manifest = install_manifest(&app, manifest).await?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let key = format!("plugin.{}.enabled", manifest.id);
@@ -1587,16 +1576,13 @@ async fn install_manifest(
     app: &AppHandle,
     manifest: registry::PluginManifest,
 ) -> Result<registry::PluginManifest, String> {
-    registry::validate_manifest(&manifest)?;
+    registry::validate_manifest(&manifest).map_err(|e| err!("ext.invalid", detail = e))?;
     if !manifest.supports_current_platform() {
-        return Err("Plugin này không hỗ trợ thiết bị hiện tại".into());
+        return Err(err!("ext.platform"));
     }
     let app_version = app.package_info().version.to_string();
     if is_newer_version(&app_version, &manifest.min_app_version) {
-        return Err(format!(
-            "Extension này cần AnnnTube {} trở lên, hãy cập nhật app trước",
-            manifest.min_app_version
-        ));
+        return Err(err!("ext.needsApp", version = manifest.min_app_version));
     }
     let dir = registry::plugins_dir(app);
     // An installed one is being updated: the corner says so, with the version.
@@ -1722,7 +1708,7 @@ pub fn uninstall_marketplace_extension(
 #[tauri::command]
 pub fn set_plugin_enabled(db: State<'_, DbState>, id: String, enabled: bool) -> Result<(), String> {
     if id.trim() == "local" && !enabled {
-        return Err("Không thể tắt plugin mặc định của hệ thống".into());
+        return Err(err!("ext.cannotDisableLocal"));
     }
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let key = format!("plugin.{id}.enabled");
@@ -1783,7 +1769,7 @@ fn download_engine(app: &AppHandle) -> Result<(), String> {
     let result =
         crate::utils::download_to_file(url, &dest, &mut |got, total| progress.update(got, total));
     progress.finish(result.as_ref().err());
-    result.map_err(|e| format!("Tải yt-dlp thất bại ({e})"))?;
+    result.map_err(|e| err!("engine.download", e = e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1831,10 +1817,7 @@ async fn ensure_engine(app: &AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn install_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String> {
-    crate::platform::require(
-        crate::platform::capabilities().external_engine,
-        "Engine yt-dlp",
-    )?;
+    crate::platform::require(crate::platform::capabilities().external_engine, "engine")?;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = engine_lock();
         download_engine(&app)?;
@@ -1846,10 +1829,7 @@ pub async fn install_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String
 
 #[tauri::command]
 pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String> {
-    crate::platform::require(
-        crate::platform::capabilities().external_engine,
-        "Engine yt-dlp",
-    )?;
+    crate::platform::require(crate::platform::capabilities().external_engine, "engine")?;
     tauri::async_runtime::spawn_blocking(move || {
         // yt-dlp downloads its new version itself and reports no byte counts,
         // so the corner note only shows that it is working.
@@ -1862,12 +1842,12 @@ pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String>
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .map_err(|e| format!("Không cập nhật được yt-dlp: {e}"))
+            .map_err(|e| err!("engine.update", e = e))
             .and_then(|st| {
                 if st.success() {
                     Ok(())
                 } else {
-                    Err("Cập nhật yt-dlp thất bại".to_string())
+                    Err(err!("engine.updateFailed"))
                 }
             });
         progress.finish(result.as_ref().err());
@@ -2518,8 +2498,7 @@ pub async fn plugin_resolve(
     db: State<'_, DbState>,
     url: String,
 ) -> Result<RemoteStreamInfo, String> {
-    let adapter = find_enabled_adapter(&app, &db, &url)
-        .ok_or_else(|| "URL chưa khớp với plugin nào đang bật trong Extensions".to_string())?;
+    let adapter = find_enabled_adapter(&app, &db, &url).ok_or_else(|| err!("link.noSource"))?;
     let info = adapter.info();
     let cookies = get_plugin_cookies_browser(&db, &info.id);
     if info.needs_engine {
@@ -2645,8 +2624,7 @@ pub async fn plugin_download(
     dest_dir: String,
     title: Option<String>,
 ) -> Result<String, String> {
-    let adapter = find_enabled_adapter(&app, &db, &url)
-        .ok_or_else(|| "URL chưa khớp với plugin nào đang bật trong Extensions".to_string())?;
+    let adapter = find_enabled_adapter(&app, &db, &url).ok_or_else(|| err!("link.noSource"))?;
     let info = adapter.info();
     let cookies = get_plugin_cookies_browser(&db, &info.id);
     // A source with its own resolve() downloads with ffmpeg, without yt-dlp.
@@ -2764,11 +2742,10 @@ pub async fn plugin_collection(
     limit: Option<u32>,
     offset: Option<u32>,
 ) -> Result<RemoteCollection, String> {
-    let adapter = find_enabled_adapter(&app, &db, &url)
-        .ok_or_else(|| "URL chưa khớp với plugin nào đang bật trong Extensions".to_string())?;
+    let adapter = find_enabled_adapter(&app, &db, &url).ok_or_else(|| err!("link.noSource"))?;
     let info = adapter.info();
     if !info.capabilities.collections {
-        return Err(format!("{} chưa mở được kênh hoặc playlist", info.name));
+        return Err(err!("collections.unsupported", source = info.name));
     }
     let kind = kind
         .as_deref()

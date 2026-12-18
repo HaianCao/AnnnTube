@@ -252,7 +252,7 @@ pub fn validate_locale_extractor_args(t: &str) -> Result<(), String> {
         });
     if !well_formed || !plain.chars().all(ok_char) || plain.len() == t.len() {
         return Err(format!(
-            "locale_extractor_args không hợp lệ: '{t}' (dạng extractor:khoá={{lang}})"
+            "Invalid locale_extractor_args: '{t}' (expected extractor:key={{lang}})"
         ));
     }
     Ok(())
@@ -632,28 +632,28 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
 pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     let id = m.id.trim();
     if !is_valid_plugin_id(id) {
-        return Err("ID plugin phải dài 2–32 ký tự (chỉ gồm a-z, 0-9, -, _)".into());
+        return Err("id must be 2–32 characters of a-z, 0-9, - and _".into());
     }
     if id == "local" {
-        return Err("ID 'local' trùng với plugin mặc định của hệ thống".into());
+        return Err("id 'local' is the built-in source's".into());
     }
     if m.name.trim().is_empty() || m.name.len() > 48 {
-        return Err("Tên plugin không hợp lệ (1–48 ký tự)".into());
+        return Err("Invalid name (1–48 characters)".into());
     }
     if m.version.trim().is_empty() || m.version.len() > 20 {
-        return Err("Phiên bản plugin không hợp lệ".into());
+        return Err("Invalid version".into());
     }
     if m.author.trim().is_empty() || m.author.len() > 48 {
-        return Err("Thiếu tên tác giả plugin".into());
+        return Err("author is missing".into());
     }
     if m.description.trim().is_empty() || m.description.len() > 200 {
-        return Err("Mô tả plugin không hợp lệ (1–200 ký tự)".into());
+        return Err("Invalid description (1–200 characters)".into());
     }
     if !matches!(m.kind.as_str(), "source" | "theme" | "language") {
-        return Err("Loại plugin không hợp lệ (chỉ hỗ trợ source, theme, language)".into());
+        return Err("Invalid kind (source, theme or language)".into());
     }
     if m.kind == "source" && (m.domains.is_empty() || m.domains.len() > 10) {
-        return Err("Plugin nguồn phát phải khai báo 1–10 tên miền hợp lệ".into());
+        return Err("A source must list 1–10 valid domains".into());
     }
     for d in &m.domains {
         let dl = d.trim();
@@ -665,7 +665,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
         {
-            return Err(format!("Tên miền không hợp lệ: '{d}'"));
+            return Err(format!("Invalid domain: '{d}'"));
         }
     }
     if let Some(prefix) = &m.search_prefix {
@@ -675,7 +675,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         {
-            return Err("search_prefix chỉ được chứa chữ thường, số và dấu _".into());
+            return Err("search_prefix may only hold lower-case letters, digits and _".into());
         }
     }
     if let Some(url) = &m.login_url {
@@ -684,7 +684,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
             || u.len() > 200
             || u.chars().any(|c| c.is_whitespace() || c.is_control())
         {
-            return Err("login_url phải bắt đầu bằng https:// và hợp lệ".into());
+            return Err("login_url must be a valid https:// link".into());
         }
     }
     if let Some(vars) = &m.theme_vars {
@@ -696,10 +696,10 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
             {
-                return Err(format!("Biến CSS không hợp lệ: '{k}'"));
+                return Err(format!("Invalid CSS variable: '{k}'"));
             }
             if !is_safe_theme_value(v) {
-                return Err(format!("Giá trị biến CSS không hợp lệ cho '{k}'"));
+                return Err(format!("Invalid CSS value for '{k}'"));
             }
         }
     }
@@ -708,7 +708,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     validate_thumbnail_rules(&m.card_thumbnail_rules)?;
     validate_short_fields(m)?;
     if !m.stream_headers.is_empty() && m.kind != "source" {
-        return Err("stream_headers chỉ dùng cho plugin nguồn phát".into());
+        return Err("stream_headers is only for sources".into());
     }
     super::headers::validate(&m.stream_headers)?;
     if let Some(svg) = &m.icon_svg {
@@ -720,7 +720,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
             || lower.contains("javascript:")
             || lower.contains("foreignobject")
         {
-            return Err("icon_svg không hợp lệ hoặc không an toàn".into());
+            return Err("icon_svg is invalid or unsafe".into());
         }
     }
     Ok(())
@@ -733,7 +733,8 @@ fn is_short_token(s: &str, max: usize) -> bool {
 /// A template must be an https link with `{id}` and no other placeholder.
 /// An https link with `{query}` or `{hashtag}` and no other placeholder.
 fn validate_query_template(t: &str) -> Result<reqwest::Url, String> {
-    let err = || "shorts_url_template phải là link https:// có {query} hoặc {hashtag}".to_string();
+    let err =
+        || "shorts_url_template must be an https:// link with {query} or {hashtag}".to_string();
     if !is_short_token(t, 200) || !(t.contains("{query}") || t.contains("{hashtag}")) {
         return Err(err());
     }
@@ -800,7 +801,7 @@ pub fn shorts_page_links(template: &str, query: &str, tries: u32) -> Vec<String>
 }
 
 fn validate_id_template(field: &str, t: &str) -> Result<reqwest::Url, String> {
-    let err = || format!("{field} phải là link https:// có {{id}}");
+    let err = || format!("{field} must be an https:// link with {{id}}");
     if !is_short_token(t, 200) || !t.contains("{id}") {
         return Err(err());
     }
@@ -820,7 +821,7 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
         return Ok(());
     };
     if m.kind != "source" || m.is_js() {
-        return Err("ytdlp chỉ dùng cho plugin nguồn chạy bằng yt-dlp".into());
+        return Err("ytdlp is only for sources run by yt-dlp".into());
     }
     if let Some(t) = &o.locale_extractor_args {
         validate_locale_extractor_args(t)?;
@@ -828,19 +829,19 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
     if let Some(n) = o.resolve_attempts {
         if !(1..=MAX_RESOLVE_ATTEMPTS).contains(&n) {
             return Err(format!(
-                "resolve_attempts phải từ 1 đến {MAX_RESOLVE_ATTEMPTS}"
+                "resolve_attempts must be 1 to {MAX_RESOLVE_ATTEMPTS}"
             ));
         }
     }
     if o.retry_args.len() > ALLOWED_RETRY_ARGS.len() {
-        return Err("retry_args quá nhiều".into());
+        return Err("Too many retry_args".into());
     }
     if let Some(a) = o
         .retry_args
         .iter()
         .find(|a| !ALLOWED_RETRY_ARGS.contains(&a.as_str()))
     {
-        return Err(format!("Tham số yt-dlp không được phép: '{a}'"));
+        return Err(format!("yt-dlp option not allowed: '{a}'"));
     }
     if let Some(f) = &o.format {
         validate_format(f)?;
@@ -852,7 +853,7 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             .is_some_and(|t| t.contains("{hashtag}"));
         if !(1..=MAX_HASHTAG_TRIES).contains(&n) || !uses_hashtag {
             return Err(format!(
-                "shorts_hashtag_tries phải từ 1 đến {MAX_HASHTAG_TRIES} và cần shorts_url_template có {{hashtag}}"
+                "shorts_hashtag_tries must be 1 to {MAX_HASHTAG_TRIES} and needs a shorts_url_template with {{hashtag}}"
             ));
         }
     }
@@ -863,7 +864,7 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-_/".contains(c));
         if !ok {
-            return Err("ytdlp.channel_url_suffix không hợp lệ (vd. \"/videos\")".into());
+            return Err("Invalid ytdlp.channel_url_suffix (e.g. \"/videos\")".into());
         }
     }
     if let Some(t) = &o.shorts_url_template {
@@ -874,21 +875,21 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             .iter()
             .any(|d| host == d || host.ends_with(&format!(".{d}")))
         {
-            return Err("shorts_url_template phải trỏ tới một tên miền của plugin".into());
+            return Err("shorts_url_template must point to one of the domains".into());
         }
     }
     if o.collection_search.len() > 3 {
-        return Err("Chỉ được khai báo tối đa 3 ytdlp.collection_search".into());
+        return Err("At most 3 ytdlp.collection_search".into());
     }
     for c in &o.collection_search {
         if super::CollectionKind::parse(&c.kind).is_none() {
-            return Err("collection_search.kind phải là channel, playlist hoặc series".into());
+            return Err("collection_search.kind must be channel, playlist or series".into());
         }
         if c.url_template.contains("{hashtag}") {
-            return Err("collection_search.url_template chỉ dùng {query}".into());
+            return Err("collection_search.url_template may only use {query}".into());
         }
         let url = validate_query_template(&c.url_template).map_err(|_| {
-            "collection_search.url_template phải là link https:// có {query}".to_string()
+            "collection_search.url_template must be an https:// link with {query}".to_string()
         })?;
         let host = url.host_str().unwrap_or("");
         if !m
@@ -896,9 +897,7 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             .iter()
             .any(|d| host == d || host.ends_with(&format!(".{d}")))
         {
-            return Err(
-                "collection_search.url_template phải trỏ tới một tên miền của plugin".into(),
-            );
+            return Err("collection_search.url_template must point to one of the domains".into());
         }
     }
     if let Some(t) = &o.watch_url_template {
@@ -909,7 +908,7 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             .iter()
             .any(|d| host == d || host.ends_with(&format!(".{d}")));
         if !own {
-            return Err("watch_url_template phải trỏ tới một tên miền của plugin".into());
+            return Err("watch_url_template must point to one of the domains".into());
         }
     }
     if let Some(t) = &o.thumbnail_template {
@@ -920,11 +919,11 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             .iter()
             .any(|e| e.is_empty() || e.len() > 40 || !e.chars().all(|c| c.is_ascii_alphanumeric()))
     {
-        return Err("skip_extractors không hợp lệ".into());
+        return Err("Invalid skip_extractors".into());
     }
     if o.skip_url_contains.len() > 10 || o.skip_url_contains.iter().any(|s| !is_short_token(s, 40))
     {
-        return Err("skip_url_contains không hợp lệ".into());
+        return Err("Invalid skip_url_contains".into());
     }
     Ok(())
 }
@@ -935,20 +934,18 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
 pub fn validate_format(f: &str) -> Result<(), String> {
     let ok_char = |c: char| c.is_ascii_alphanumeric() || "[]<>=!?*^$~,./+_:-()".contains(c);
     if f.is_empty() || f.len() > 500 || f.starts_with('-') || !f.chars().all(ok_char) {
-        return Err(
-            "ytdlp.format không hợp lệ (cú pháp chọn định dạng của yt-dlp, không dấu cách)".into(),
-        );
+        return Err("Invalid ytdlp.format (a yt-dlp format selector, no spaces)".into());
     }
     Ok(())
 }
 
 fn validate_short_fields(m: &PluginManifest) -> Result<(), String> {
     if m.short_max_seconds.is_some_and(|n| !(1..=600).contains(&n)) {
-        return Err("short_max_seconds phải từ 1 đến 600".into());
+        return Err("short_max_seconds must be 1 to 600".into());
     }
     if let Some(sfx) = &m.short_search_suffix {
         if sfx.trim().is_empty() || sfx.len() > 24 || sfx.chars().any(|c| c.is_control()) {
-            return Err("short_search_suffix không hợp lệ (1–24 ký tự)".into());
+            return Err("Invalid short_search_suffix (1–24 characters)".into());
         }
     }
     for (field, list) in [
@@ -963,7 +960,7 @@ fn validate_short_fields(m: &PluginManifest) -> Result<(), String> {
                 .iter()
                 .any(|s| s.trim().is_empty() || s.len() > 40 || s.chars().any(|c| c.is_control()))
         {
-            return Err(format!("{field} không hợp lệ"));
+            return Err(format!("Invalid {field}"));
         }
     }
     Ok(())
@@ -971,14 +968,14 @@ fn validate_short_fields(m: &PluginManifest) -> Result<(), String> {
 
 fn validate_thumbnail_rules(rules: &[ThumbnailRule]) -> Result<(), String> {
     if rules.len() > 4 {
-        return Err("Chỉ được khai báo tối đa 4 card_thumbnail_rules".into());
+        return Err("At most 4 card_thumbnail_rules".into());
     }
     for r in rules {
         if !is_short_token(&r.pattern, 300)
             || !is_short_token(&r.replace, 200)
             || !r.replace.starts_with("https://")
         {
-            return Err("card_thumbnail_rules không hợp lệ".into());
+            return Err("Invalid card_thumbnail_rules".into());
         }
     }
     Ok(())
@@ -1009,48 +1006,46 @@ fn is_local_dev_url(u: &str) -> bool {
 fn validate_js_fields(m: &PluginManifest) -> Result<(), String> {
     for p in &m.permissions {
         if !super::js::KNOWN_PERMISSIONS.contains(&p.as_str()) {
-            return Err(format!("Quyền plugin không hợp lệ: '{p}'"));
+            return Err(format!("Invalid permission: '{p}'"));
         }
     }
     for p in &m.platforms {
         if !matches!(p.as_str(), "desktop" | "mobile") {
-            return Err(format!(
-                "Nền tảng không hợp lệ: '{p}' (chỉ desktop, mobile)"
-            ));
+            return Err(format!("Invalid platform: '{p}' (desktop or mobile)"));
         }
     }
     if m.hosts.len() > 20 {
-        return Err("Chỉ được khai báo tối đa 20 hosts".into());
+        return Err("At most 20 hosts".into());
     }
     if let Some(h) = m.hosts.iter().find(|h| !is_valid_host(h)) {
-        return Err(format!("Host không hợp lệ: '{h}'"));
+        return Err(format!("Invalid host: '{h}'"));
     }
     if let Some(hash) = &m.main_sha256 {
         if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err("main_sha256 phải là 64 ký tự hex".into());
+            return Err("main_sha256 must be 64 hex characters".into());
         }
     }
     let Some(url) = &m.main_url else {
         if !m.permissions.is_empty() || !m.hosts.is_empty() {
-            return Err("permissions/hosts chỉ dùng cho plugin JS (cần main_url)".into());
+            return Err("permissions and hosts are only for JS sources (with main_url)".into());
         }
         return Ok(());
     };
     if m.kind != "source" {
-        return Err("Chỉ plugin nguồn phát mới được chạy mã JS".into());
+        return Err("Only sources may run JS".into());
     }
     let u = url.trim();
     if u.len() > 500 || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("main_url không hợp lệ".into());
+        return Err("Invalid main_url".into());
     }
     if is_local_dev_url(u) {
         return Ok(());
     }
     if !u.starts_with("https://") {
-        return Err("main_url phải bắt đầu bằng https://".into());
+        return Err("main_url must start with https://".into());
     }
     if m.main_sha256.is_none() {
-        return Err("Plugin JS phải có main_sha256 để xác minh mã".into());
+        return Err("A JS source needs main_sha256 to check its script".into());
     }
     Ok(())
 }
@@ -1073,22 +1068,22 @@ pub fn fetch_plugin_script(
     let url = m
         .main_url
         .as_deref()
-        .ok_or("Plugin không có main_url")?
+        .ok_or("The extension has no main_url")?
         .trim();
     let resp = crate::utils::http_client()
         .get(url)
         .timeout(std::time::Duration::from_secs(20))
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("Không tải được mã plugin: {e}"))?;
+        .map_err(|e| err!("ext.download", e = e))?;
     let total = resp.content_length();
     let mut limited = std::io::Read::take(resp, MAX + 1);
     let mut bytes = Vec::new();
     let mut buf = [0u8; 16 * 1024];
     on_progress(0, total);
     loop {
-        let n = std::io::Read::read(&mut limited, &mut buf)
-            .map_err(|e| format!("Không tải được mã plugin: {e}"))?;
+        let n =
+            std::io::Read::read(&mut limited, &mut buf).map_err(|e| err!("ext.download", e = e))?;
         if n == 0 {
             break;
         }
@@ -1103,8 +1098,7 @@ pub fn fetch_plugin_script(
 pub fn save_js_plugin_to(dir: &Path, m: &PluginManifest, source: &str) -> Result<(), String> {
     validate_manifest(m)?;
     let _ = std::fs::create_dir_all(dir);
-    std::fs::write(script_path(dir, &m.id), source)
-        .map_err(|e| format!("Không lưu được mã plugin: {e}"))?;
+    std::fs::write(script_path(dir, &m.id), source).map_err(|e| err!("ext.saveScript", e = e))?;
     save_manifest_to(dir, m)
 }
 
@@ -1211,20 +1205,20 @@ pub fn save_manifest_to(dir: &Path, m: &PluginManifest) -> Result<(), String> {
     let _ = std::fs::create_dir_all(dir);
     let dest = dir.join(format!("{}.json", m.id));
     let json = serde_json::to_string_pretty(m).map_err(|e| e.to_string())?;
-    std::fs::write(&dest, json).map_err(|e| format!("Không lưu được plugin: {e}"))
+    std::fs::write(&dest, json).map_err(|e| err!("ext.save", e = e))
 }
 
 pub fn remove_manifest_from(dir: &Path, id: &str) -> Result<(), String> {
     let trimmed = id.trim();
     if trimmed == "local" {
-        return Err("Không thể gỡ plugin mặc định của hệ thống".into());
+        return Err(err!("ext.cannotRemoveLocal"));
     }
     if !is_valid_plugin_id(trimmed) {
-        return Err("ID plugin không hợp lệ".into());
+        return Err(err!("ext.badId"));
     }
     let target = dir.join(format!("{trimmed}.json"));
     if target.exists() {
-        std::fs::remove_file(&target).map_err(|e| format!("Không gỡ được plugin: {e}"))?;
+        std::fs::remove_file(&target).map_err(|e| err!("ext.remove", e = e))?;
     }
     let _ = std::fs::remove_file(script_path(dir, trimmed));
     let _ = std::fs::remove_file(storage_path(dir, trimmed));
@@ -1241,19 +1235,14 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
     // Plain http only for a local test server: on the network anyone in the
     // middle could change a script's address and checksum together.
     if trimmed.starts_with("http://") && !is_local_dev_url(trimmed) {
-        return Err(
-            "Registry URL phải dùng https:// (http:// chỉ cho máy chủ thử trên máy)".into(),
-        );
+        return Err(err!("registry.https"));
     }
     let raw_bytes = if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         let p = Path::new(local_path);
         if p.is_file() {
-            std::fs::read(p).map_err(|e| format!("Không đọc được file Registry cục bộ: {e}"))?
+            std::fs::read(p).map_err(|e| err!("registry.readLocal", e = e))?
         } else {
-            return Err(
-                "Registry URL phải bắt đầu bằng http://, https:// hoặc là đường dẫn tới registry.json"
-                    .into(),
-            );
+            return Err(err!("registry.badUrl"));
         }
     } else {
         crate::utils::http_client()
@@ -1262,11 +1251,11 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
             .send()
             .and_then(|r| r.error_for_status())
             .and_then(|r| r.bytes())
-            .map_err(|_| "Không tải được Registry từ URL này (kiểm tra mạng hoặc URL)".to_string())?
+            .map_err(|_| err!("registry.fetch"))?
             .to_vec()
     };
-    let list: Vec<PluginManifest> = serde_json::from_slice(&raw_bytes)
-        .map_err(|e| format!("File registry.json sai định dạng: {e}"))?;
+    let list: Vec<PluginManifest> =
+        serde_json::from_slice(&raw_bytes).map_err(|e| err!("registry.badFormat", e = e))?;
     Ok(list
         .into_iter()
         .filter(|m| validate_manifest(m).is_ok())

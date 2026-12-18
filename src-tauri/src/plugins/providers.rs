@@ -143,7 +143,7 @@ pub fn ytdlp_list(
         // Waits before the process starts, so the wait does not use up its timeout.
         let _slot = SearchSlot::acquire();
         run_output_with_timeout(cmd, Duration::from_secs(20))
-            .map_err(|e| format!("Tìm kiếm {plugin_name} thất bại ({e})"))
+            .map_err(|e| err!("search.failed", source = plugin_name, e = e))
     };
     let failed = |o: &std::process::Output| !o.status.success() && o.stdout.is_empty();
 
@@ -164,7 +164,7 @@ pub fn ytdlp_list(
     if failed(&out) {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if err.is_empty() {
-            format!("Tìm kiếm {plugin_name} thất bại (hãy kiểm tra Engine yt-dlp trong Extensions)")
+            err!("search.failedEngine", source = plugin_name)
         } else {
             err.chars().take(240).collect()
         });

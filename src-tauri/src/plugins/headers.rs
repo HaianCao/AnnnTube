@@ -45,16 +45,16 @@ fn valid_value(v: &str) -> bool {
 /// author learns of it at install time instead of it being dropped silently.
 pub fn validate(map: &BTreeMap<String, String>) -> Result<(), String> {
     if map.len() > MAX_HEADERS {
-        return Err(format!("stream_headers tối đa {MAX_HEADERS} header"));
+        return Err(format!("At most {MAX_HEADERS} stream_headers"));
     }
     for (name, value) in map {
         if kind(name).is_none() {
             return Err(format!(
-                "stream_headers không cho phép header '{name}' (chỉ Origin, Accept, Accept-Language, Cookie, Authorization, X-…)"
+                "stream_headers may not set '{name}' (only Origin, Accept, Accept-Language, Cookie, Authorization, X-…)"
             ));
         }
         if !valid_value(value) {
-            return Err(format!("Giá trị của header '{name}' không hợp lệ"));
+            return Err(format!("Invalid value for header '{name}'"));
         }
     }
     Ok(())

@@ -22,7 +22,7 @@ import { StatsLine, ThumbBadges, VerifiedMark } from "./components/MediaBadges";
 import { planRecBlocks, type RecBlock } from "./homeLayout";
 import { cardThumbnail, detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
 import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./theme";
-import { LANG_KEY, useI18n, type Lang } from "./i18n";
+import { isErrorCode, LANG_KEY, useI18n, type Lang } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
   BrandLogo,
@@ -763,7 +763,7 @@ export default function App() {
       await pluginDownload(url, root, title);
     } catch (e) {
       // A cancel already has its own toast.
-      if (!/hủy tải/i.test(String(e))) showToast(t("app.toastDlError", { title: String(e) }));
+      if (!isErrorCode(e, "download.cancelled")) showToast(t("app.toastDlError", { title: String(e) }));
     }
   };
 

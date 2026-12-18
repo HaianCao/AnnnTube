@@ -74,7 +74,7 @@ const PRELUDE: &str = r#"
     },
     getJson(url, opts) {
       const r = http.get(url, opts);
-      if (r.status < 200 || r.status >= 300) throw new Error("HTTP " + r.status + " khi tải " + url);
+      if (r.status < 200 || r.status >= 300) throw new Error("HTTP " + r.status + " for " + url);
       return JSON.parse(r.body);
     },
   };
@@ -102,7 +102,7 @@ const PRELUDE: &str = r#"
 const INVOKE: &str = r#"
 (async (name, argsJson) => {
   const fn = globalThis[name];
-  if (typeof fn !== "function") throw new Error("Plugin không có hàm " + name + "()");
+  if (typeof fn !== "function") throw new Error("The plugin has no function " + name + "()");
   const out = await fn(...JSON.parse(argsJson));
   return JSON.stringify(out === undefined ? null : out);
 })
@@ -223,12 +223,12 @@ fn check_plugin_url(
     local_network: bool,
 ) -> Result<(), String> {
     if !matches!(url.scheme(), "https" | "http") {
-        return Err("Chỉ hỗ trợ URL http/https".into());
+        return Err("Only http and https URLs are supported".into());
     }
     let host = url.host_str().unwrap_or_default();
     if !host_matches(host, allowed) {
         return Err(format!(
-            "Plugin không được phép truy cập '{host}' (chỉ: {})",
+            "The plugin may not reach '{host}' (only: {})",
             allowed.join(", ")
         ));
     }
@@ -245,7 +245,7 @@ fn check_plugin_url(
 }
 
 fn local_network_refused(host: &str) -> String {
-    format!("Plugin cần quyền 'local_network' để truy cập máy này hoặc mạng nội bộ ('{host}')")
+    format!("The plugin needs the 'local_network' permission to reach this computer or the local network ('{host}')")
 }
 
 /// Resolves names as usual but keeps only internet addresses, so a declared
@@ -316,23 +316,23 @@ fn plugin_http_client(local_network: bool) -> &'static reqwest::blocking::Client
 impl HostEnv {
     fn http(&self, raw: &str) -> Result<String, String> {
         let Some(allowed) = &self.allowed_hosts else {
-            return Err("Plugin chưa khai báo quyền 'network'".into());
+            return Err("The plugin has not declared the 'network' permission".into());
         };
         let req: HttpRequest =
-            serde_json::from_str(raw).map_err(|e| format!("Tham số http không hợp lệ: {e}"))?;
-        let url = reqwest::Url::parse(req.url.trim())
-            .map_err(|_| format!("URL không hợp lệ: {}", req.url))?;
+            serde_json::from_str(raw).map_err(|e| format!("Invalid http options: {e}"))?;
+        let url =
+            reqwest::Url::parse(req.url.trim()).map_err(|_| format!("Invalid URL: {}", req.url))?;
         check_plugin_url(&url, allowed, self.local_network)?;
         {
             let mut n = self.requests.lock().map_err(|e| e.to_string())?;
             *n += 1;
             if *n > MAX_REQUESTS_PER_CALL {
-                return Err("Plugin gửi quá nhiều request trong một lần gọi".into());
+                return Err("The plugin sent too many requests in one call".into());
             }
         }
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err("Hết thời gian chạy plugin".into());
+            return Err("The plugin ran out of time".into());
         }
         let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(15_000).clamp(500, 20_000))
             .min(remaining);
@@ -342,7 +342,7 @@ impl HostEnv {
             "GET" => reqwest::Method::GET,
             "POST" => reqwest::Method::POST,
             "HEAD" => reqwest::Method::HEAD,
-            other => return Err(format!("Phương thức HTTP không hỗ trợ: {other}")),
+            other => return Err(format!("Unsupported HTTP method: {other}")),
         };
         // Redirects are followed here, one hop at a time, so every hop is held
         // to the declared domains. A client that followed them by itself
@@ -379,7 +379,7 @@ impl HostEnv {
             }
             let resp = builder.send().map_err(|e| {
                 // The reason (a refused address, say) is in the error's sources.
-                let mut text = format!("Request thất bại: {e}");
+                let mut text = format!("Request failed: {e}");
                 let mut source = std::error::Error::source(&e);
                 while let Some(cause) = source {
                     text.push_str(&format!(": {cause}"));
@@ -392,7 +392,7 @@ impl HostEnv {
             };
             hops += 1;
             if hops > MAX_REDIRECTS {
-                return Err("Plugin bị chuyển hướng quá nhiều lần".into());
+                return Err("Too many redirects".into());
             }
             check_plugin_url(&next, allowed, self.local_network)?;
             // 303, and 301/302 after a POST, continue as a GET without body
@@ -414,7 +414,7 @@ impl HostEnv {
         let mut bytes = Vec::new();
         resp.take(MAX_RESPONSE_BYTES)
             .read_to_end(&mut bytes)
-            .map_err(|e| format!("Đọc phản hồi thất bại: {e}"))?;
+            .map_err(|e| format!("Reading the response failed: {e}"))?;
         serde_json::to_string(&HttpResponse {
             status,
             url: final_url,
@@ -433,17 +433,17 @@ impl HostEnv {
 
     fn storage_get(&self, key: &str) -> Result<String, String> {
         let Some(path) = &self.storage_path else {
-            return Err("Plugin chưa khai báo quyền 'storage'".into());
+            return Err("The plugin has not declared the 'storage' permission".into());
         };
         Ok(Self::storage_map(path).remove(key).unwrap_or_default())
     }
 
     fn storage_set(&self, key: &str, value: &str) -> Result<(), String> {
         let Some(path) = &self.storage_path else {
-            return Err("Plugin chưa khai báo quyền 'storage'".into());
+            return Err("The plugin has not declared the 'storage' permission".into());
         };
         if key.is_empty() || key.len() > 128 {
-            return Err("Khoá storage phải dài 1–128 ký tự".into());
+            return Err("A storage key must be 1–128 characters".into());
         }
         let mut map = Self::storage_map(path);
         if value.is_empty() {
@@ -453,9 +453,9 @@ impl HostEnv {
         }
         let json = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
         if json.len() > MAX_STORAGE_BYTES {
-            return Err("Vượt quá dung lượng storage cho phép (256 KB)".into());
+            return Err("Storage is over its 256 KB limit".into());
         }
-        std::fs::write(path, json).map_err(|e| format!("Không ghi được storage: {e}"))
+        std::fs::write(path, json).map_err(|e| format!("Could not write storage: {e}"))
     }
 }
 
@@ -468,7 +468,7 @@ fn js_error(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     if let Some(ex) = value.as_exception() {
         let msg = ex.message().unwrap_or_default();
         return if msg.is_empty() {
-            "Lỗi không rõ trong plugin".into()
+            err!("plugin.unknownError")
         } else {
             msg
         };
@@ -478,13 +478,13 @@ fn js_error(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
     }
     if value.is_null() || value.is_undefined() {
         // An uncatchable interrupt from the deadline handler surfaces this way.
-        return "Plugin chạy quá thời gian cho phép".into();
+        return err!("plugin.timeout");
     }
     ctx.json_stringify(value)
         .ok()
         .flatten()
         .and_then(|s| s.to_string().ok())
-        .unwrap_or_else(|| "Lỗi không rõ trong plugin".into())
+        .unwrap_or_else(|| err!("plugin.unknownError"))
 }
 
 fn install_host<'js>(ctx: &Ctx<'js>, env: Arc<HostEnv>) -> rquickjs::Result<()> {
@@ -578,7 +578,7 @@ impl JsScript {
             install_host(&ctx, env).map_err(|e| js_error(&ctx, e))?;
             ctx.eval::<(), _>(PRELUDE).map_err(|e| js_error(&ctx, e))?;
             ctx.eval::<(), _>(self.source.as_bytes().to_vec())
-                .map_err(|e| format!("Lỗi khi nạp plugin: {}", js_error(&ctx, e)))?;
+                .map_err(|e| err!("plugin.load", e = js_error(&ctx, e)))?;
             f(&ctx)
         })
     }
@@ -605,12 +605,12 @@ impl JsScript {
                 .map_err(|e| js_error(ctx, e))?;
             promise.finish::<String>().map_err(|e| match e {
                 rquickjs::Error::WouldBlock => {
-                    format!("{name}() trả về Promise không bao giờ hoàn thành")
+                    format!("{name}() returned a Promise that never settles")
                 }
                 other => js_error(ctx, other),
             })
         })?;
-        serde_json::from_str(&raw).map_err(|e| format!("{name}() trả về dữ liệu không hợp lệ: {e}"))
+        serde_json::from_str(&raw).map_err(|e| format!("{name}() returned invalid data: {e}"))
     }
 }
 
@@ -860,7 +860,7 @@ impl JsSourcePlugin {
         let raw: Vec<serde_json::Value> = match value {
             serde_json::Value::Array(a) => a,
             serde_json::Value::Null => Vec::new(),
-            _ => return Err("Plugin phải trả về một mảng kết quả".into()),
+            _ => return Err("The plugin must return an array of results".into()),
         };
         let short_only = self.short_only();
         let markers = super::registry::short_markers(&self.manifest);
@@ -1054,10 +1054,7 @@ impl SourcePlugin for JsSourcePlugin {
         offset: u32,
     ) -> Result<super::RemoteCollection, String> {
         if !self.exports().collection {
-            return Err(format!(
-                "{} chưa mở được kênh hoặc playlist",
-                self.manifest.name
-            ));
+            return Err(err!("collections.unsupported", source = self.manifest.name));
         }
         let out = self.script.call(
             "collection",
@@ -1122,9 +1119,9 @@ impl SourcePlugin for JsSourcePlugin {
             .script
             .call("resolve", serde_json::json!([url]), RESOLVE_TIMEOUT)?;
         let s: JsStream = serde_json::from_value(out)
-            .map_err(|e| format!("resolve() phải trả về {{ streamUrl, ... }}: {e}"))?;
+            .map_err(|e| format!("resolve() must return {{ streamUrl, ... }}: {e}"))?;
         if !is_http_url(&s.stream_url) {
-            return Err("resolve() trả về streamUrl không hợp lệ".into());
+            return Err("resolve() returned an invalid streamUrl".into());
         }
         Ok(RemoteStreamInfo {
             plugin_id: self.manifest.id.clone(),
@@ -1199,20 +1196,21 @@ pub fn verify_script(
     expected_sha256: Option<&str>,
 ) -> Result<String, String> {
     if bytes.len() > MAX_SCRIPT_BYTES {
-        return Err("Mã plugin vượt quá 2 MB".into());
+        return Err(err!("plugin.tooBig"));
     }
     if let Some(expected) = expected_sha256 {
         let actual = sha256_hex(bytes);
         if !actual.eq_ignore_ascii_case(expected.trim()) {
-            return Err("Mã plugin không khớp mã băm SHA-256 trong Registry".into());
+            return Err(err!("plugin.hashMismatch"));
         }
     }
-    let source = String::from_utf8(bytes.to_vec()).map_err(|_| "Mã plugin phải là UTF-8")?;
+    let source =
+        String::from_utf8(bytes.to_vec()).map_err(|_| "The plugin script must be UTF-8")?;
     let script = JsScript::from_manifest(m, source.clone(), std::env::temp_dir());
     let ex = script.exports()?;
     if !ex.search && !ex.recommend && !ex.resolve && !ex.related && !ex.collection {
         return Err(
-            "Plugin phải định nghĩa ít nhất một hàm search(), recommend() hoặc resolve()".into(),
+            "The plugin must define at least one of search(), recommend() or resolve()".into(),
         );
     }
     Ok(source)
@@ -1391,7 +1389,7 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("resolve"), "{err}");
         let err = script("function (", &[]).exports().unwrap_err();
-        assert!(err.contains("nạp plugin"), "{err}");
+        assert!(err.contains("plugin.load"), "{err}");
     }
 
     #[test]
@@ -1707,7 +1705,7 @@ mod tests {
         assert!(verify_script(&m, src, Some(&good)).is_ok());
         assert!(verify_script(&m, src, Some(&"0".repeat(64)))
             .unwrap_err()
-            .contains("SHA-256"));
+            .contains("plugin.hashMismatch"));
         assert!(verify_script(&m, b"const x = 1;", None).is_err());
     }
 
