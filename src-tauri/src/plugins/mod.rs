@@ -412,19 +412,24 @@ pub struct ResolvePolicy {
     pub retry_args: Vec<String>,
 }
 
+/// The host of an http(s) link, lower-case and without brackets for IPv6
+/// (`[::1]` gives `::1`). A link with a backslash or white space gives none:
+/// parsers disagree on where such a host ends (`https://a.com\@b.com` is
+/// `a.com` to a browser and `b.com` to others), so it is not routed anywhere.
 fn extract_url_host(url: &str) -> Option<String> {
     let trimmed = url.trim();
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))?;
-    let authority = rest.split(&['/', '?', '#'][..]).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    let host = host_port.split(':').next().unwrap_or("").to_lowercase();
-    if host.is_empty() {
-        None
-    } else {
-        Some(host)
+    if trimmed.contains(|c: char| c == '\\' || c.is_whitespace()) {
+        return None;
     }
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 /// Common adapter contract every source plugin must implement.
@@ -3448,6 +3453,42 @@ mod tests {
             pick_seed_queries(&[], topics, 0, 42),
             pick_seed_queries(&[], topics, 0, 43)
         );
+    }
+
+    #[test]
+    fn link_hosts_are_read_like_a_browser_would() {
+        let host = |u: &str| extract_url_host(u);
+        assert_eq!(
+            host("https://www.YouTube.com/watch?v=1").as_deref(),
+            Some("www.youtube.com")
+        );
+        assert_eq!(host("http://[::1]:8080/x").as_deref(), Some("::1"));
+        assert_eq!(
+            host("https://[2001:db8::1]/").as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(
+            host("https://user:pw@evil.com/").as_deref(),
+            Some("evil.com")
+        );
+        assert_eq!(
+            host("https://youtube.com@evil.com/").as_deref(),
+            Some("evil.com")
+        );
+        assert_eq!(
+            host("https://example.com:443/").as_deref(),
+            Some("example.com")
+        );
+        for bad in [
+            "https://evil.com\\@youtube.com/",
+            "https://evil.com /youtube.com",
+            "ftp://youtube.com/",
+            "javascript:alert(1)",
+            "youtube.com/watch",
+            "",
+        ] {
+            assert_eq!(host(bad), None, "{bad}");
+        }
     }
 
     #[test]
