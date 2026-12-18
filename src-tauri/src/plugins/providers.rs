@@ -117,10 +117,10 @@ pub fn ytdlp_list(
         &start.to_string(),
         "--playlist-end",
         &end.to_string(),
-        "--",
-        target,
     ]);
     apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+    // Options go before this: everything after it is read as a link.
+    cmd.args(["--", target]);
     let out = {
         // Waits before the process starts, so the wait does not use up its timeout.
         let _slot = SearchSlot::acquire();
