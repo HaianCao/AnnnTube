@@ -9,7 +9,6 @@ import type {
   JobItem,
   MarketplaceItem,
   PluginInfo,
-  PluginManifest,
   RemoteMediaMeta,
   RemoteStreamInfo,
   RemoteVideoItem,
@@ -119,8 +118,9 @@ export const setPluginEnabled = (id: string, enabled: boolean) =>
   invoke("set_plugin_enabled", { id, enabled });
 export const fetchMarketplaceExtensions = () =>
   invoke<MarketplaceItem[]>("fetch_marketplace_extensions");
-export const installMarketplaceExtension = (manifest: PluginManifest) =>
-  invoke("install_marketplace_extension", { manifest });
+/** Installs the extension the configured registry lists under `id`. */
+export const installMarketplaceExtension = (id: string) =>
+  invoke("install_marketplace_extension", { id });
 export const uninstallMarketplaceExtension = (id: string) =>
   invoke("uninstall_marketplace_extension", { id });
 export const getEngineStatus = () => invoke<EngineStatus>("plugin_engine_status");

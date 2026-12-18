@@ -1433,12 +1433,25 @@ pub async fn fetch_marketplace_extensions(
     .map_err(|e| e.to_string())?
 }
 
+/// Installs (or updates) the extension `id` as the configured registry lists
+/// it and turns it on. Only the id comes from the page: the manifest, and so
+/// the script's address and checksum, are read from the registry here, so a
+/// page cannot have the app install a script of its choosing.
 #[tauri::command]
 pub async fn install_marketplace_extension(
     app: AppHandle,
     db: State<'_, DbState>,
-    manifest: registry::PluginManifest,
+    id: String,
 ) -> Result<(), String> {
+    let reg_url = registry_url(&db)?;
+    let catalog =
+        tauri::async_runtime::spawn_blocking(move || registry::fetch_remote_registry(&reg_url))
+            .await
+            .map_err(|e| e.to_string())??;
+    let manifest = catalog
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("Registry không có extension \"{id}\""))?;
     let manifest = install_manifest(&app, manifest).await?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let key = format!("plugin.{}.enabled", manifest.id);

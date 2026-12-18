@@ -208,21 +208,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
       if (isSource && !item.main_url) {
         await ensureEngineForSource();
       }
-      const {
-        installed: _installed,
-        installed_version: _iv,
-        has_update: _hu,
-        update_needs_review: _review,
-        compatible: _c,
-        ...manifest
-      } = item;
-      await installMarketplaceExtension({
-        ...manifest,
-        schema_version: item.schema_version ?? 1,
-        min_app_version: item.min_app_version ?? "0.1.0",
-        license: item.license ?? "GPL-3.0",
-        kind: item.kind ?? "source",
-      });
+      await installMarketplaceExtension(item.id);
       if (isSource && item.main_url) {
         const info = (await listPlugins()).find((p) => p.id === item.id);
         if (info?.needs_engine) await ensureEngineForSource();
