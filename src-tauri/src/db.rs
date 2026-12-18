@@ -323,6 +323,10 @@ pub fn set_setting(
     value: String,
     db: State<'_, DbState>,
 ) -> Result<(), String> {
+    // Changed only through `set_registry_url`, which asks the user first.
+    if key == crate::plugins::REGISTRY_URL_KEY {
+        return Err("Đổi Registry URL trong Cài đặt".into());
+    }
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         conn.execute(
