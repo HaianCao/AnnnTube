@@ -121,6 +121,11 @@ export const fetchMarketplaceExtensions = () =>
 /** Installs the extension the configured registry lists under `id`. */
 export const installMarketplaceExtension = (id: string) =>
   invoke("install_marketplace_extension", { id });
+/**
+ * Points the extension list at another registry ("" for the default). The app
+ * asks the user in a system dialog first; resolves to whether they agreed.
+ */
+export const setRegistryUrl = (url: string) => invoke<boolean>("set_registry_url", { url });
 export const uninstallMarketplaceExtension = (id: string) =>
   invoke("uninstall_marketplace_extension", { id });
 export const getEngineStatus = () => invoke<EngineStatus>("plugin_engine_status");

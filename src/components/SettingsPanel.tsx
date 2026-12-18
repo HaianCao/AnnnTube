@@ -9,6 +9,7 @@ import {
   getSetting,
   getStorageStats,
   setPref,
+  setRegistryUrl as saveRegistryUrl,
   updateYtdlpEngine,
 } from "../api";
 import { THEMES, type ThemeId } from "../theme";
@@ -65,13 +66,32 @@ export default function SettingsPanel({
   const [showFiles, setShowFiles] = useState(false);
   const [cookiesBrowser, setCookiesBrowser] = useState("none");
   const [registryUrl, setRegistryUrl] = useState("");
+  // The registry in use: what the field goes back to when a change is declined.
+  const [savedRegistryUrl, setSavedRegistryUrl] = useState("");
   const [searchLimit, setSearchLimit] = useState("");
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [updatingEngine, setUpdatingEngine] = useState(false);
 
+  function commitRegistryUrl() {
+    const next = registryUrl.trim();
+    if (next === savedRegistryUrl.trim()) return;
+    void saveRegistryUrl(next)
+      .then((agreed) => {
+        const kept = agreed ? next : savedRegistryUrl;
+        setSavedRegistryUrl(kept);
+        setRegistryUrl(kept);
+      })
+      .catch(() => setRegistryUrl(savedRegistryUrl));
+  }
+
   useEffect(() => {
     void getSetting(COOKIES_KEY).then((v) => setCookiesBrowser(v || "none")).catch(() => undefined);
-    void getSetting(REGISTRY_KEY).then((v) => setRegistryUrl(v || "")).catch(() => undefined);
+    void getSetting(REGISTRY_KEY)
+      .then((v) => {
+        setRegistryUrl(v || "");
+        setSavedRegistryUrl(v || "");
+      })
+      .catch(() => undefined);
     void getSetting(SEARCH_LIMIT_KEY)
       .then((v) => setSearchLimit(["2", "3", "4"].includes(v.trim()) ? v.trim() : ""))
       .catch(() => undefined);
@@ -454,10 +474,12 @@ export default function SettingsPanel({
             style={{ width: 280, maxWidth: "100%" }}
             placeholder={t("ext.registryPlaceholder")}
             value={registryUrl}
-            onChange={(e) => {
-              const v = e.target.value;
-              setRegistryUrl(v);
-              setPref(REGISTRY_KEY, v);
+            onChange={(e) => setRegistryUrl(e.target.value)}
+            // Saved when the field is left, not per keystroke: the app asks the
+            // user in a system dialog before using another registry.
+            onBlur={commitRegistryUrl}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
             }}
           />
         </div>

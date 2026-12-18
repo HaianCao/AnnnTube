@@ -79,6 +79,7 @@ pub fn run() {
             plugins::set_plugin_enabled,
             plugins::fetch_marketplace_extensions,
             plugins::install_marketplace_extension,
+            plugins::set_registry_url,
             plugins::auto_update_extensions,
             plugins::uninstall_marketplace_extension,
             plugins::plugin_engine_status,

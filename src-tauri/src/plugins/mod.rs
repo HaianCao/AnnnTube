@@ -1387,14 +1387,102 @@ fn registry_url(db: &DbState) -> Result<String, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     Ok(conn
         .query_row(
-            "SELECT value FROM settings WHERE key='plugin.registry_url'",
-            [],
+            "SELECT value FROM settings WHERE key=?1",
+            params![REGISTRY_URL_KEY],
             |r| r.get::<_, String>(0),
         )
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| registry::DEFAULT_REGISTRY_URL.to_string()))
+}
+
+/// Settings key of the registry the extension list and installs come from.
+pub const REGISTRY_URL_KEY: &str = "plugin.registry_url";
+
+/// Points the extension list at another registry (an empty `url` goes back to
+/// the default). A registry decides which scripts get installed, so a change
+/// away from the default is shown to the user in a system dialog, which a
+/// script in the page cannot answer. Returns whether the change was made.
+#[tauri::command]
+pub async fn set_registry_url(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    url: String,
+) -> Result<bool, String> {
+    let url = url.trim().to_string();
+    if url == registry_url(&db)? {
+        return Ok(true);
+    }
+    if !url.is_empty() && url != registry::DEFAULT_REGISTRY_URL {
+        let vietnamese = ui_language(&db).as_deref() == Some("vi");
+        let (title, body, ok, cancel) = if vietnamese {
+            (
+                "Đổi nguồn extension",
+                format!(
+                    "Extension sẽ được tải và cài từ:\n\n{url}\n\nChỉ đồng ý nếu chính bạn vừa nhập địa chỉ này và tin nguồn đó: extension từ đây được chạy trong app."
+                ),
+                "Dùng nguồn này",
+                "Hủy",
+            )
+        } else {
+            (
+                "Change extension source",
+                format!(
+                    "Extensions will be downloaded and installed from:\n\n{url}\n\nOnly agree if you typed this address yourself and trust it: extensions from it run inside the app."
+                ),
+                "Use this source",
+                "Cancel",
+            )
+        };
+        let handle = app.clone();
+        let agreed = tauri::async_runtime::spawn_blocking(move || {
+            use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+            let mut dialog = handle
+                .dialog()
+                .message(body)
+                .title(title)
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom(
+                    ok.into(),
+                    cancel.into(),
+                ));
+            if let Some(window) = handle.get_webview_window("main") {
+                dialog = dialog.parent(&window);
+            }
+            dialog.blocking_show()
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if !agreed {
+            return Ok(false);
+        }
+    }
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    if url.is_empty() {
+        conn.execute(
+            "DELETE FROM settings WHERE key=?1",
+            params![REGISTRY_URL_KEY],
+        )
+    } else {
+        conn.execute(
+            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2",
+            params![REGISTRY_URL_KEY, url],
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// The language the user picked for the app ("vi", "en", or a language pack's code).
+fn ui_language(db: &DbState) -> Option<String> {
+    let conn = db.0.lock().ok()?;
+    conn.query_row(
+        "SELECT value FROM settings WHERE key='annntube_lang'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
 }
 
 #[tauri::command]
