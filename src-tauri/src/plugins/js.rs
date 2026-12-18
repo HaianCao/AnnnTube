@@ -36,7 +36,11 @@ use std::time::{Duration, Instant};
 
 pub const PERM_NETWORK: &str = "network";
 pub const PERM_STORAGE: &str = "storage";
-pub const KNOWN_PERMISSIONS: &[&str] = &[PERM_NETWORK, PERM_STORAGE];
+/// Lets `network` reach this machine and the local network (a home media
+/// server, say). Without it a request to an address written as such is
+/// refused.
+pub const PERM_LOCAL_NETWORK: &str = "local_network";
+pub const KNOWN_PERMISSIONS: &[&str] = &[PERM_NETWORK, PERM_STORAGE, PERM_LOCAL_NETWORK];
 
 const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const STACK_LIMIT: usize = 1024 * 1024;
@@ -131,6 +135,8 @@ struct HostEnv {
     allowed_hosts: Option<Vec<String>>,
     /// `None` when the plugin lacks the `storage` permission.
     storage_path: Option<PathBuf>,
+    /// The plugin has `local_network`: private and loopback addresses are allowed.
+    local_network: bool,
     deadline: Instant,
     requests: Mutex<u32>,
 }
@@ -167,8 +173,50 @@ pub fn host_matches(host: &str, domains: &[String]) -> bool {
 /// Redirect hops a plugin request may take.
 const MAX_REDIRECTS: u32 = 5;
 
-/// A plugin may only reach http(s) URLs on the domains its manifest declares.
-fn check_plugin_url(url: &reqwest::Url, allowed: &[String]) -> Result<(), String> {
+/// Whether `ip` is an address on the internet, as opposed to this machine,
+/// the local network, or a reserved range (cloud metadata at 169.254.169.254
+/// included).
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || a == 0
+                // Shared address space (carrier-grade NAT), 100.64.0.0/10.
+                || (a == 100 && (b & 0xc0) == 64)
+                // Reserved for future use, 240.0.0.0/4.
+                || a >= 240)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique local, fc00::/7.
+                || (first & 0xfe00) == 0xfc00
+                // Link-local, fe80::/10.
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// A plugin may only reach http(s) URLs on the domains its manifest declares,
+/// and, unless it has `local_network`, only addresses on the internet.
+fn check_plugin_url(
+    url: &reqwest::Url,
+    allowed: &[String],
+    local_network: bool,
+) -> Result<(), String> {
     if !matches!(url.scheme(), "https" | "http") {
         return Err("Chỉ hỗ trợ URL http/https".into());
     }
@@ -179,7 +227,20 @@ fn check_plugin_url(url: &reqwest::Url, allowed: &[String]) -> Result<(), String
             allowed.join(", ")
         ));
     }
+    // An IPv6 address comes in brackets, "[::1]".
+    let literal = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .ok();
+    if !local_network && literal.is_some_and(|ip| !is_public_ip(ip)) {
+        return Err(local_network_refused(host));
+    }
     Ok(())
+}
+
+fn local_network_refused(host: &str) -> String {
+    format!("Plugin cần quyền 'local_network' để truy cập máy này hoặc mạng nội bộ ('{host}')")
 }
 
 /// Where a redirect response points, resolved against the request URL.
@@ -217,7 +278,7 @@ impl HostEnv {
             serde_json::from_str(raw).map_err(|e| format!("Tham số http không hợp lệ: {e}"))?;
         let url = reqwest::Url::parse(req.url.trim())
             .map_err(|_| format!("URL không hợp lệ: {}", req.url))?;
-        check_plugin_url(&url, allowed)?;
+        check_plugin_url(&url, allowed, self.local_network)?;
         {
             let mut n = self.requests.lock().map_err(|e| e.to_string())?;
             *n += 1;
@@ -289,7 +350,7 @@ impl HostEnv {
             if hops > MAX_REDIRECTS {
                 return Err("Plugin bị chuyển hướng quá nhiều lần".into());
             }
-            check_plugin_url(&next, allowed)?;
+            check_plugin_url(&next, allowed, self.local_network)?;
             // 303, and 301/302 after a POST, continue as a GET without body
             // (as browsers do); 307/308 repeat the request as it was.
             let code = resp.status().as_u16();
@@ -431,6 +492,7 @@ pub struct JsScript {
     pub source: Arc<str>,
     pub allowed_hosts: Option<Vec<String>>,
     pub storage_path: Option<PathBuf>,
+    pub local_network: bool,
 }
 
 impl JsScript {
@@ -444,6 +506,7 @@ impl JsScript {
             source: source.into(),
             allowed_hosts: network.then_some(hosts),
             storage_path: storage.then_some(storage_path),
+            local_network: m.permissions.iter().any(|p| p == PERM_LOCAL_NETWORK),
         }
     }
 
@@ -463,6 +526,7 @@ impl JsScript {
             plugin_id: self.plugin_id.clone(),
             allowed_hosts: self.allowed_hosts.clone(),
             storage_path: self.storage_path.clone(),
+            local_network: self.local_network,
             deadline,
             requests: Mutex::new(0),
         });
@@ -1141,6 +1205,8 @@ mod tests {
             plugin_id: "demo".into(),
             allowed_hosts: Some(hosts.iter().map(|h| h.to_string()).collect()),
             storage_path: None,
+            // The test server is on this machine.
+            local_network: true,
             deadline: Instant::now() + Duration::from_secs(10),
             requests: Mutex::new(0),
         };
@@ -1181,6 +1247,41 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("annn_js_{}", crate::utils::now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         JsScript::from_manifest(&manifest(perms), src.into(), dir.join("demo.storage.json"))
+    }
+
+    #[test]
+    fn only_internet_addresses_without_local_network() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        for private in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.10",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+        ] {
+            assert!(!is_public_ip(ip(private)), "{private}");
+        }
+        for public in ["1.1.1.1", "142.250.0.1", "2606:4700::1111"] {
+            assert!(is_public_ip(ip(public)), "{public}");
+        }
+
+        let url = |u: &str| reqwest::Url::parse(u).unwrap();
+        let allowed = [
+            "127.0.0.1".to_string(),
+            "[::1]".to_string(),
+            "example.com".to_string(),
+        ];
+        let err = check_plugin_url(&url("http://127.0.0.1:8096/"), &allowed, false).unwrap_err();
+        assert!(err.contains("local_network"), "{err}");
+        assert!(check_plugin_url(&url("http://[::1]/"), &allowed, false).is_err());
+        assert!(check_plugin_url(&url("http://127.0.0.1:8096/"), &allowed, true).is_ok());
+        assert!(check_plugin_url(&url("https://example.com/"), &allowed, false).is_ok());
     }
 
     #[test]
@@ -1308,7 +1409,7 @@ mod tests {
             )
             .unwrap();
         });
-        let mut m = manifest(&[PERM_NETWORK]);
+        let mut m = manifest(&[PERM_NETWORK, PERM_LOCAL_NETWORK]);
         m.hosts = vec!["127.0.0.1".into()];
         let s = JsScript::from_manifest(
             &m,
