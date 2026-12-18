@@ -65,6 +65,18 @@ const CUSTOM_THEME_KEY = "annntube_custom_theme_vars";
 const CUSTOM_SCHEME_KEY = "annntube_custom_theme_scheme";
 const appliedCustomKeys = new Set<string>();
 
+/** Whether a theme value is safe to apply: no way to load anything (url(),
+ * image-set()) and no backslash escape that could spell one. Mirrors the
+ * check the app makes when an extension is installed. */
+export function isSafeThemeValue(v: string): boolean {
+  if (!v || v.length > 64 || /[;{}<>\\]/.test(v)) return false;
+  return !/(url|image|image-set|cross-fade|element|src)\s*\(/i.test(v);
+}
+
+function isSafeThemeVar(k: string, v: unknown): v is string {
+  return /^--[a-z0-9-]{2,32}$/.test(k) && typeof v === "string" && isSafeThemeValue(v);
+}
+
 export function clearCustomThemeVars(): void {
   for (const k of appliedCustomKeys) {
     document.documentElement.style.removeProperty(k);
@@ -87,7 +99,7 @@ export function applyCustomThemeVars(
     try { localStorage.setItem(CUSTOM_SCHEME_KEY, colorScheme); } catch { /* ignore */ }
   }
   for (const [k, v] of Object.entries(vars)) {
-    if (!k.startsWith("--")) continue;
+    if (!isSafeThemeVar(k, v)) continue;
     document.documentElement.style.setProperty(k, v);
     appliedCustomKeys.add(k);
   }
@@ -105,7 +117,7 @@ export function restoreCustomThemeVars(): void {
     const parsed = JSON.parse(raw) as Record<string, string>;
     if (parsed && typeof parsed === "object") {
       for (const [k, v] of Object.entries(parsed)) {
-        if (k.startsWith("--") && typeof v === "string") {
+        if (isSafeThemeVar(k, v)) {
           document.documentElement.style.setProperty(k, v);
           appliedCustomKeys.add(k);
         }

@@ -207,6 +207,36 @@ pub const ALLOWED_RETRY_ARGS: &[&str] = &[
 
 const MAX_RESOLVE_ATTEMPTS: u32 = 5;
 
+/// Whether a theme value can only change how things look: no function that
+/// loads something (`url()`, `image-set()`, …) and no backslash escape that
+/// could spell one, since the app may fetch images from any https host.
+pub(crate) fn is_safe_theme_value(v: &str) -> bool {
+    if v.is_empty()
+        || v.len() > 64
+        || v.chars()
+            .any(|c| matches!(c, ';' | '{' | '}' | '<' | '>' | '\\'))
+    {
+        return false;
+    }
+    let lower = v.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(i) = rest.find('(') {
+        let name = rest[..i].trim_end();
+        let name = name
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .next()
+            .unwrap_or("");
+        if ["url", "image", "image-set", "cross-fade", "element", "src"]
+            .iter()
+            .any(|f| name == *f || name.ends_with(&format!("-{f}")))
+        {
+            return false;
+        }
+        rest = &rest[i + 1..];
+    }
+    true
+}
+
 /// Checks `ytdlp.locale_extractor_args`: one `extractor:key=value` setting
 /// that uses `{lang}` or `{region}`, and nothing yt-dlp could read as another
 /// option or a file.
@@ -668,10 +698,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
             {
                 return Err(format!("Biến CSS không hợp lệ: '{k}'"));
             }
-            if v.is_empty()
-                || v.len() > 64
-                || v.chars().any(|c| matches!(c, ';' | '{' | '}' | '<' | '>'))
-            {
+            if !is_safe_theme_value(v) {
                 return Err(format!("Giá trị biến CSS không hợp lệ cho '{k}'"));
             }
         }

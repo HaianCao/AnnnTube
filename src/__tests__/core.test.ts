@@ -382,3 +382,15 @@ describe("Shorts by length", () => {
     setSourceNames([]);
   });
 });
+
+describe("theme values", () => {
+  it("keep colours and gradients but nothing that loads", async () => {
+    const { isSafeThemeValue } = await import("../theme");
+    for (const ok of ["#1a1a2e", "rgba(0, 0, 0, 0.5)", "linear-gradient(90deg, #000, var(--accent))", "'Inter', sans-serif"]) {
+      expect(isSafeThemeValue(ok), ok).toBe(true);
+    }
+    for (const bad of ["url(https://evil.com/x.png)", "URL (x)", "-webkit-image-set(url(a) 1x)", "\\75 rl(x)", "red; x: y", ""]) {
+      expect(isSafeThemeValue(bad), bad).toBe(false);
+    }
+  });
+});

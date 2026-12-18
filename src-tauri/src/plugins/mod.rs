@@ -3456,6 +3456,32 @@ mod tests {
     }
 
     #[test]
+    fn theme_values_cannot_load_anything() {
+        use super::registry::is_safe_theme_value;
+        for ok in [
+            "#1a1a2e",
+            "rgba(0, 0, 0, 0.5)",
+            "linear-gradient(90deg, #000, var(--accent))",
+            "'Inter', sans-serif",
+            "color-mix(in srgb, red 40%, blue)",
+        ] {
+            assert!(is_safe_theme_value(ok), "{ok}");
+        }
+        for bad in [
+            "url(https://evil.com/x.png)",
+            "URL (https://evil.com/x.png)",
+            "image-set('https://evil.com/a.png' 1x)",
+            "-webkit-image-set(url(a) 1x)",
+            "linear-gradient(red, blue), url(x)",
+            "\\75 rl(https://evil.com)",
+            "red; background: red",
+            "",
+        ] {
+            assert!(!is_safe_theme_value(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn link_hosts_are_read_like_a_browser_would() {
         let host = |u: &str| extract_url_host(u);
         assert_eq!(
