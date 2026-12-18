@@ -30,6 +30,13 @@ pub fn run() {
             ) {
                 plugins::providers::set_search_limit(&v);
             }
+            if let Ok(v) = conn.query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                [plugins::UI_LANG_KEY],
+                |r| r.get::<_, String>(0),
+            ) {
+                plugins::set_ui_language(&v);
+            }
             app.manage(db::DbState(Mutex::new(conn)));
             compress::reconcile_jobs(app.handle());
             Ok(())

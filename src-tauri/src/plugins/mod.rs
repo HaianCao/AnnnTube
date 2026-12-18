@@ -367,6 +367,40 @@ pub struct PluginContext<'a> {
     pub extra_args: Vec<String>,
     /// What a search or recommendation is for.
     pub want: WantKind,
+    /// The user's language and region, for sources that tailor results to
+    /// them (see `current_locale`).
+    pub locale: crate::platform::Locale,
+}
+
+/// Settings key of the language the user picked for the app.
+pub const UI_LANG_KEY: &str = "annntube_lang";
+
+static UI_LANG: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// Remembers the language the user picked for the app ("" for none), read
+/// at start-up and whenever it is changed.
+pub fn set_ui_language(lang: &str) {
+    if let Ok(mut l) = UI_LANG.write() {
+        *l = lang.trim().to_string();
+    }
+}
+
+/// The user's language and region: the language they picked for the app,
+/// else the system's, else English; the region is always the system's.
+pub fn current_locale() -> crate::platform::Locale {
+    let system = crate::platform::system_locale();
+    let picked = UI_LANG
+        .read()
+        .map(|l| crate::platform::Locale::parse(&l).lang)
+        .unwrap_or_default();
+    let lang = [picked, system.lang.clone()]
+        .into_iter()
+        .find(|l| !l.is_empty())
+        .unwrap_or_else(|| "en".into());
+    crate::platform::Locale {
+        lang,
+        region: system.region.clone(),
+    }
 }
 
 /// How a source wants a link resolved again when the site refuses it.
@@ -1415,7 +1449,7 @@ pub async fn set_registry_url(
         return Ok(true);
     }
     if !url.is_empty() && url != registry::DEFAULT_REGISTRY_URL {
-        let vietnamese = ui_language(&db).as_deref() == Some("vi");
+        let vietnamese = current_locale().lang == "vi";
         let (title, body, ok, cancel) = if vietnamese {
             (
                 "Đổi nguồn extension",
@@ -1472,17 +1506,6 @@ pub async fn set_registry_url(
     }
     .map_err(|e| e.to_string())?;
     Ok(true)
-}
-
-/// The language the user picked for the app ("vi", "en", or a language pack's code).
-fn ui_language(db: &DbState) -> Option<String> {
-    let conn = db.0.lock().ok()?;
-    conn.query_row(
-        "SELECT value FROM settings WHERE key='annntube_lang'",
-        [],
-        |r| r.get::<_, String>(0),
-    )
-    .ok()
 }
 
 #[tauri::command]
@@ -1929,6 +1952,7 @@ pub async fn plugin_search(
                     cookies_browser: src.cookies.clone(),
                     extra_args: Vec::new(),
                     want: WantKind::Any,
+                    locale: current_locale(),
                 };
                 handles.push(s.spawn(move || adapter.search(&ctx, q_ref, count, start_offset)));
                 if shorts {
@@ -1938,6 +1962,7 @@ pub async fn plugin_search(
                         cookies_browser: src.cookies.clone(),
                         extra_args: Vec::new(),
                         want: WantKind::Short,
+                        locale: current_locale(),
                     };
                     handles.push(s.spawn(move || adapter.search(&sctx, q_ref, 10, shorts_offset)));
                 }
@@ -2044,6 +2069,7 @@ pub async fn plugin_recommendations(
                         cookies_browser: src.cookies.clone(),
                         extra_args: Vec::new(),
                         want,
+                        locale: current_locale(),
                     };
                     handles.push(s.spawn(move || adapter.recommend(&ctx, seeds, limit, off)));
                 }
@@ -2171,7 +2197,7 @@ fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec<String>, S
                 Some(rows.flatten().collect())
             })
             .unwrap_or_default();
-    let topics = explore_topics(ui_language(db).as_deref());
+    let topics = explore_topics(Some(&current_locale().lang));
     pick_seed_queries(&history_topics(&titles), topics, page_idx, seed)
 }
 
@@ -2418,6 +2444,7 @@ pub async fn plugin_resolve(
             cookies_browser: cookies,
             extra_args: Vec::new(),
             want: WantKind::Any,
+            locale: current_locale(),
         };
         let mut attempt = 1;
         loop {
@@ -2525,6 +2552,7 @@ pub async fn plugin_download(
             cookies_browser: cookies,
             extra_args: Vec::new(),
             want: WantKind::Any,
+            locale: current_locale(),
         };
         adapter.download(&ctx, &url, Path::new(&dest_dir), title.as_deref())
     })
@@ -2575,6 +2603,7 @@ pub async fn plugin_related(
             cookies_browser: cookies,
             extra_args: Vec::new(),
             want: WantKind::Any,
+            locale: current_locale(),
         };
         let items = adapter.related(&ctx, &url, &title, limit)?;
         Ok(without_page(&url, items))
@@ -2649,6 +2678,7 @@ pub async fn plugin_collection(
             cookies_browser: cookies,
             extra_args: Vec::new(),
             want: WantKind::Any,
+            locale: current_locale(),
         };
         let mut c = adapter.collection(&ctx, &url, kind, limit, offset)?;
         c.items = without_page(&url, std::mem::take(&mut c.items));
@@ -2720,6 +2750,7 @@ pub async fn plugin_search_collections(
                         cookies_browser: src.cookies.clone(),
                         extra_args: Vec::new(),
                         want: WantKind::Any,
+                        locale: current_locale(),
                     };
                     let adapter = &src.adapter;
                     handles.push(s.spawn(move || {
@@ -3291,6 +3322,21 @@ mod tests {
             pick_seed_queries(&[], topics, 0, 42),
             pick_seed_queries(&[], topics, 0, 43)
         );
+    }
+
+    #[test]
+    fn the_picked_language_comes_before_the_systems() {
+        let system = crate::platform::system_locale().clone();
+        set_ui_language("vi");
+        assert_eq!(current_locale().lang, "vi");
+        assert_eq!(current_locale().region, system.region);
+        set_ui_language("");
+        let fallback = if system.lang.is_empty() {
+            "en"
+        } else {
+            &system.lang
+        };
+        assert_eq!(current_locale().lang, fallback);
     }
 
     #[test]

@@ -143,6 +143,94 @@ pub struct Capabilities {
     pub window_controls: bool,
 }
 
+/// A language and a region, e.g. `vi` and `VN`. Either may be empty when unknown.
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Locale {
+    /// Lower-case ISO 639 code: `vi`, `en`, `ja`.
+    pub lang: String,
+    /// Upper-case ISO 3166 code: `VN`, `US`.
+    pub region: String,
+}
+
+impl Locale {
+    /// Reads a locale tag such as `vi-VN`, `en_US.UTF-8` or `sr-Latn-RS`,
+    /// keeping only a well-formed language and region.
+    pub fn parse(tag: &str) -> Self {
+        let mut parts = tag.split(['-', '_', '.', '@']).filter(|p| !p.is_empty());
+        let lang = parts
+            .next()
+            .filter(|l| (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_alphabetic()))
+            .map(|l| l.to_ascii_lowercase())
+            .unwrap_or_default();
+        let region = parts
+            .find(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic()))
+            .map(|r| r.to_ascii_uppercase())
+            .unwrap_or_default();
+        Self { lang, region }
+    }
+}
+
+/// The language and region the system is set to, read once.
+///
+/// On Windows the language comes from the user's regional format and the
+/// country from their home location: many people keep a format such as
+/// `en-US` while living elsewhere, and the home location says where.
+pub fn system_locale() -> &'static Locale {
+    static LOCALE: OnceLock<Locale> = OnceLock::new();
+    LOCALE.get_or_init(|| {
+        let mut locale = Locale::parse(&system_locale_tag().unwrap_or_default());
+        if let Some(region) = system_home_region() {
+            locale.region = region;
+        }
+        locale
+    })
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetUserDefaultLocaleName(name: *mut u16, len: i32) -> i32;
+    fn GetUserDefaultGeoName(name: *mut u16, len: i32) -> i32;
+}
+
+/// Calls a Windows function that writes a NUL-terminated name into a buffer
+/// and returns its length counting the NUL (0 on failure).
+#[cfg(windows)]
+fn windows_name(get: unsafe extern "system" fn(*mut u16, i32) -> i32) -> Option<String> {
+    // LOCALE_NAME_MAX_LENGTH, more than any locale or geo name.
+    let mut buf = [0u16; 85];
+    // SAFETY: the buffer is writable and its length is passed with it; the
+    // call writes at most that many UTF-16 units and returns how many.
+    let n = unsafe { get(buf.as_mut_ptr(), buf.len() as i32) };
+    (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
+}
+
+#[cfg(windows)]
+fn system_locale_tag() -> Option<String> {
+    windows_name(GetUserDefaultLocaleName)
+}
+
+/// The two-letter country of the user's home location (Windows 10 1709+).
+#[cfg(windows)]
+fn system_home_region() -> Option<String> {
+    windows_name(GetUserDefaultGeoName)
+        .filter(|g| g.len() == 2 && g.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(|g| g.to_ascii_uppercase())
+}
+
+#[cfg(not(windows))]
+fn system_locale_tag() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.is_empty() && v != "C" && v != "POSIX")
+}
+
+#[cfg(not(windows))]
+fn system_home_region() -> Option<String> {
+    None
+}
+
 static PLATFORM: OnceLock<Platform> = OnceLock::new();
 static CAPABILITIES: OnceLock<Capabilities> = OnceLock::new();
 
@@ -269,6 +357,34 @@ pub fn walk_media_files(root: &Path) -> Vec<MediaFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_locale_tags() {
+        let l = |lang: &str, region: &str| Locale {
+            lang: lang.into(),
+            region: region.into(),
+        };
+        assert_eq!(Locale::parse("vi-VN"), l("vi", "VN"));
+        assert_eq!(Locale::parse("en_US.UTF-8"), l("en", "US"));
+        assert_eq!(Locale::parse("sr-Latn-RS"), l("sr", "RS"));
+        assert_eq!(Locale::parse("ja"), l("ja", ""));
+        assert_eq!(Locale::parse(""), l("", ""));
+        assert_eq!(Locale::parse("not a locale"), l("", ""));
+    }
+
+    #[test]
+    fn system_locale_is_well_formed() {
+        // Whatever this machine is set to, what comes out is usable as is.
+        let l = system_locale();
+        assert!(
+            l.lang.is_empty() || (2..=3).contains(&l.lang.len()),
+            "{l:?}"
+        );
+        assert!(l.region.is_empty() || l.region.len() == 2, "{l:?}");
+        assert!(l.lang.chars().all(|c| c.is_ascii_lowercase()), "{l:?}");
+        assert!(l.region.chars().all(|c| c.is_ascii_uppercase()), "{l:?}");
+        eprintln!("system locale: {l:?}");
+    }
 
     #[test]
     fn parses_ffprobe_output() {

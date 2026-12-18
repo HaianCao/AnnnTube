@@ -338,6 +338,9 @@ pub fn set_setting(
     if key == "library_root" {
         sync_library_root_hint(&app, &value);
     }
+    if key == crate::plugins::UI_LANG_KEY {
+        crate::plugins::set_ui_language(&value);
+    }
     if key == crate::plugins::providers::SEARCH_LIMIT_KEY {
         crate::plugins::providers::set_search_limit(&value);
     }

@@ -9,6 +9,9 @@
 //! async function resolve(url) { return { streamUrl, title, ... }; }
 //! ```
 //!
+//! The options of the listing hooks also carry `lang` and `region` (`"vi"`,
+//! `"VN"`; either may be empty), for sources that tailor results to them.
+//!
 //! Scripts run in a fresh sandboxed QuickJS context per call: no file system,
 //! no process access, a memory cap and a wall-clock deadline. The only way out
 //! is the `annn` host object, and each part of it is gated by a permission the
@@ -998,7 +1001,7 @@ impl SourcePlugin for JsSourcePlugin {
         }
         let out = self.script.call(
             "search",
-            serde_json::json!([query, { "limit": limit, "offset": offset, "kind": ctx.want.as_str() }]),
+            serde_json::json!([query, { "limit": limit, "offset": offset, "kind": ctx.want.as_str(), "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
         )?;
         self.to_items(out, limit)
@@ -1016,7 +1019,7 @@ impl SourcePlugin for JsSourcePlugin {
         }
         let out = self.script.call(
             "recommend",
-            serde_json::json!([seed_queries, { "limit": limit, "offset": offset, "kind": ctx.want.as_str() }]),
+            serde_json::json!([seed_queries, { "limit": limit, "offset": offset, "kind": ctx.want.as_str(), "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
         )?;
         self.to_items(out, limit)
@@ -1034,17 +1037,17 @@ impl SourcePlugin for JsSourcePlugin {
         }
         let out = self.script.call(
             "related",
-            serde_json::json!([url, { "limit": limit, "title": title }]),
+            serde_json::json!([url, { "limit": limit, "title": title, "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
         )?;
         self.to_items(out, limit)
     }
 
-    /// `collection(url, { kind, limit, offset })` returns `{ title, items }` or
+    /// `collection(url, { kind, limit, offset, lang, region })` returns `{ title, items }` or
     /// just the items.
     fn collection(
         &self,
-        _ctx: &PluginContext<'_>,
+        ctx: &PluginContext<'_>,
         url: &str,
         kind: super::CollectionKind,
         limit: u32,
@@ -1058,17 +1061,17 @@ impl SourcePlugin for JsSourcePlugin {
         }
         let out = self.script.call(
             "collection",
-            serde_json::json!([url, { "kind": kind.as_str(), "limit": limit, "offset": offset }]),
+            serde_json::json!([url, { "kind": kind.as_str(), "limit": limit, "offset": offset, "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
         )?;
         self.to_collection(out, limit)
     }
 
-    /// `searchCollections(query, { limit, offset })` returns channels,
+    /// `searchCollections(query, { limit, offset, lang, region })` returns channels,
     /// playlists or series, each with its `kind`.
     fn search_collections(
         &self,
-        _ctx: &PluginContext<'_>,
+        ctx: &PluginContext<'_>,
         query: &str,
         limit: u32,
         offset: u32,
@@ -1078,7 +1081,7 @@ impl SourcePlugin for JsSourcePlugin {
         }
         let out = self.script.call(
             "searchCollections",
-            serde_json::json!([query, { "limit": limit, "offset": offset }]),
+            serde_json::json!([query, { "limit": limit, "offset": offset, "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
         )?;
         self.to_collection_items(out, limit)
