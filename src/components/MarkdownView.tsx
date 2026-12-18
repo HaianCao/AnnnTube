@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { openExternalUrl } from "../api";
+import { useI18n } from "../i18n";
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogv)(\?.*)?$/i;
 
@@ -12,6 +13,35 @@ function isSafeMediaUrl(url: string): boolean {
 
 function isSafeLinkUrl(url: string): boolean {
   return url.trim().startsWith("https://");
+}
+
+/** An image or video of a README. One from the web is fetched only when
+ * the user asks: a README is written by an extension's author, and loading
+ * it by itself would tell any host they pick that the page was opened. */
+function MarkdownMedia({ url, alt }: { url: string; alt: string }) {
+  const { t } = useI18n();
+  const remote = !RASTER_DATA_IMG_RE.test(url.trim());
+  const [shown, setShown] = useState(!remote);
+  const video = VIDEO_EXT_RE.test(url);
+  if (!shown) {
+    let host = url;
+    try {
+      host = new URL(url).host;
+    } catch {
+      /* keep the link */
+    }
+    return (
+      <button type="button" className="md-media-placeholder" onClick={() => setShown(true)} title={url}>
+        {t(video ? "ext.mdShowVideo" : "ext.mdShowImage", { host })}
+        {alt ? ` · ${alt}` : ""}
+      </button>
+    );
+  }
+  return video ? (
+    <video className="md-video" src={url} controls playsInline preload="metadata" title={alt} />
+  ) : (
+    <img className="md-img" src={url} alt={alt} loading="lazy" referrerPolicy="no-referrer" />
+  );
 }
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
@@ -31,30 +61,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       const alt = match[1];
       const url = match[2];
       if (isSafeMediaUrl(url)) {
-        if (VIDEO_EXT_RE.test(url)) {
-          nodes.push(
-            <video
-              key={key}
-              className="md-video"
-              src={url}
-              controls
-              playsInline
-              preload="metadata"
-              title={alt}
-            />,
-          );
-        } else {
-          nodes.push(
-            <img
-              key={key}
-              className="md-img"
-              src={url}
-              alt={alt}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-            />,
-          );
-        }
+        nodes.push(<MarkdownMedia key={key} url={url} alt={alt} />);
       }
     } else if (match[3] !== undefined && match[4] !== undefined) {
       const label = match[3];
