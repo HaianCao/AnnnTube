@@ -37,8 +37,8 @@ use std::time::{Duration, Instant};
 pub const PERM_NETWORK: &str = "network";
 pub const PERM_STORAGE: &str = "storage";
 /// Lets `network` reach this machine and the local network (a home media
-/// server, say). Without it a request to an address written as such is
-/// refused.
+/// server, say). Without it a request to such an address is refused, even
+/// when a declared domain resolves to one.
 pub const PERM_LOCAL_NETWORK: &str = "local_network";
 pub const KNOWN_PERMISSIONS: &[&str] = &[PERM_NETWORK, PERM_STORAGE, PERM_LOCAL_NETWORK];
 
@@ -211,7 +211,9 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
 }
 
 /// A plugin may only reach http(s) URLs on the domains its manifest declares,
-/// and, unless it has `local_network`, only addresses on the internet.
+/// and, unless it has `local_network`, only addresses on the internet. Names
+/// are held to that when they are resolved (`PublicOnlyResolver`); an address
+/// written in the URL is checked here.
 fn check_plugin_url(
     url: &reqwest::Url,
     allowed: &[String],
@@ -243,6 +245,35 @@ fn local_network_refused(host: &str) -> String {
     format!("Plugin cần quyền 'local_network' để truy cập máy này hoặc mạng nội bộ ('{host}')")
 }
 
+/// Resolves names as usual but keeps only internet addresses, so a declared
+/// domain that points at this machine or the local network (DNS rebinding)
+/// cannot be reached. Checked at connect time, so a name cannot change
+/// between a check and the request.
+struct PublicOnlyResolver;
+
+impl reqwest::dns::Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let lookup = host.clone();
+            let addrs: Vec<std::net::SocketAddr> =
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::net::ToSocketAddrs::to_socket_addrs(&(lookup.as_str(), 0))
+                        .map(|a| a.collect::<Vec<_>>())
+                })
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
+                    e.to_string().into()
+                })??;
+            let public: Vec<_> = addrs.into_iter().filter(|a| is_public_ip(a.ip())).collect();
+            if public.is_empty() {
+                return Err(local_network_refused(&host).into());
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 /// Where a redirect response points, resolved against the request URL.
 fn redirect_target(resp: &reqwest::blocking::Response) -> Option<reqwest::Url> {
     if !resp.status().is_redirection() {
@@ -257,16 +288,26 @@ fn redirect_target(resp: &reqwest::blocking::Response) -> Option<reqwest::Url> {
 }
 
 /// The HTTP client of plugins: it never follows a redirect by itself (see
-/// `HostEnv::http`).
-fn plugin_http_client() -> &'static reqwest::blocking::Client {
-    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::blocking::Client::builder()
+/// `HostEnv::http`), and without `local_network` it only connects to
+/// internet addresses (`PublicOnlyResolver`).
+fn plugin_http_client(local_network: bool) -> &'static reqwest::blocking::Client {
+    static PUBLIC: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    static LOCAL: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    let build = |public_only: bool| {
+        let mut builder = reqwest::blocking::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap_or_else(|_| reqwest::blocking::Client::new())
-    })
+            // A proxy would resolve names itself, out of the resolver's reach.
+            .no_proxy();
+        if public_only {
+            builder = builder.dns_resolver(Arc::new(PublicOnlyResolver));
+        }
+        // Never fall back to a client without the resolver.
+        builder.build().map_err(|e| e.to_string())
+    };
+    let cell = if local_network { &LOCAL } else { &PUBLIC };
+    // A client that cannot be built (no TLS backend) is a bug found at once in testing.
+    cell.get_or_init(|| build(!local_network).expect("plugin HTTP client"))
 }
 
 impl HostEnv {
@@ -309,7 +350,7 @@ impl HostEnv {
         let mut body = req.body;
         let mut hops = 0;
         let resp = loop {
-            let mut builder = plugin_http_client()
+            let mut builder = plugin_http_client(self.local_network)
                 .request(method.clone(), url.clone())
                 .timeout(timeout);
             let mut has_ua = false;
@@ -1282,6 +1323,21 @@ mod tests {
         assert!(check_plugin_url(&url("http://[::1]/"), &allowed, false).is_err());
         assert!(check_plugin_url(&url("http://127.0.0.1:8096/"), &allowed, true).is_ok());
         assert!(check_plugin_url(&url("https://example.com/"), &allowed, false).is_ok());
+    }
+
+    #[test]
+    fn a_name_that_resolves_to_this_machine_is_refused() {
+        // "localhost" stands in for a declared domain rebound to 127.0.0.1.
+        let env = HostEnv {
+            plugin_id: "demo".into(),
+            allowed_hosts: Some(vec!["localhost".into()]),
+            storage_path: None,
+            local_network: false,
+            deadline: Instant::now() + Duration::from_secs(10),
+            requests: Mutex::new(0),
+        };
+        let err = env.http(r#"{"url":"http://localhost:9/"}"#).unwrap_err();
+        assert!(err.contains("local_network"), "{err}");
     }
 
     #[test]
