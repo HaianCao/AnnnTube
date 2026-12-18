@@ -17,6 +17,15 @@
 //! }
 //! ```
 //!
+//! The announcement is signed: `signed.payload` holds the manifest above as
+//! text and `signed.signature` an Ed25519 signature of it (hex), made with
+//! the release key (`scripts/update-key.mjs`). Only the signed payload is
+//! read, and only when the signature matches `UPDATE_PUBLIC_KEY`, so whoever
+//! can change the file where it is published (or the connection to it) still
+//! cannot announce a version, mark one required or point to an installer:
+//! the installer's sha256 is part of what is signed. The fields outside
+//! `signed` are for versions released before signing.
+//!
 //! An update is required, and the app cannot be used until it is installed,
 //! when the manifest says `required`, or when the running version is older
 //! than `min_version` (for example after the video sites changed something the
@@ -34,6 +43,55 @@ use tauri::AppHandle;
 /// Where released versions are announced. `ANNNTUBE_UPDATE_URL` replaces it,
 /// for testing a release before it is published.
 const MANIFEST_URL: &str = "https://raw.githubusercontent.com/HaianCao/AnnnTube/main/update.json";
+
+/// The Ed25519 public key (hex) of the release key, which signs announcements.
+const UPDATE_PUBLIC_KEY: &str = "27fa4eb50fe7dd29fe3f34a0e0e82473b4c6278a117599b7851e84f45081a459";
+
+/// Put before the payload when signing, so a signature made by this key for
+/// something else can never pass as an announcement.
+const SIGNING_CONTEXT: &str = "AnnnTube update manifest v1\n";
+
+#[derive(Deserialize)]
+struct Announcement {
+    #[serde(default)]
+    signed: Option<Signed>,
+}
+
+#[derive(Deserialize)]
+struct Signed {
+    payload: String,
+    signature: String,
+}
+
+fn hex_bytes<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    let hex = hex.trim();
+    if hex.len() != N * 2 || !hex.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; N];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The manifest an announcement carries, if `public_key` signed it.
+fn verified_manifest(text: &str, public_key: &str) -> Result<Manifest, String> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let announcement: Announcement =
+        serde_json::from_str(text).map_err(|e| err!("update.badInfo", e = e))?;
+    let signed = announcement.signed.ok_or_else(|| err!("update.unsigned"))?;
+    let key = hex_bytes::<32>(public_key)
+        .and_then(|k| VerifyingKey::from_bytes(&k).ok())
+        .ok_or_else(|| err!("update.badSignature"))?;
+    let signature = hex_bytes::<64>(&signed.signature)
+        .map(|s| Signature::from_bytes(&s))
+        .ok_or_else(|| err!("update.badSignature"))?;
+    let message = format!("{SIGNING_CONTEXT}{}", signed.payload);
+    key.verify_strict(message.as_bytes(), &signature)
+        .map_err(|_| err!("update.badSignature"))?;
+    serde_json::from_str(&signed.payload).map_err(|e| err!("update.badInfo", e = e))
+}
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -119,7 +177,7 @@ fn fetch_manifest() -> Result<Manifest, String> {
         .and_then(|r| r.error_for_status())
         .map_err(|e| err!("update.check", e = e))?;
     let text = resp.text().map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| err!("update.badInfo", e = e))
+    verified_manifest(&text, UPDATE_PUBLIC_KEY)
 }
 
 fn update_info(current: &str, m: &Manifest) -> UpdateInfo {
@@ -285,6 +343,71 @@ pub async fn install_app_update(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key pair made for these tests only (RFC 8032, test 1).
+    const TEST_SECRET: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    const TEST_PUBLIC: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+
+    fn sign(payload: &str) -> String {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&hex_bytes::<32>(TEST_SECRET).unwrap());
+        let sig = key.sign(format!("{SIGNING_CONTEXT}{payload}").as_bytes());
+        sig.to_bytes().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn announcement(payload: &str, signature: &str) -> String {
+        serde_json::json!({
+            "version": "9.9.9",
+            "signed": { "payload": payload, "signature": signature },
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn only_a_signed_announcement_is_read() {
+        let payload = r#"{"version":"0.3.0","required":true,"platforms":{}}"#;
+        let good = announcement(payload, &sign(payload));
+        let m = verified_manifest(&good, TEST_PUBLIC).expect("signed by the key");
+        assert_eq!(m.version, "0.3.0");
+        assert!(m.required);
+
+        let code = |r: Result<Manifest, String>| crate::errors::code_of(&r.err().unwrap());
+        // Unsigned, as before signing: the top-level fields are not trusted.
+        assert_eq!(
+            code(verified_manifest(
+                r#"{"version":"9.9.9","platforms":{}}"#,
+                TEST_PUBLIC
+            ))
+            .as_deref(),
+            Some("update.unsigned")
+        );
+        // The payload changed after signing, a signature by another key, a
+        // signature of something else, or one that is not hex.
+        let changed = payload.replace("0.3.0", "0.4.0");
+        for bad in [
+            announcement(&changed, &sign(payload)),
+            announcement(payload, &sign(&changed)),
+            announcement(payload, &"0".repeat(128)),
+            announcement(payload, "zz"),
+        ] {
+            assert_eq!(
+                code(verified_manifest(&bad, TEST_PUBLIC)).as_deref(),
+                Some("update.badSignature")
+            );
+        }
+        // Signed by the test key, which is not the release key.
+        assert_eq!(
+            code(verified_manifest(&good, UPDATE_PUBLIC_KEY)).as_deref(),
+            Some("update.badSignature")
+        );
+    }
+
+    #[test]
+    fn the_published_announcement_is_signed_by_the_release_key() {
+        let text = include_str!("../../update.json");
+        verified_manifest(text, UPDATE_PUBLIC_KEY)
+            .expect("update.json is signed by the release key");
+    }
 
     fn manifest(version: &str, required: bool, min: Option<&str>) -> Manifest {
         let mut platforms = HashMap::new();

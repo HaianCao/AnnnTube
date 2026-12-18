@@ -29,6 +29,8 @@ reqwest = { version = "0.13", features = ["blocking"] }
 tauri-plugin-opener = "2"
 rquickjs = "0.15.0"
 sha2 = "0.11.3"
+# Checks the signature of release announcements (updater.rs).
+ed25519-dalek = { version = "2", default-features = false }
 
 [profile.release]
 opt-level = "s"

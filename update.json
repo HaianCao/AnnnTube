@@ -4,8 +4,16 @@
   "required": false,
   "min_version": "0.1.0",
   "notes": {
-    "vi": ["Bản phát hành đầu tiên."],
-    "en": ["First release."]
+    "vi": [
+      "Bản phát hành đầu tiên."
+    ],
+    "en": [
+      "First release."
+    ]
   },
-  "platforms": {}
+  "platforms": {},
+  "signed": {
+    "payload": "{\"version\":\"0.1.0\",\"date\":\"2026-12-17\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Bản phát hành đầu tiên.\"],\"en\":[\"First release.\"]},\"platforms\":{}}",
+    "signature": "76756b7a8d6e3818bee1b3994434e5ab1b4c960badf21a61c7ccd37cef17f9191673fc850ea9db503d70e9799467413cbf4dd1d8f16a63934408176c52d2ae06"
+  }
 }
