@@ -65,16 +65,72 @@ pub fn init_db_at(path: &PathBuf) -> Result<Connection, String> {
          );",
     )
     .map_err(|e| e.to_string())?;
-    let _ = conn.execute("ALTER TABLE jobs ADD COLUMN pid INTEGER", []);
-    let _ = conn.execute("ALTER TABLE media_meta ADD COLUMN description TEXT", []);
-    let _ = conn.execute("ALTER TABLE media_meta ADD COLUMN tags TEXT", []);
-    let _ = conn.execute("ALTER TABLE media_meta ADD COLUMN subtitle_path TEXT", []);
-    // JSON object: uploader + MediaDetails captured when an online video was played.
-    let _ = conn.execute("ALTER TABLE media_meta ADD COLUMN details TEXT", []);
-    // "video" or "short", as the source's extension classified it when played.
-    let _ = conn.execute("ALTER TABLE media_meta ADD COLUMN media_kind TEXT", []);
+    migrate(&conn)?;
     Ok(conn)
 }
+
+/// The schema version this build writes, kept in SQLite's `user_version`.
+const SCHEMA_VERSION: i64 = 2;
+
+/// Brings an older database up to `SCHEMA_VERSION`, one step at a time, each
+/// step in a transaction with the version it reaches. A database from a newer
+/// build is left as it is: its extra columns and indexes do not get in the
+/// way of this one.
+fn migrate(conn: &Connection) -> Result<(), String> {
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    if version < 1 {
+        // Columns added before versions were kept. Databases made then have
+        // some of them already, so a column that exists is not an error.
+        for column in [
+            "jobs ADD COLUMN pid INTEGER",
+            "media_meta ADD COLUMN description TEXT",
+            "media_meta ADD COLUMN tags TEXT",
+            "media_meta ADD COLUMN subtitle_path TEXT",
+            // JSON object: uploader + MediaDetails captured when an online video was played.
+            "media_meta ADD COLUMN details TEXT",
+            // "video" or "short", as the source's extension classified it when played.
+            "media_meta ADD COLUMN media_kind TEXT",
+        ] {
+            if let Err(e) = conn.execute(&format!("ALTER TABLE {column}"), []) {
+                if !e.to_string().contains("duplicate column") {
+                    return Err(format!("Không nâng cấp được dữ liệu: {e}"));
+                }
+            }
+        }
+        set_schema_version(conn, 1)?;
+    }
+    if version < 2 {
+        // Indexes for what is read most: the history by video and by time,
+        // and the newest online videos and library files for recommendations.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE INDEX IF NOT EXISTS history_path_watched ON history(path, watched_at);
+             CREATE INDEX IF NOT EXISTS history_watched ON history(watched_at);
+             CREATE INDEX IF NOT EXISTS media_meta_updated ON media_meta(updated_at);
+             CREATE INDEX IF NOT EXISTS probe_cache_modified ON probe_cache(modified);
+             PRAGMA user_version = 2;
+             COMMIT;",
+        )
+        .map_err(|e| {
+            let _ = conn.execute_batch("ROLLBACK;");
+            format!("Không nâng cấp được dữ liệu: {e}")
+        })?;
+    }
+    Ok(())
+}
+
+fn set_schema_version(conn: &Connection, v: i64) -> Result<(), String> {
+    conn.execute_batch(&format!("PRAGMA user_version = {v};"))
+        .map_err(|e| e.to_string())
+}
+
+/// Videos kept in the history; older ones are forgotten.
+const HISTORY_LIMIT: i64 = 2000;
 
 #[derive(Serialize)]
 pub struct RemoteMediaMeta {
@@ -172,12 +228,32 @@ pub fn mark_watched(path: String, dur: f64, db: State<'_, DbState>) -> Result<()
 #[tauri::command]
 pub fn add_history(path: String, db: State<'_, DbState>) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    conn.execute(
+    record_watch(&conn, &path, now_ms())
+}
+
+/// One row a video, at its last watch: only that is ever read, so the
+/// history grows with the videos watched, not with every time one is.
+/// Past `HISTORY_LIMIT` videos the ones watched longest ago are dropped.
+fn record_watch(conn: &Connection, path: &str, at: i64) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute(
         "INSERT INTO history(path,watched_at) VALUES(?1,?2)",
-        params![path, now_ms()],
+        params![path, at],
     )
     .map_err(|e| e.to_string())?;
-    Ok(())
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "DELETE FROM history WHERE path=?1 AND id<?2",
+        params![path, id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM history WHERE id NOT IN \
+         (SELECT id FROM history ORDER BY watched_at DESC, id DESC LIMIT ?1)",
+        params![HISTORY_LIMIT],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -530,6 +606,103 @@ fn sync_library_root_hint(app: &AppHandle, path_str: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_db(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("annntube_{name}_{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("test.db")
+    }
+
+    fn user_version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn an_old_database_is_brought_up_to_date() {
+        let p = temp_db("migrate");
+        {
+            // As a build from before versions left it: no version, some of
+            // the added columns there already, the same video watched twice.
+            let c = Connection::open(&p).unwrap();
+            c.execute_batch(
+                "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, watched_at INTEGER NOT NULL);
+                 CREATE TABLE media_meta (uri TEXT PRIMARY KEY, source_id TEXT NOT NULL, title TEXT NOT NULL,
+                    thumbnail TEXT, duration REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, description TEXT);
+                 INSERT INTO history(path, watched_at) VALUES('a.mp4', 1), ('a.mp4', 2);
+                 INSERT INTO media_meta(uri, source_id, title, updated_at, description) VALUES('u', 's', 't', 1, 'd');",
+            )
+            .unwrap();
+        }
+        let c = init_db_at(&p).expect("migrates");
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
+        let count = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(
+            count("SELECT COUNT(*) FROM history"),
+            2,
+            "migrating keeps every row"
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM media_meta WHERE description='d' AND media_kind IS NULL"),
+            1
+        );
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name LIKE 'history_%'"
+            ),
+            2
+        );
+        let plan: String = c
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT path, MAX(watched_at) FROM history GROUP BY path",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("history_path_watched"), "{plan}");
+        drop(c);
+        // Opening again changes nothing.
+        let c = init_db_at(&p).unwrap();
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn a_newer_database_is_left_as_it_is() {
+        let p = temp_db("newer");
+        init_db_at(&p)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 99;")
+            .unwrap();
+        let c = init_db_at(&p).expect("opens");
+        assert_eq!(user_version(&c), 99);
+    }
+
+    #[test]
+    fn the_history_keeps_each_video_once_and_is_bounded() {
+        let c = init_db_at(&temp_db("history")).unwrap();
+        record_watch(&c, "a.mp4", 1).unwrap();
+        record_watch(&c, "b.mp4", 2).unwrap();
+        record_watch(&c, "a.mp4", 3).unwrap();
+        let rows: Vec<(String, i64)> = c
+            .prepare("SELECT path, watched_at FROM history ORDER BY watched_at")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(rows, vec![("b.mp4".into(), 2), ("a.mp4".into(), 3)]);
+        for i in 0..HISTORY_LIMIT + 5 {
+            record_watch(&c, &format!("v{i}.mp4"), 10 + i).unwrap();
+        }
+        let count: i64 = c
+            .query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, HISTORY_LIMIT);
+        let oldest: i64 = c
+            .query_row("SELECT MIN(watched_at) FROM history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(oldest, 15);
+    }
 
     #[test]
     fn db_init_is_idempotent_and_uses_wal() {
