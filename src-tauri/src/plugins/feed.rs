@@ -1,0 +1,606 @@
+//! Search, the recommended feed and related videos, gathered from every source turned on.
+
+use super::*;
+
+/// An enabled online source and what the search and recommendation commands
+/// need to know about it.
+pub(super) struct EnabledSource {
+    pub(super) adapter: Box<dyn SourcePlugin>,
+    pub(super) cookies: String,
+    pub(super) supports_shorts: bool,
+    /// Has its own way to search for Shorts (see `PluginCapabilities::shorts`).
+    pub(super) shorts_search: bool,
+    pub(super) needs_engine: bool,
+}
+
+pub(super) fn enabled_sources(
+    app: &AppHandle,
+    db: &DbState,
+    wanted: impl Fn(&PluginCapabilities) -> bool,
+) -> Vec<EnabledSource> {
+    all_adapters(app)
+        .into_iter()
+        .filter_map(|adapter| {
+            let info = adapter.info();
+            if info.id == "local"
+                || !wanted(&info.capabilities)
+                || !get_plugin_enabled(db, &info.id, info.enabled)
+            {
+                return None;
+            }
+            let supports_shorts = info.media_types.iter().any(|m| m == "short");
+            Some(EnabledSource {
+                cookies: get_plugin_cookies_browser(db, &info.id),
+                shorts_search: supports_shorts && info.capabilities.shorts,
+                supports_shorts,
+                needs_engine: info.needs_engine,
+                adapter,
+            })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn plugin_search(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    query: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let q = query.trim().to_string();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let count = limit.unwrap_or(18).clamp(1, 30);
+    let start_offset = offset.unwrap_or(0).min(400);
+    let enabled_adapters = enabled_sources(&app, &db, |c| c.search);
+    if enabled_adapters.is_empty() {
+        return Ok(Vec::new());
+    }
+    if enabled_adapters.iter().any(|a| a.needs_engine) {
+        ensure_engine(&app).await?;
+    }
+    // A second, smaller search for each source's Shorts, when its extension
+    // can search for them on their own.
+    let short_search: Vec<bool> = enabled_adapters.iter().map(|a| a.shorts_search).collect();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let bin = ytdlp_path(&app);
+        let mut buckets: Vec<Vec<RemoteVideoItem>> = Vec::new();
+        let mut first_err: Option<String> = None;
+
+        let q_ref = q.as_str();
+        let shorts_offset = (start_offset / count) * 10;
+
+        let results: Vec<Result<Vec<RemoteVideoItem>, String>> = std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for (src, &shorts) in enabled_adapters.iter().zip(&short_search) {
+                let adapter = &src.adapter;
+                let ctx = PluginContext {
+                    app: &app,
+                    ytdlp_bin: bin.clone(),
+                    cookies_browser: src.cookies.clone(),
+                    extra_args: Vec::new(),
+                    want: WantKind::Any,
+                    locale: current_locale(),
+                };
+                handles.push(s.spawn(move || adapter.search(&ctx, q_ref, count, start_offset)));
+                if shorts {
+                    let sctx = PluginContext {
+                        app: &app,
+                        ytdlp_bin: bin.clone(),
+                        cookies_browser: src.cookies.clone(),
+                        extra_args: Vec::new(),
+                        want: WantKind::Short,
+                        locale: current_locale(),
+                    };
+                    handles.push(s.spawn(move || adapter.search(&sctx, q_ref, 10, shorts_offset)));
+                }
+            }
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("Plugin thread panicked".into()))
+                })
+                .collect()
+        });
+
+        for res in results {
+            match res {
+                Ok(items) if !items.is_empty() => buckets.push(items),
+                Ok(_) => {}
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
+
+        if buckets.is_empty() {
+            if let Some(err) = first_err {
+                return Err(err);
+            }
+            return Ok(Vec::new());
+        }
+        Ok(interleave_buckets(buckets, (count as usize + 12) * 2))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn plugin_recommendations(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    limit: Option<u32>,
+    kind: Option<String>,
+    offset: Option<u32>,
+    seed: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let count = limit.unwrap_or(16).clamp(2, 30);
+    let start_offset = offset.unwrap_or(0).min(1000);
+    let target_kind = kind.unwrap_or_else(|| "all".into());
+    // The seed picks which topics and result pages a feed starts from, so a
+    // refresh with a new seed brings different videos, while loading more with
+    // the same seed carries on from the same mix.
+    let seed = seed.unwrap_or(0);
+    let page_idx = start_offset / 6 + seed % 997;
+    let (user_seeds, explore_seed) = build_seed_queries(&db, page_idx, seed);
+    if user_seeds.is_empty() {
+        return Ok(Vec::new());
+    }
+    let user_offset = (page_idx % 4) * 6;
+    let explore_offset = (page_idx / EXPLORE_TOPIC_COUNT as u32) * 6;
+    let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend);
+    if target_kind == "short" {
+        // The Shorts feed asks only sources that have Shorts.
+        enabled_adapters.retain(|a| a.supports_shorts);
+    }
+    if enabled_adapters.is_empty() {
+        return Ok(Vec::new());
+    }
+    if enabled_adapters.iter().any(|a| a.needs_engine) {
+        ensure_engine(&app).await?;
+    }
+    // Each source is asked for what the feed shows; on Home ("all") a source
+    // that can search for Shorts on its own is also asked for them apart.
+    let main_want = match target_kind.as_str() {
+        "short" => WantKind::Short,
+        "video" => WantKind::Video,
+        _ => WantKind::Any,
+    };
+    let explore: Vec<String> = if explore_seed.is_empty() {
+        Vec::new()
+    } else {
+        vec![explore_seed.clone()]
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let bin = ytdlp_path(&app);
+        let mut buckets: Vec<Vec<RemoteVideoItem>> = Vec::new();
+        let results: Vec<Result<Vec<RemoteVideoItem>, String>> = std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for src in &enabled_adapters {
+                let adapter = &src.adapter;
+                let mut jobs: Vec<(&[String], u32, u32, WantKind)> = vec![
+                    (&user_seeds, count, user_offset, main_want),
+                    (&explore, 8, explore_offset, main_want),
+                ];
+                if main_want == WantKind::Any && src.shorts_search {
+                    jobs.push((&user_seeds, 14, user_offset, WantKind::Short));
+                    jobs.push((&explore, 14, explore_offset, WantKind::Short));
+                }
+                for (seeds, limit, off, want) in jobs.into_iter().filter(|j| !j.0.is_empty()) {
+                    let ctx = PluginContext {
+                        app: &app,
+                        ytdlp_bin: bin.clone(),
+                        cookies_browser: src.cookies.clone(),
+                        extra_args: Vec::new(),
+                        want,
+                        locale: current_locale(),
+                    };
+                    handles.push(s.spawn(move || adapter.recommend(&ctx, seeds, limit, off)));
+                }
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Ok(Vec::new())))
+                .collect()
+        });
+        for items in results.into_iter().flatten() {
+            if !items.is_empty() {
+                buckets.push(items);
+            }
+        }
+        let merged = diversify_items(interleave_buckets(buckets, (count as usize + 24) * 3), 2);
+        let filtered: Vec<RemoteVideoItem> = match target_kind.as_str() {
+            "short" => merged
+                .into_iter()
+                .filter(|x| x.media_kind == "short")
+                .take(count as usize)
+                .collect(),
+            "video" => merged
+                .into_iter()
+                .filter(|x| x.media_kind != "short")
+                .take(count as usize)
+                .collect(),
+            _ => {
+                // Guarantee a balanced 1:1 block ratio (1 block of ~3 video rows + >=1 full Shorts shelf)
+                let mut vids = Vec::with_capacity(count as usize);
+                let mut shorts = Vec::with_capacity(14);
+                for item in merged {
+                    if item.media_kind == "short" {
+                        if shorts.len() < 14 {
+                            shorts.push(item);
+                        }
+                    } else if vids.len() < count as usize {
+                        vids.push(item);
+                    }
+                }
+                vids.extend(shorts);
+                vids
+            }
+        };
+        Ok(filtered)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub(super) fn diversify_items(
+    items: Vec<RemoteVideoItem>,
+    max_per_uploader: usize,
+) -> Vec<RemoteVideoItem> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut uploader_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    let mut seen_prefixes: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for item in items {
+        let norm_prefix: String = item
+            .title
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .take(18)
+            .collect();
+        if norm_prefix.len() >= 10 && !seen_prefixes.insert(norm_prefix) {
+            continue;
+        }
+        if let Some(ref up) = item.uploader {
+            let key = up.trim().to_lowercase();
+            if !key.is_empty() {
+                let c = uploader_counts.entry(key).or_insert(0);
+                if *c >= max_per_uploader {
+                    continue;
+                }
+                *c += 1;
+            }
+        }
+        out.push(item);
+    }
+    out
+}
+
+pub(super) fn interleave_buckets(
+    mut buckets: Vec<Vec<RemoteVideoItem>>,
+    max_items: usize,
+) -> Vec<RemoteVideoItem> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut idx = 0usize;
+    while out.len() < max_items {
+        let mut progressed = false;
+        for b in &mut buckets {
+            if idx < b.len() {
+                let item = b[idx].clone();
+                if seen.insert(item.webpage_url.clone()) {
+                    out.push(item);
+                }
+                progressed = true;
+                if out.len() >= max_items {
+                    break;
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+        idx += 1;
+    }
+    out
+}
+
+/// The words to search for videos like `title`: bracketed parts, hashtags and
+/// symbols left out, at most six words.
+pub fn related_query(title: &str) -> String {
+    let mut plain = String::new();
+    let mut depth = 0i32;
+    for c in title.chars() {
+        match c {
+            '(' | '[' | '【' | '{' => depth += 1,
+            ')' | ']' | '】' | '}' => depth = (depth - 1).max(0),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    plain
+        .split_whitespace()
+        .filter(|w| !w.starts_with('#') && !w.starts_with('@'))
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .take(6)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Same page, whatever the scheme, `www.` or a trailing slash.
+pub(super) fn same_link(a: &str, b: &str) -> bool {
+    let norm = |u: &str| {
+        u.trim()
+            .to_lowercase()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_start_matches("www.")
+            .trim_end_matches('/')
+            .to_string()
+    };
+    norm(a) == norm(b)
+}
+
+/// Related videos for sources without their own list: a search for the title.
+pub fn default_related<P: SourcePlugin + ?Sized>(
+    plugin: &P,
+    ctx: &PluginContext<'_>,
+    url: &str,
+    title: &str,
+    limit: u32,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let q = related_query(title);
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let same_title = |t: &str| t.trim().to_lowercase() == title.trim().to_lowercase();
+    Ok(plugin
+        .search(ctx, &q, limit.saturating_add(2), 0)?
+        .into_iter()
+        // A copy under the same title is the same video to the viewer.
+        .filter(|i| !same_link(&i.webpage_url, url) && !same_title(&i.title))
+        .take(limit as usize)
+        .collect())
+}
+
+/// Leaves out the page itself from a list of videos.
+pub(super) fn without_page(url: &str, items: Vec<RemoteVideoItem>) -> Vec<RemoteVideoItem> {
+    items
+        .into_iter()
+        .filter(|i| !same_link(&i.webpage_url, url))
+        .collect()
+}
+
+pub(super) fn uses_engine(info: &PluginInfo) -> bool {
+    info.needs_engine || info.runtime == "ytdlp"
+}
+
+/// Videos to watch after `url`, from the source that plays it.
+#[tauri::command]
+pub async fn plugin_related(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    url: String,
+    title: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let Some(adapter) = find_enabled_adapter(&app, &db, &url) else {
+        return Ok(Vec::new());
+    };
+    let info = adapter.info();
+    if !info.capabilities.related {
+        return Ok(Vec::new());
+    }
+    if uses_engine(&info) {
+        ensure_engine(&app).await?;
+    }
+    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    let limit = limit.unwrap_or(12).clamp(1, 30);
+    let title = title.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = PluginContext {
+            app: &app,
+            ytdlp_bin: ytdlp_path(&app),
+            cookies_browser: cookies,
+            extra_args: Vec::new(),
+            want: WantKind::Any,
+            locale: current_locale(),
+        };
+        let items = adapter.related(&ctx, &url, &title, limit)?;
+        Ok(without_page(&url, items))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn classify_and_interleave_separate_shorts_and_balance_sources() {
+        let none = ShortMarkers::default();
+        let marked = ShortMarkers {
+            url_contains: vec!["/shorts/".into()],
+            title_contains: vec!["#Shorts".into()],
+            max_seconds: 62.0,
+        };
+        let long = 600.0;
+        // Up to 62 seconds is a Short on every source.
+        assert_eq!(
+            classify_media_kind("https://a.com/v/1", "Clip", 45.0, false, &none),
+            "short"
+        );
+        // The link and title markers come from the extension only.
+        assert_eq!(
+            classify_media_kind("https://a.com/shorts/1", "Clip", long, false, &none),
+            "video"
+        );
+        assert_eq!(
+            classify_media_kind("https://a.com/shorts/1", "Clip", long, false, &marked),
+            "short"
+        );
+        assert_eq!(
+            classify_media_kind("https://a.com/v/1", "Fun #shorts", long, false, &marked),
+            "short"
+        );
+        assert_eq!(
+            classify_media_kind("https://a.com/v/1", "Full Ep", 1420.0, false, &marked),
+            "video"
+        );
+        assert_eq!(
+            classify_media_kind("https://b.com/@a/video/1", "Dance", long, true, &none),
+            "short"
+        );
+        assert!(is_newer_version("1.0.0", "1.1.0"));
+        assert!(!is_newer_version("1.1.0", "1.0.0"));
+        assert!(!is_newer_version("1.0.0", "1.0.0"));
+
+        let make = |id: &str, url: &str| RemoteVideoItem {
+            id: id.into(),
+            plugin_id: id.into(),
+            plugin_name: id.into(),
+            title: id.into(),
+            webpage_url: url.into(),
+            thumbnail: None,
+            duration: 120.0,
+            uploader: None,
+            media_kind: "video".into(),
+            tags: vec![],
+            score: 1.0,
+            collection_kind: None,
+            item_count: None,
+            episode: None,
+            details: Default::default(),
+        };
+        let balanced = interleave_buckets(
+            vec![
+                vec![make("yt", "u1"), make("yt", "u2")],
+                vec![make("bili", "u3"), make("bili", "u4")],
+            ],
+            4,
+        );
+        let ids: Vec<&str> = balanced.iter().map(|x| x.plugin_id.as_str()).collect();
+        assert_eq!(ids, vec!["yt", "bili", "yt", "bili"]);
+    }
+
+    #[test]
+    fn diversify_items_caps_uploaders_and_dedupes_similar_titles() {
+        let mk = |id: &str, title: &str, uploader: &str| RemoteVideoItem {
+            id: id.into(),
+            plugin_id: "youtube".into(),
+            plugin_name: "YouTube".into(),
+            title: title.into(),
+            webpage_url: format!("https://youtube.com/watch?v={id}"),
+            thumbnail: None,
+            duration: 120.0,
+            uploader: Some(uploader.into()),
+            media_kind: "video".into(),
+            tags: vec![],
+            score: 1.0,
+            collection_kind: None,
+            item_count: None,
+            episode: None,
+            details: Default::default(),
+        };
+        let input = vec![
+            mk("1", "Red Bull x Music Festival 2026 Part 1", "Channel A"),
+            mk("2", "Red Bull x Music Festival 2026 Part 2", "Channel B"), // duplicate prefix
+            mk("3", "Acoustic Guitar Session Live", "Channel A"),
+            mk("4", "Another Unique Video From A", "Channel A"), // exceeds max_per_uploader=2
+            mk("5", "Space Science Documentary 4K", "Channel C"),
+        ];
+        let out = diversify_items(input, 2);
+        let ids: Vec<&str> = out.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, vec!["1", "3", "5"]);
+    }
+
+    #[test]
+    fn related_queries_and_collection_links() {
+        assert_eq!(
+            related_query("Sơn Tùng M-TP | Chúng Ta Của Tương Lai (Official MV) #shorts @sontung"),
+            "Sơn Tùng M-TP Chúng Ta Của"
+        );
+        assert_eq!(related_query("[4K] 【MAD】 (live)"), "");
+        assert!(same_link("https://www.a.com/v/1/", "http://a.com/v/1"));
+        assert!(!same_link("https://a.com/v/1", "https://a.com/v/2"));
+
+        let mut info = providers::LocalPlugin.info();
+        info.channel_url_contains = vec!["/@".into(), "/channel/".into()];
+        info.playlist_url_contains = vec!["/playlist?".into()];
+        assert_eq!(
+            link_kind(&info, "https://youtube.com/@abc"),
+            Some(CollectionKind::Channel)
+        );
+        assert_eq!(
+            link_kind(&info, "https://youtube.com/playlist?list=PL1"),
+            Some(CollectionKind::Playlist)
+        );
+        assert_eq!(
+            link_kind(&info, "https://youtube.com/watch?v=1&list=PL1"),
+            None
+        );
+        assert_eq!(
+            CollectionKind::parse("channel"),
+            Some(CollectionKind::Channel)
+        );
+        assert_eq!(CollectionKind::parse("x"), None);
+
+        // A series link is a series even where a playlist mark also fits.
+        info.series_url_contains = vec!["/series/".into()];
+        info.playlist_url_contains.push("list=".into());
+        assert_eq!(
+            link_kind(&info, "https://tv.example/series/7?list=1"),
+            Some(CollectionKind::Series)
+        );
+        let item = |url: &str, kind: &str, ck: Option<&str>| RemoteVideoItem {
+            id: url.into(),
+            plugin_id: "x".into(),
+            plugin_name: "X".into(),
+            title: "t".into(),
+            webpage_url: url.into(),
+            thumbnail: None,
+            duration: 30.0,
+            uploader: None,
+            media_kind: kind.into(),
+            tags: vec![],
+            score: 0.0,
+            collection_kind: ck.map(String::from),
+            item_count: None,
+            episode: None,
+            details: Default::default(),
+        };
+        let mut items = vec![
+            item("https://tv.example/series/7/season/2", "video", None),
+            item("https://tv.example/@studio", "video", None),
+            item("https://tv.example/watch?v=1", "video", None),
+            item("https://tv.example/x", "collection", Some("series")),
+            item("https://tv.example/y", "collection", Some("bogus")),
+        ];
+        mark_collections(&info, &mut items);
+        let kinds: Vec<(&str, Option<&str>)> = items
+            .iter()
+            .map(|i| (i.media_kind.as_str(), i.collection_kind.as_deref()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("collection", Some("series")),
+                ("collection", Some("channel")),
+                ("video", None),
+                ("collection", Some("series")),
+                ("collection", Some("playlist")),
+            ]
+        );
+        assert_eq!(items[0].duration, 0.0, "a list has no length of its own");
+    }
+}
