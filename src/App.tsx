@@ -14,7 +14,7 @@ import { UpdateModal } from "./components/UpdateModal";
 import { VirtualGrid } from "./components/VirtualGrid";
 import { useAppUpdate } from "./updates";
 import { ShortsPlayer } from "./components/ShortsPlayer";
-import { CollectionPage, type CollectionView } from "./components/CollectionPage";
+import { CollectionPage } from "./components/CollectionPage";
 import { CollectionShelf } from "./components/CollectionCard";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
@@ -62,12 +62,9 @@ import {
   listRemoteMedia,
   markWatched,
   pluginDownload,
-  pluginCollection,
   pluginLinkKind,
-  pluginSearchCollections,
   pluginRelated,
   pluginResolve,
-  pluginSearch,
   remoteProxyUrl,
   resetDatabase,
   revealInFolder,
@@ -96,8 +93,10 @@ import type {
   VideoItem,
 } from "./types";
 import { Card, Thumb } from "./components/LibraryCard";
+import { useCollections } from "./hooks/useCollections";
 import { useGridCols } from "./hooks/useGridCols";
 import { useRecommendations, useShortRecommendations } from "./hooks/useRecommendations";
+import { useRemoteSearch } from "./hooks/useRemoteSearch";
 import { useToast } from "./hooks/useToast";
 import { useWindowFrame } from "./hooks/useWindowFrame";
 import { PagedRow } from "./components/PagedRow";
@@ -153,37 +152,11 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const gridCols = useGridCols(mainRef);
-  const searchReqRef = useRef(0);
   const resolveReqRef = useRef(0);
   const [refreshKey, setRefreshKey] = useState(0);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-  // Opened collections, outermost first (a series, then one of its seasons).
-  const [collStack, setCollStack] = useState<(CollectionView & { nextOffset: number })[]>([]);
-  const collection = collStack.length > 0 ? collStack[collStack.length - 1] : null;
-  const collectionReqRef = useRef(0);
-  // Channels, playlists and series on Home, from the feed's topics.
-  const [collRecs, setCollRecs] = useState<{ items: RemoteVideoItem[]; loading: boolean }>({ items: [], loading: false });
-  const collRecsReqRef = useRef(0);
-  // ...and for the current search.
-  const [searchColls, setSearchColls] = useState<{ q: string; items: RemoteVideoItem[]; loading: boolean }>({
-    q: "",
-    items: [],
-    loading: false,
-  });
-  const searchCollsReqRef = useRef(0);
   // Videos to watch after the online video playing, from its source.
   const [related, setRelated] = useState<{ key: string; items: RemoteVideoItem[]; loading: boolean } | null>(null);
-  const [remoteResults, setRemoteResults] = useState<RemoteVideoItem[]>([]);
-  const [remoteSearching, setRemoteSearching] = useState(false);
-  const [remoteLoadingMore, setRemoteLoadingMore] = useState(false);
-  const [remoteHasMore, setRemoteHasMore] = useState(false);
-  const [remoteError, setRemoteError] = useState("");
-  const remoteQueryRef = useRef("");
-  const remoteOffsetRef = useRef(0);
-  const remoteBusyRef = useRef(false);
-  const remoteHasMoreRef = useRef(false);
-  const remoteUrlsRef = useRef<Set<string>>(new Set());
-  const remoteEmptyStreak = useRef(0);
   const [resolvingUrl, setResolvingUrl] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | MediaKind>("all");
   /** "all", "local" or a source plugin id. */
@@ -251,24 +224,30 @@ export default function App() {
   const hasCollectionSearch = plugins.some(
     (p) => p.id !== "local" && p.enabled && p.capabilities.collection_search,
   );
+  const {
+    collStack,
+    setCollStack,
+    collection,
+    collRecs,
+    searchColls,
+    loadCollectionShelf,
+    loadCollection,
+    closeCollection,
+  } = useCollections(hasCollectionSearch);
+  const {
+    remoteResults,
+    remoteSearching,
+    remoteLoadingMore,
+    remoteHasMore,
+    remoteError,
+    remoteQueryRef,
+    remoteBusyRef,
+    remoteHasMoreRef,
+    searchOnline,
+    loadMoreRemoteSearch,
+    clearRemoteSearch,
+  } = useRemoteSearch(hasSearchPlugin, (q) => void loadCollectionShelf(q));
 
-  /** Channels, playlists and series for Home (query null: the feed's topics) or a search. */
-  const loadCollectionShelf = async (query: string | null, seed = 0) => {
-    if (!hasCollectionSearch) {
-      if (query === null) setCollRecs({ items: [], loading: false });
-      else setSearchColls({ q: query, items: [], loading: false });
-      return;
-    }
-    // Home's shelf and the search's are asked apart; each drops its own stale answers.
-    const counter = query === null ? collRecsReqRef : searchCollsReqRef;
-    const req = ++counter.current;
-    if (query === null) setCollRecs((c) => ({ ...c, loading: true }));
-    else setSearchColls({ q: query, items: [], loading: true });
-    const items = await pluginSearchCollections(query, 12, 0, seed).catch(() => [] as RemoteVideoItem[]);
-    if (req !== counter.current) return;
-    if (query === null) setCollRecs({ items, loading: false });
-    else setSearchColls({ q: query, items, loading: false });
-  };
   const sourceOptions = useMemo(
     () => plugins.filter((p) => p.id !== "local" && p.enabled && p.kind === "source"),
     [plugins],
@@ -358,69 +337,6 @@ export default function App() {
       void loadShortRecommendations();
     }
   }, [view, hasSearchPlugin]);
-
-  const COLLECTION_PAGE = 24;
-  /** Loads a page of a collection: a new one on its own ("replace"), one
-   * opened from inside the current one ("push"), or more of the current one. */
-  const loadCollection = async (
-    url: string,
-    kind: CollectionKind | null,
-    mode: "replace" | "push" | "append",
-    title = "",
-  ) => {
-    const req = ++collectionReqRef.current;
-    const blank = {
-      url,
-      kind: kind ?? "playlist",
-      title,
-      pluginName: "",
-      items: [],
-      hasMore: false,
-      loading: true,
-      nextOffset: 0,
-    };
-    // A level left while loading keeps what it had, and may load more later.
-    const settle = (v: (typeof collStack)[number]) => (v.loading ? { ...v, loading: false, hasMore: true } : v);
-    let offset = 0;
-    setCollStack((stack) => {
-      if (mode === "append" && stack.length > 0) {
-        const top = stack[stack.length - 1];
-        offset = top.nextOffset;
-        return [...stack.slice(0, -1), { ...top, loading: true, error: undefined }];
-      }
-      return mode === "push" ? [...stack.map(settle), blank] : [blank];
-    });
-    // setCollStack runs its updater at once, so `offset` is set by now.
-    const updateTop = (f: (v: (typeof collStack)[number]) => (typeof collStack)[number]) =>
-      setCollStack((stack) =>
-        stack.length > 0 && stack[stack.length - 1].url === url ? [...stack.slice(0, -1), f(stack[stack.length - 1])] : stack,
-      );
-    try {
-      const c = await pluginCollection(url, kind, COLLECTION_PAGE, offset);
-      if (req !== collectionReqRef.current) return;
-      updateTop((prev) => {
-        const base = mode === "append" ? prev.items : [];
-        const seen = new Set(base.map((i) => i.webpage_url));
-        const fresh = c.items.filter((i) => !seen.has(i.webpage_url));
-        return {
-          ...prev,
-          kind: c.kind,
-          title: c.title || prev.title,
-          pluginName: c.plugin_name,
-          description: c.description ?? prev.description,
-          thumbnail: c.thumbnail ?? prev.thumbnail,
-          itemCount: c.item_count ?? prev.itemCount,
-          items: [...base, ...fresh],
-          hasMore: fresh.length > 0 && c.items.length >= COLLECTION_PAGE - 1,
-          loading: false,
-          nextOffset: offset + COLLECTION_PAGE,
-        };
-      });
-    } catch (e) {
-      if (req !== collectionReqRef.current) return;
-      updateTop((prev) => ({ ...prev, loading: false, hasMore: false, error: String(e) }));
-    }
-  };
 
   const openCollection = (url: string, kind: CollectionKind | null, title = "", inside = false) => {
     setPlaying(null);
@@ -569,79 +485,7 @@ export default function App() {
       return;
     }
     if (!hasSearchPlugin) return;
-    const reqId = ++searchReqRef.current;
-    remoteQueryRef.current = q;
-    remoteBusyRef.current = true;
-    remoteOffsetRef.current = 0;
-    remoteUrlsRef.current.clear();
-    remoteHasMoreRef.current = false;
-    remoteEmptyStreak.current = 0;
-    setRemoteSearching(true);
-    setRemoteLoadingMore(false);
-    setRemoteHasMore(false);
-    setRemoteError("");
-    void loadCollectionShelf(q);
-    try {
-      const res = await pluginSearch(q, 16, 0);
-      if (reqId !== searchReqRef.current) return;
-      remoteUrlsRef.current = new Set(res.map((x) => x.webpage_url));
-      setRemoteResults(res);
-      remoteOffsetRef.current = 16;
-      const more = res.length >= 4;
-      remoteHasMoreRef.current = more;
-      setRemoteHasMore(more);
-    } catch (e) {
-      if (reqId !== searchReqRef.current) return;
-      setRemoteError(String(e));
-      setRemoteResults([]);
-    } finally {
-      if (reqId === searchReqRef.current) {
-        remoteBusyRef.current = false;
-        setRemoteSearching(false);
-      }
-    }
-  };
-
-  const loadMoreRemoteSearch = async () => {
-    const q = remoteQueryRef.current.trim();
-    if (!q || !hasSearchPlugin || remoteBusyRef.current || !remoteHasMoreRef.current) return;
-    if (remoteOffsetRef.current >= 400) {
-      remoteHasMoreRef.current = false;
-      setRemoteHasMore(false);
-      return;
-    }
-    const reqId = searchReqRef.current;
-    const nextOff = remoteOffsetRef.current;
-    remoteBusyRef.current = true;
-    setRemoteLoadingMore(true);
-    try {
-      const more = await pluginSearch(q, 12, nextOff);
-      if (reqId !== searchReqRef.current) return;
-      const fresh = more.filter((x) => !remoteUrlsRef.current.has(x.webpage_url));
-      for (const item of fresh) remoteUrlsRef.current.add(item.webpage_url);
-      if (fresh.length > 0) {
-        setRemoteResults((prev) => [...prev, ...fresh]);
-        remoteEmptyStreak.current = 0;
-      } else {
-        remoteEmptyStreak.current += 1;
-        if (remoteEmptyStreak.current >= 2 || more.length === 0) {
-          remoteHasMoreRef.current = false;
-          setRemoteHasMore(false);
-        }
-      }
-      remoteOffsetRef.current = nextOff + 12;
-    } catch {
-      remoteEmptyStreak.current += 1;
-      if (remoteEmptyStreak.current >= 2) {
-        remoteHasMoreRef.current = false;
-        setRemoteHasMore(false);
-      }
-    } finally {
-      if (reqId === searchReqRef.current) {
-        remoteBusyRef.current = false;
-        setRemoteLoadingMore(false);
-      }
-    }
+    await searchOnline(q);
   };
 
   useEffect(() => {
@@ -1078,17 +922,7 @@ export default function App() {
               setQuery(v);
               setSearchFocused(true);
               if (!v.trim()) {
-                searchReqRef.current += 1;
-                remoteQueryRef.current = "";
-                remoteOffsetRef.current = 0;
-                remoteBusyRef.current = false;
-                remoteHasMoreRef.current = false;
-                remoteUrlsRef.current.clear();
-                setRemoteResults([]);
-                setRemoteHasMore(false);
-                setRemoteSearching(false);
-                setRemoteLoadingMore(false);
-                setRemoteError("");
+                clearRemoteSearch();
               }
             }}
             onKeyDown={(e) => {
@@ -1124,18 +958,8 @@ export default function App() {
             <button
               className="search-clear"
               onClick={() => {
-                searchReqRef.current += 1;
-                remoteQueryRef.current = "";
-                remoteOffsetRef.current = 0;
-                remoteBusyRef.current = false;
-                remoteHasMoreRef.current = false;
-                remoteUrlsRef.current.clear();
+                clearRemoteSearch();
                 setQuery("");
-                setRemoteResults([]);
-                setRemoteHasMore(false);
-                setRemoteSearching(false);
-                setRemoteLoadingMore(false);
-                setRemoteError("");
               }}
               title={t("topbar.clearSearch")}
             >
@@ -1466,10 +1290,7 @@ export default function App() {
               trail={collStack.slice(0, -1).map((c) => c.title).filter(Boolean)}
               cols={gridCols.video}
               resolvingUrl={resolvingUrl}
-              onBack={() => {
-                collectionReqRef.current += 1;
-                setCollStack((stack) => stack.slice(0, -1));
-              }}
+              onBack={closeCollection}
               onLoadMore={() => void loadCollection(collection.url, collection.kind, "append")}
               onPlay={(r) => void playRemoteUrl(r.webpage_url, r.title)}
               onOpen={(r) => openCollectionItem(r, true)}
