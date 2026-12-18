@@ -1997,7 +1997,7 @@ pub async fn plugin_recommendations(
         return Ok(Vec::new());
     }
     let user_offset = (page_idx % 4) * 6;
-    let explore_offset = (page_idx / EXPLORE_TOPICS.len() as u32) * 6;
+    let explore_offset = (page_idx / EXPLORE_TOPIC_COUNT as u32) * 6;
     let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend);
     if target_kind == "short" {
         // The Shorts feed asks only sources that have Shorts.
@@ -2093,7 +2093,12 @@ pub async fn plugin_recommendations(
     .map_err(|e| e.to_string())?
 }
 
-const EXPLORE_TOPICS: &[&str] = &[
+/// How many explore topics each language has; the feed goes round them.
+const EXPLORE_TOPIC_COUNT: usize = 16;
+
+/// Broad topics that fill the feed beside the user's own, and the whole feed
+/// for someone who has not watched anything yet.
+const EXPLORE_TOPICS_EN: [&str; EXPLORE_TOPIC_COUNT] = [
     "trending music",
     "gaming highlights",
     "tech review",
@@ -2112,6 +2117,35 @@ const EXPLORE_TOPICS: &[&str] = &[
     "design showcase",
 ];
 
+/// The explore topics for a Vietnamese interface.
+const EXPLORE_TOPICS_VI: [&str; EXPLORE_TOPIC_COUNT] = [
+    "nhạc trẻ mới nhất",
+    "nhạc lofi chill",
+    "review công nghệ",
+    "game hay",
+    "du lịch việt nam",
+    "ẩm thực đường phố",
+    "khám phá khoa học",
+    "hài hước",
+    "bóng đá highlights",
+    "trailer phim chiếu rạp",
+    "nhạc acoustic",
+    "nấu ăn ngon",
+    "phim hoạt hình",
+    "học lập trình",
+    "thiên nhiên 4k",
+    "podcast",
+];
+
+/// The explore topics in the language the user picked for the app (English
+/// for any language without its own list).
+fn explore_topics(lang: Option<&str>) -> &'static [&'static str; EXPLORE_TOPIC_COUNT] {
+    match lang {
+        Some("vi") => &EXPLORE_TOPICS_VI,
+        _ => &EXPLORE_TOPICS_EN,
+    }
+}
+
 /// Small deterministic shuffle (xorshift), so a seed always gives the same order.
 fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
     let mut x = u64::from(seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -2123,61 +2157,80 @@ fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
     }
 }
 
+/// The queries one page of the feed is built from: up to two topics of the
+/// user's own and one explore topic. See `pick_seed_queries`.
 fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec<String>, String) {
-    let mut all_distinct: Vec<String> = Vec::new();
-    let mut seen_tokens: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let titles: Vec<String> =
+        db.0.lock()
+            .ok()
+            .and_then(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT title FROM media_meta ORDER BY updated_at DESC LIMIT 30")
+                    .ok()?;
+                let rows = stmt.query_map([], |r| r.get::<_, String>(0)).ok()?;
+                Some(rows.flatten().collect())
+            })
+            .unwrap_or_default();
+    let topics = explore_topics(ui_language(db).as_deref());
+    pick_seed_queries(&history_topics(&titles), topics, page_idx, seed)
+}
 
-    if let Ok(conn) = db.0.lock() {
-        if let Ok(mut stmt) =
-            conn.prepare("SELECT title FROM media_meta ORDER BY updated_at DESC LIMIT 30")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
-                for title in rows.flatten() {
-                    let words: Vec<String> = title
-                        .split(|c: char| !c.is_alphanumeric())
-                        .filter(|w| w.chars().count() >= 2)
-                        .take(3)
-                        .map(|w| w.to_lowercase())
-                        .collect();
-                    if words.is_empty() {
-                        continue;
-                    }
-                    if words.iter().any(|w| seen_tokens.contains(w)) {
-                        continue;
-                    }
-                    for w in &words {
-                        seen_tokens.insert(w.clone());
-                    }
-                    all_distinct.push(words.join(" "));
-                    if all_distinct.len() >= 10 {
-                        break;
-                    }
-                }
-            }
+/// Up to ten topics from the titles of what the user watched, newest first:
+/// the first three words of each title, skipping a title that shares a word
+/// with one already taken.
+fn history_topics(titles: &[String]) -> Vec<String> {
+    let mut topics = Vec::new();
+    let mut seen_words = std::collections::HashSet::new();
+    for title in titles {
+        let words: Vec<String> = title
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() >= 2)
+            .take(3)
+            .map(|w| w.to_lowercase())
+            .collect();
+        if words.is_empty() || words.iter().any(|w| seen_words.contains(w)) {
+            continue;
+        }
+        seen_words.extend(words.iter().cloned());
+        topics.push(words.join(" "));
+        if topics.len() >= 10 {
+            break;
         }
     }
+    topics
+}
 
-    if all_distinct.is_empty() {
-        return (Vec::new(), String::new());
-    }
-
-    if seed != 0 {
-        seeded_shuffle(&mut all_distinct, seed);
-    }
-    // Rotate through distinct user history topics as the user scrolls deeper
+/// Picks one page's queries. With a history: two of its topics, going round
+/// them as the user scrolls, and one explore topic beside them. Without one
+/// (someone new): three explore topics, shuffled by the seed so Refresh brings
+/// others, and taken three at a time so the pages that follow do not repeat
+/// them until every topic has had its turn.
+fn pick_seed_queries(
+    history: &[String],
+    topics: &[&str; EXPLORE_TOPIC_COUNT],
+    page_idx: u32,
+    seed: u32,
+) -> (Vec<String>, String) {
     let page_idx = page_idx as usize;
+    if history.is_empty() {
+        let mut order: Vec<&str> = topics.to_vec();
+        seeded_shuffle(&mut order, seed);
+        // 3 and 16 share no factor, so these steps reach every topic.
+        let at = |i: usize| order[(page_idx * 3 + i) % order.len()].to_string();
+        return (vec![at(0), at(1)], at(2));
+    }
+    let mut own = history.to_vec();
+    if seed != 0 {
+        seeded_shuffle(&mut own, seed);
+    }
     let mut picked: Vec<String> = Vec::new();
-    let take_n = all_distinct.len().min(2);
-    for i in 0..take_n {
-        let idx = (page_idx + i) % all_distinct.len();
-        let seed = all_distinct[idx].clone();
-        if !picked.contains(&seed) {
-            picked.push(seed);
+    for i in 0..own.len().min(2) {
+        let topic = own[(page_idx + i) % own.len()].clone();
+        if !picked.contains(&topic) {
+            picked.push(topic);
         }
     }
-
-    let explore = EXPLORE_TOPICS[page_idx % EXPLORE_TOPICS.len()].to_string();
-    (picked, explore)
+    (picked, topics[page_idx % topics.len()].to_string())
 }
 
 fn diversify_items(items: Vec<RemoteVideoItem>, max_per_uploader: usize) -> Vec<RemoteVideoItem> {
@@ -3209,6 +3262,54 @@ mod tests {
             ),
             "short"
         );
+    }
+
+    #[test]
+    fn a_new_user_gets_explore_topics_in_their_language() {
+        let topics = explore_topics(Some("vi"));
+        assert_eq!(topics, &EXPLORE_TOPICS_VI);
+        assert_eq!(explore_topics(Some("ja")), &EXPLORE_TOPICS_EN);
+        assert_eq!(explore_topics(None), &EXPLORE_TOPICS_EN);
+
+        // No history: every page still has three different queries.
+        let (own, explore) = pick_seed_queries(&[], topics, 0, 42);
+        assert_eq!(own.len(), 2);
+        assert!(!explore.is_empty());
+        assert!(own[0] != own[1] && !own.contains(&explore));
+
+        // Scrolling goes through every topic before one comes back.
+        let mut seen = std::collections::HashSet::new();
+        for page in 0..6 {
+            let (own, explore) = pick_seed_queries(&[], topics, page, 42);
+            seen.extend(own);
+            seen.insert(explore);
+        }
+        assert_eq!(seen.len(), EXPLORE_TOPIC_COUNT);
+
+        // Another seed (Refresh) starts from other topics.
+        assert_ne!(
+            pick_seed_queries(&[], topics, 0, 42),
+            pick_seed_queries(&[], topics, 0, 43)
+        );
+    }
+
+    #[test]
+    fn a_history_gives_its_own_topics() {
+        let titles: Vec<String> = [
+            "Lofi Hip Hop Radio - beats to relax",
+            "lofi girl live",
+            "Alan Walker - Faded",
+            "#1",
+        ]
+        .iter()
+        .map(|t| t.to_string())
+        .collect();
+        let history = history_topics(&titles);
+        // "lofi girl live" shares "lofi" and "#1" has no word of two letters.
+        assert_eq!(history, vec!["lofi hip hop", "alan walker faded"]);
+        let (own, explore) = pick_seed_queries(&history, &EXPLORE_TOPICS_EN, 1, 0);
+        assert_eq!(own, vec!["alan walker faded", "lofi hip hop"]);
+        assert_eq!(explore, EXPLORE_TOPICS_EN[1]);
     }
 
     #[test]
