@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { useI18n } from "../i18n";
+import { errorText, useI18n } from "../i18n";
 import {
   cancelCompress,
   fmtSize,
@@ -165,7 +165,7 @@ export default function QueuePanel({
                   {v.ext.toUpperCase()} · {fmtSize(v.size)}
                   {job ? ` · ${statusText[job.status] ?? job.status}` : ` · ${t("queue.uncompressed")}`}
                   {(job?.status === "running" || job?.status === "paused") && ` · ${Math.round(job.progress)}%`}
-                  {job?.error ? ` — ${job.error}` : ""}
+                  {job?.error ? ` — ${errorText(job.error)}` : ""}
                 </div>
                 {(running || paused) && (
                   <div className="job-bar">
@@ -221,7 +221,7 @@ export default function QueuePanel({
                 <div className="job-row done" key={j.path}>
                   <div className="job-info">
                     <div className="job-name">{j.name}</div>
-                    <div className="job-sub">{j.error ?? t("queue.doneSub")}</div>
+                    <div className="job-sub">{j.error ? errorText(j.error) : t("queue.doneSub")}</div>
                   </div>
                   <span className="done-badge">
                     <CheckIcon size={14} /> {t("queue.doneBadge")}

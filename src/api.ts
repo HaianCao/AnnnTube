@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
+import { errorText } from "./i18n";
 import type {
   AppPaths,
   Capabilities,
@@ -17,6 +18,14 @@ import type {
   RemoteCollection,
   CollectionKind,
 } from "./types";
+
+/** Calls a command of the app's core. A failure is rejected as the text the
+ * user should read, in the language in use (see `errorText`). */
+function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
+  return tauriInvoke<T>(cmd, args).catch((e: unknown) => {
+    throw errorText(e);
+  });
+}
 
 export const listJobs = () => invoke<JobItem[]>("list_jobs");
 export const resetDatabase = () => invoke("reset_database");

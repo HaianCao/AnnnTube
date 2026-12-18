@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { cancelDownload, type DownloadProgress } from "../api";
-import { useI18n, type I18nKey } from "../i18n";
+import { errorText, useI18n, type I18nKey } from "../i18n";
 import type { DownloadEvent } from "../types";
 import { formatBytes, progressPercent } from "../updates";
 import { CheckIcon, CloseIcon, DownloadIcon } from "./Icons";
@@ -112,7 +112,7 @@ export function ProgressDock() {
         const p = ev.payload;
         const tr = tRef.current;
         const key = p.label ? `${kind}:${p.label}` : kind;
-        const vars = { name: p.label ?? "", err: p.error ?? "" };
+        const vars = { name: p.label ?? "", err: p.error ? errorText(p.error) : "" };
         const amount = p.total
           ? `${formatBytes(p.received) || "0 KB"} / ${formatBytes(p.total)}`
           : formatBytes(p.received) || undefined;

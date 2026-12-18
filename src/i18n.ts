@@ -425,6 +425,100 @@ const VI = {
   "ext.permStorage": "Lưu dữ liệu riêng của plugin (tối đa 256 KB)",
   "ext.permLocalNetwork": "Truy cập máy này và mạng nội bộ (ví dụ máy chủ phim trong nhà)",
   "ext.incompatible": "Không hỗ trợ thiết bị này",
+  // Messages from the app's core (src-tauri/src/errors.rs), by code.
+  "err.ffmpeg.start": "Không chạy được ffmpeg: {e}",
+  "err.ffmpeg.process": "Không lấy được tiến trình ffmpeg",
+  "err.compress.stalled": "ffmpeg không phản hồi quá {seconds} giây nên đã bị dừng. Bấm Nén tiếp để thử lại từ đoạn này",
+  "err.compress.ffmpegFailed": "ffmpeg nén lỗi (exit không thành công)",
+  "err.compress.noDuration": "Không đọc được thời lượng video",
+  "err.compress.tempDir": "Không tạo được thư mục tạm: {e}",
+  "err.compress.stopped": "Đã dừng — mở app lên bấm Nén lại để chạy tiếp từ đoạn này",
+  "err.compress.concatList": "Không ghi được danh sách đoạn ghép",
+  "err.compress.joinFailed": "Ghép các đoạn nén lỗi",
+  "err.compress.saveFailed": "Không lưu được file đích (kiểm tra dung lượng ổ đĩa): {e}",
+  "err.compress.noOutput": "File sau nén không tồn tại, giữ nguyên file gốc",
+  "err.compress.trashOriginal": "Đã nén xong nhưng chưa chuyển được file gốc vào Thùng rác (có thể đang mở). Bạn có thể tự xoá file gốc",
+  "err.compress.already": "File này đã được nén trước đó",
+  "err.compress.audio": "File âm thanh không cần nén video AV1",
+  "err.compress.busy": "Đang nén một video khác — chờ xong hoặc huỷ trước",
+  "err.compress.sourceGone": "File gốc không còn tồn tại",
+  "err.compress.interrupted": "Tiến trình nén đã dừng (app tắt/máy tắt) — bấm Nén tiếp để chạy tiếp từ đoạn dở",
+  "err.compress.ended": "Tiến trình nén vừa kết thúc — bấm Nén tiếp để chạy tiếp từ đoạn dở",
+  "err.compress.stoppedMidway": "Đã dừng giữa chừng (đóng app/tắt máy) — bấm Nén tiếp để chạy tiếp từ đoạn dở",
+  "err.db.upgrade": "Không nâng cấp được dữ liệu: {e}",
+  "err.settings.registryUrl": "Đổi Registry URL trong Cài đặt",
+  "err.compress.running": "Đang có tiến trình nén chạy — hãy tạm dừng hoặc huỷ trước",
+  "err.import.copy": "Không sao chép được {file}: {e}",
+  "err.import.finish": "Không hoàn tất sao chép {file}: {e}",
+  "err.folder.create": "Không tạo được thư mục: {e}",
+  "err.subtitle.missing": "File phụ đề không tồn tại",
+  "err.subtitle.format": "Chỉ hỗ trợ phụ đề .srt hoặc .vtt",
+  "err.subtitle.noFolder": "Không xác định được thư mục video",
+  "err.subtitle.copy": "Không sao chép được phụ đề: {e}",
+  "err.video.delete": "Không xoá được file video",
+  "err.update.check": "Không kiểm tra được bản cập nhật ({e})",
+  "err.update.badInfo": "Thông tin cập nhật không hợp lệ ({e})",
+  "err.update.insecure": "Liên kết bản cập nhật không an toàn (cần https)",
+  "err.update.noHash": "Thông tin cập nhật thiếu mã kiểm tra sha256",
+  "err.update.hashMismatch": "File tải về không khớp mã kiểm tra, đã huỷ cài đặt",
+  "err.update.badPath": "Đường dẫn bộ cài không hợp lệ",
+  "err.update.launch": "Không chạy được bộ cài ({e})",
+  "err.update.unsupported": "Tự cập nhật chưa hỗ trợ hệ điều hành này",
+  "err.update.none": "Không có bản cập nhật mới",
+  "err.update.noBuild": "Chưa có bản cập nhật cho hệ điều hành này",
+  "err.process.start": "Không chạy được tiến trình: {e}",
+  "err.source.timeout": "Hết thời gian chờ phản hồi từ nguồn online (timeout)",
+  "err.unsupported": "{feature} chưa được hỗ trợ trên thiết bị này",
+  "err.feature.compress": "Nén AV1",
+  "err.feature.reveal": "Mở thư mục chứa file",
+  "err.feature.trash": "Xoá vào Thùng rác",
+  "err.feature.engine": "Engine yt-dlp",
+  "err.browser.open": "Không mở được trình duyệt: {e}",
+  "err.folder.open": "Không mở được thư mục: {e}",
+  "err.plugin.unknownError": "Lỗi không rõ trong plugin",
+  "err.plugin.timeout": "Extension chạy quá thời gian cho phép",
+  "err.plugin.load": "Lỗi khi nạp extension: {e}",
+  "err.collections.unsupported": "{source} chưa mở được kênh hoặc playlist",
+  "err.plugin.tooBig": "Mã extension vượt quá 2 MB",
+  "err.plugin.hashMismatch": "Mã extension không khớp mã băm SHA-256 trong Registry",
+  "err.collections.unsupportedHere": "Nguồn này chưa mở được kênh hoặc playlist",
+  "err.login.badUrl": "URL đăng nhập không hợp lệ",
+  "err.stream.drm": "Video này được bảo vệ bản quyền (DRM) nên AnnnTube không phát được",
+  "err.stream.failed": "Không lấy được luồng phát ({e})",
+  "err.stream.imagesOnly": "Bài đăng này chỉ chứa hình ảnh, AnnnTube hiện chỉ hỗ trợ phát video và âm thanh.",
+  "err.stream.none": "Không lấy được luồng phát từ URL này",
+  "err.stream.badMetadata": "Lỗi đọc metadata stream: {e}",
+  "err.stream.noDirectUrl": "Không tìm thấy stream URL trực tiếp",
+  "err.ytdlp.start": "Không chạy được yt-dlp: {e}",
+  "err.download.noOutput": "yt-dlp không báo file đầu ra",
+  "err.download.busy": "Đang tải một video khác — hãy chờ tải xong hoặc bấm Hủy trước",
+  "err.download.tempDir": "Không tạo được thư mục tải tạm: {e}",
+  "err.download.cancelled": "Đã hủy tải video",
+  "err.download.move": "Không chuyển được file đã tải vào thư viện: {e}",
+  "err.download.failed": "Tải video thất bại",
+  "err.download.failedWith": "Tải video thất bại: {detail}",
+  "err.ext.notInRegistry": "Registry không có extension \"{id}\"",
+  "err.ext.platform": "Extension này không hỗ trợ thiết bị hiện tại",
+  "err.ext.needsApp": "Extension này cần AnnnTube {version} trở lên, hãy cập nhật app trước",
+  "err.ext.invalid": "Extension không hợp lệ: {detail}",
+  "err.ext.cannotDisableLocal": "Không thể tắt nguồn mặc định của hệ thống",
+  "err.engine.download": "Tải yt-dlp thất bại ({e})",
+  "err.engine.update": "Không cập nhật được yt-dlp: {e}",
+  "err.engine.updateFailed": "Cập nhật yt-dlp thất bại",
+  "err.link.noSource": "Link chưa khớp với nguồn nào đang bật trong Extensions",
+  "err.search.failed": "Tìm kiếm {source} thất bại ({e})",
+  "err.search.failedEngine": "Tìm kiếm {source} thất bại (hãy kiểm tra Engine yt-dlp trong Extensions)",
+  "err.ext.download": "Không tải được mã extension: {e}",
+  "err.ext.saveScript": "Không lưu được mã extension: {e}",
+  "err.ext.save": "Không lưu được extension: {e}",
+  "err.ext.cannotRemoveLocal": "Không thể gỡ nguồn mặc định của hệ thống",
+  "err.ext.badId": "ID extension không hợp lệ",
+  "err.ext.remove": "Không gỡ được extension: {e}",
+  "err.registry.https": "Registry URL phải dùng https:// (http:// chỉ cho máy chủ thử trên máy)",
+  "err.registry.readLocal": "Không đọc được file Registry cục bộ: {e}",
+  "err.registry.badUrl": "Registry URL phải bắt đầu bằng http://, https:// hoặc là đường dẫn tới registry.json",
+  "err.registry.fetch": "Không tải được Registry từ URL này (kiểm tra mạng hoặc URL)",
+  "err.registry.badFormat": "File registry.json sai định dạng: {e}",
 } as const;
 
 export type I18nKey = keyof typeof VI;
@@ -809,6 +903,100 @@ const EN: Record<I18nKey, string> = {
   "ext.permStorage": "Store its own data (up to 256 KB)",
   "ext.permLocalNetwork": "Reach this computer and the local network (a home media server, say)",
   "ext.incompatible": "Not supported on this device",
+  // Messages from the app's core (src-tauri/src/errors.rs), by code.
+  "err.ffmpeg.start": "Could not start ffmpeg: {e}",
+  "err.ffmpeg.process": "Could not follow the ffmpeg process",
+  "err.compress.stalled": "ffmpeg stopped responding for {seconds} seconds and was stopped. Press Resume to try this part again",
+  "err.compress.ffmpegFailed": "ffmpeg failed while compressing",
+  "err.compress.noDuration": "Could not read the video's length",
+  "err.compress.tempDir": "Could not create a temporary folder: {e}",
+  "err.compress.stopped": "Stopped — press Compress again to go on from this part",
+  "err.compress.concatList": "Could not write the list of parts to join",
+  "err.compress.joinFailed": "Joining the compressed parts failed",
+  "err.compress.saveFailed": "Could not save the compressed file (check the free disk space): {e}",
+  "err.compress.noOutput": "The compressed file is missing; the original was kept",
+  "err.compress.trashOriginal": "Compressed, but the original could not be moved to the Recycle Bin (it may be open). You can delete it yourself",
+  "err.compress.already": "This file was already compressed",
+  "err.compress.audio": "An audio file needs no AV1 video compression",
+  "err.compress.busy": "Another video is being compressed — wait for it or cancel it first",
+  "err.compress.sourceGone": "The original file no longer exists",
+  "err.compress.interrupted": "Compression stopped (the app or computer was closed) — press Resume to go on from where it was",
+  "err.compress.ended": "Compression has just ended — press Resume to go on from where it was",
+  "err.compress.stoppedMidway": "Stopped midway (the app or computer was closed) — press Resume to go on from where it was",
+  "err.db.upgrade": "Could not upgrade the app's data: {e}",
+  "err.settings.registryUrl": "Change the registry URL in Settings",
+  "err.compress.running": "A compression is running — pause or cancel it first",
+  "err.import.copy": "Could not copy {file}: {e}",
+  "err.import.finish": "Could not finish copying {file}: {e}",
+  "err.folder.create": "Could not create the folder: {e}",
+  "err.subtitle.missing": "The subtitle file does not exist",
+  "err.subtitle.format": "Only .srt and .vtt subtitles are supported",
+  "err.subtitle.noFolder": "Could not tell the video's folder",
+  "err.subtitle.copy": "Could not copy the subtitles: {e}",
+  "err.video.delete": "Could not delete the video file",
+  "err.update.check": "Could not check for updates ({e})",
+  "err.update.badInfo": "The update information is not valid ({e})",
+  "err.update.insecure": "The update link is not secure (https is needed)",
+  "err.update.noHash": "The update information has no sha256 checksum",
+  "err.update.hashMismatch": "The downloaded file does not match its checksum; it was not installed",
+  "err.update.badPath": "The installer's path is not valid",
+  "err.update.launch": "Could not start the installer ({e})",
+  "err.update.unsupported": "Updating itself is not supported on this system yet",
+  "err.update.none": "There is no new version",
+  "err.update.noBuild": "There is no update for this system yet",
+  "err.process.start": "Could not start the process: {e}",
+  "err.source.timeout": "The online source took too long to answer",
+  "err.unsupported": "{feature} is not supported on this device yet",
+  "err.feature.compress": "AV1 compression",
+  "err.feature.reveal": "Showing a file in its folder",
+  "err.feature.trash": "Moving to the Recycle Bin",
+  "err.feature.engine": "The yt-dlp engine",
+  "err.browser.open": "Could not open the browser: {e}",
+  "err.folder.open": "Could not open the folder: {e}",
+  "err.plugin.unknownError": "Unknown error in the extension",
+  "err.plugin.timeout": "The extension took too long",
+  "err.plugin.load": "The extension failed to load: {e}",
+  "err.collections.unsupported": "{source} cannot open channels or playlists yet",
+  "err.plugin.tooBig": "The extension's script is over 2 MB",
+  "err.plugin.hashMismatch": "The extension's script does not match its SHA-256 in the registry",
+  "err.collections.unsupportedHere": "This source cannot open channels or playlists yet",
+  "err.login.badUrl": "The sign-in URL is not valid",
+  "err.stream.drm": "This video is copy-protected (DRM), so AnnnTube cannot play it",
+  "err.stream.failed": "Could not get the stream ({e})",
+  "err.stream.imagesOnly": "This post has only images; AnnnTube plays video and audio only.",
+  "err.stream.none": "Could not get a stream from this link",
+  "err.stream.badMetadata": "Could not read the stream's details: {e}",
+  "err.stream.noDirectUrl": "No direct stream link was found",
+  "err.ytdlp.start": "Could not start yt-dlp: {e}",
+  "err.download.noOutput": "yt-dlp did not report the file it wrote",
+  "err.download.busy": "Another video is downloading — wait for it or cancel it first",
+  "err.download.tempDir": "Could not create the download folder: {e}",
+  "err.download.cancelled": "Download cancelled",
+  "err.download.move": "Could not move the download into the library: {e}",
+  "err.download.failed": "Download failed",
+  "err.download.failedWith": "Download failed: {detail}",
+  "err.ext.notInRegistry": "The registry has no extension \"{id}\"",
+  "err.ext.platform": "This extension does not support this device",
+  "err.ext.needsApp": "This extension needs AnnnTube {version} or newer; update the app first",
+  "err.ext.invalid": "The extension is not valid: {detail}",
+  "err.ext.cannotDisableLocal": "The built-in source cannot be turned off",
+  "err.engine.download": "Downloading yt-dlp failed ({e})",
+  "err.engine.update": "Could not update yt-dlp: {e}",
+  "err.engine.updateFailed": "Updating yt-dlp failed",
+  "err.link.noSource": "No source turned on in Extensions handles this link",
+  "err.search.failed": "Searching {source} failed ({e})",
+  "err.search.failedEngine": "Searching {source} failed (check the yt-dlp engine in Extensions)",
+  "err.ext.download": "Could not download the extension's script: {e}",
+  "err.ext.saveScript": "Could not save the extension's script: {e}",
+  "err.ext.save": "Could not save the extension: {e}",
+  "err.ext.cannotRemoveLocal": "The built-in source cannot be removed",
+  "err.ext.badId": "The extension id is not valid",
+  "err.ext.remove": "Could not remove the extension: {e}",
+  "err.registry.https": "The registry URL must use https:// (http:// only for a test server on this computer)",
+  "err.registry.readLocal": "Could not read the local registry file: {e}",
+  "err.registry.badUrl": "The registry URL must start with http:// or https://, or be the path of a registry.json",
+  "err.registry.fetch": "Could not load the registry from this URL (check the network or the URL)",
+  "err.registry.badFormat": "registry.json is not in the right format: {e}",
 };
 
 export const DICTS: Record<BuiltinLang, Record<I18nKey, string>> = { vi: VI, en: EN };
@@ -836,6 +1024,56 @@ const I18nCtx = createContext<I18nCtxValue>({
   registerLocale: () => undefined,
   t: (k) => VI[k],
 });
+
+type Translate = (key: I18nKey, vars?: Record<string, string | number>) => string;
+
+function fill(text: string, vars?: Record<string, string | number>): string {
+  if (!vars) return text;
+  for (const [k, v] of Object.entries(vars)) {
+    text = text.split(`{${k}}`).join(String(v));
+  }
+  return text;
+}
+
+/** The translation in use, for code outside React (see `errorText`). */
+let activeTranslate: Translate = (key, vars) => fill(EN[key] ?? VI[key] ?? key, vars);
+
+interface CodedMessage {
+  err: string;
+  p?: Record<string, string>;
+}
+
+function parseCoded(text: string): CodedMessage | null {
+  if (!text.startsWith('{"err":')) return null;
+  try {
+    const v = JSON.parse(text) as CodedMessage;
+    return typeof v?.err === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a failure is the core's message `code` (one without
+ * parameters), whether it is still coded or already shown as text. */
+export function isErrorCode(e: unknown, code: string): boolean {
+  const text = e instanceof Error ? e.message : String(e);
+  return parseCoded(text)?.err === code || text === errorText(JSON.stringify({ err: code, p: {} }));
+}
+
+/** A failure as the user should read it: a coded message from the core in
+ * the language in use, with any message it wraps translated too; other text
+ * (a system error, an extension's own words) as it is. */
+export function errorText(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  const coded = parseCoded(text);
+  if (!coded) return text;
+  const vars: Record<string, string> = {};
+  for (const [k, v] of Object.entries(coded.p ?? {})) vars[k] = errorText(v);
+  const key = `err.${coded.err}`;
+  const out = activeTranslate(key as I18nKey, vars);
+  // A code this build has no text for: the code and its details.
+  return out === key ? [coded.err, ...Object.values(vars)].join(": ") : out;
+}
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(loadLang);
@@ -867,20 +1105,17 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   ];
 
   const t = useCallback(
-    (key: I18nKey, vars?: Record<string, string | number>): string => {
-      let text =
+    (key: I18nKey, vars?: Record<string, string | number>): string =>
+      fill(
         (lang === "vi" || lang === "en" ? DICTS[lang][key] : customLocales[lang]?.dict[key]) ??
-        EN[key] ??
-        VI[key];
-      if (vars) {
-        for (const [k, v] of Object.entries(vars)) {
-          text = text.split(`{${k}}`).join(String(v));
-        }
-      }
-      return text;
-    },
+          EN[key] ??
+          VI[key] ??
+          key,
+        vars,
+      ),
     [lang, customLocales],
   );
+  activeTranslate = t;
 
   return createElement(
     I18nCtx.Provider,

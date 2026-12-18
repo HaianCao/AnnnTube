@@ -394,3 +394,18 @@ describe("theme values", () => {
     }
   });
 });
+
+describe("messages from the core", () => {
+  it("are shown in the language in use, with what they wrap", async () => {
+    const { errorText, isErrorCode } = await import("../i18n");
+    const inner = JSON.stringify({ err: "process.start", p: { e: "not found" } });
+    const outer = JSON.stringify({ err: "search.failed", p: { source: "YouTube", e: inner } });
+    expect(errorText(outer)).toBe("Searching YouTube failed (Could not start the process: not found)");
+    expect(errorText("plain text from an extension")).toBe("plain text from an extension");
+    expect(errorText(JSON.stringify({ err: "no.such.code", p: { e: "x" } }))).toBe("no.such.code: x");
+    const cancelled = JSON.stringify({ err: "download.cancelled", p: {} });
+    expect(isErrorCode(cancelled, "download.cancelled")).toBe(true);
+    expect(isErrorCode(errorText(cancelled), "download.cancelled")).toBe(true);
+    expect(isErrorCode("Download failed", "download.cancelled")).toBe(false);
+  });
+});
