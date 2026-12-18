@@ -1,0 +1,119 @@
+import { clearProgress, markWatched, revealInFolder } from "../api";
+import { useI18n } from "../i18n";
+import type { VideoItem } from "../types";
+import { CheckIcon, DownloadIcon, FolderIcon, PlusIcon, RotateCcwIcon, TrashIcon } from "./Icons";
+
+/** The menu of a library or history video, opened by a right click at x, y. */
+export function VideoContextMenu({
+  menu,
+  onClose,
+  onChanged,
+  onDownload,
+  onEdit,
+  onDelete,
+  canReveal,
+  canTrash,
+}: {
+  menu: { x: number; y: number; item: VideoItem };
+  onClose: () => void;
+  /** After the video's progress changed. */
+  onChanged: () => void;
+  onDownload: (item: VideoItem) => void;
+  onEdit: (item: VideoItem) => void;
+  onDelete: (item: VideoItem) => void;
+  canReveal: boolean;
+  canTrash: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="ctx-menu"
+      style={{
+        left: Math.min(menu.x, window.innerWidth - 220),
+        top: Math.min(menu.y, window.innerHeight - 160),
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        onClick={async () => {
+          const item = menu.item;
+          const key = item.mediaKey ?? item.path;
+          onClose();
+          if (item.watched) {
+            await clearProgress(key);
+          } else {
+            await markWatched(key, item.duration);
+          }
+          onChanged();
+        }}
+      >
+        {menu.item.watched ? <RotateCcwIcon size={15} /> : <CheckIcon size={15} />}
+        <span>{menu.item.watched ? t("ctx.markUnwatched") : t("ctx.markWatched")}</span>
+      </button>
+      {menu.item.progress > 0 && !menu.item.watched && (
+        <button
+          onClick={async () => {
+            const item = menu.item;
+            const key = item.mediaKey ?? item.path;
+            onClose();
+            await clearProgress(key);
+            onChanged();
+          }}
+        >
+          <TrashIcon size={15} />
+          <span>{t("ctx.clearProgress")}</span>
+        </button>
+      )}
+      {menu.item.sourceId && menu.item.sourceId !== "local" ? (
+        <button
+          onClick={() => {
+            const item = menu.item;
+            onClose();
+            onDownload(item);
+          }}
+        >
+          <DownloadIcon size={15} />
+          <span>{t("ctx.download")}</span>
+        </button>
+      ) : (
+        <>
+          <button
+            onClick={() => {
+              const item = menu.item;
+              onClose();
+              onEdit(item);
+            }}
+          >
+            <PlusIcon size={15} />
+            <span>{t("ctx.editMeta")}</span>
+          </button>
+          {canReveal && (
+          <button
+            onClick={() => {
+              const path = menu.item.path;
+              onClose();
+              void revealInFolder(path);
+            }}
+          >
+            <FolderIcon size={15} />
+            <span>{t("ctx.reveal")}</span>
+          </button>
+          )}
+          {canTrash && (
+          <button
+            className="ctx-danger"
+            onClick={() => {
+              const item = menu.item;
+              onClose();
+              onDelete(item);
+            }}
+          >
+            <TrashIcon size={15} />
+            <span>{t("ctx.delete")}</span>
+          </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

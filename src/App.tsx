@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 // by one that returns a Promise, which is always truthy, so `if (!confirm(...))`
 // never stopped anything.
 import { confirm as askConfirm, open } from "@tauri-apps/plugin-dialog";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import Player from "./components/Player";
 import QueuePanel from "./components/QueuePanel";
@@ -24,35 +23,16 @@ import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./t
 import { isErrorCode, LANG_KEY, useI18n, type Lang } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
-  BrandLogo,
-  CheckIcon,
-  ClockPlayIcon,
-  CloseIcon,
-  CompressIcon,
-  DownloadIcon,
-  FolderIcon,
-  GridIcon,
-  HistoryIcon,
-  HomeIcon,
-  MenuIcon,
-  PlusIcon,
   PuzzleIcon,
   RefreshIcon,
-  RotateCcwIcon,
   SearchIcon,
-  SettingsIcon,
   ShortsIcon,
   TrashIcon,
   UploadCloudIcon,
-  WinCloseIcon,
-  WinMaxIcon,
-  WinMinIcon,
-  WinRestoreIcon,
 } from "./components/Icons";
 import {
   checkFfmpeg,
   clearHistory,
-  clearProgress,
   deleteVideo,
   getAppPaths,
   getSetting,
@@ -60,14 +40,12 @@ import {
   autoUpdateExtensions,
   listPlugins,
   listRemoteMedia,
-  markWatched,
   pluginDownload,
   pluginLinkKind,
   pluginRelated,
   pluginResolve,
   remoteProxyUrl,
   resetDatabase,
-  revealInFolder,
   scanVideos,
   setSetting,
   upsertMediaMeta,
@@ -93,6 +71,9 @@ import type {
   VideoItem,
 } from "./types";
 import { Card, Thumb } from "./components/LibraryCard";
+import { Sidebar, type View } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
+import { VideoContextMenu } from "./components/VideoContextMenu";
 import { useCollections } from "./hooks/useCollections";
 import { useGridCols } from "./hooks/useGridCols";
 import { useRecommendations, useShortRecommendations } from "./hooks/useRecommendations";
@@ -101,7 +82,6 @@ import { useToast } from "./hooks/useToast";
 import { useWindowFrame } from "./hooks/useWindowFrame";
 import { PagedRow } from "./components/PagedRow";
 
-type View = "home" | "shorts" | "continue" | "all" | "history" | "queue" | "extensions" | "settings";
 type SortBy = "recent" | "name" | "duration";
 type FilterBy = "all" | "unwatched" | "compressed";
 
@@ -845,6 +825,14 @@ export default function App() {
     gridCols.short,
   ]);
 
+  /** Opens one of the sidebar's pages, closing what plays and what is open. */
+  const navigate = (v: View) => {
+    setView(v);
+    setPlaying(null);
+    setShortsFeed(null);
+    setCollStack([]);
+  };
+
   const pickVideos = () => {
     setImportModal({ paths: [] });
   };
@@ -894,210 +882,37 @@ export default function App() {
 
   return (
     <div className={`app${maximized ? " is-max" : ""}`}>
-      <header className="topbar" data-tauri-drag-region>
-        <div className="topbar-left">
-          <button
-            className="ghost-btn icon-only"
-            onClick={() => setSidebarOpen((o) => !o)}
-            title={sidebarOpen ? t("app.sidebarCollapse") : t("app.sidebarExpand")}
-          >
-            <MenuIcon size={17} />
-          </button>
-          <div className="logo" onClick={() => { setPlaying(null); setView("home"); }}>
-            <BrandLogo size={30} />
-            <span className="logo-text">
-              Annn<span className="logo-accent">Tube</span>
-            </span>
-          </div>
-        </div>
-        <div className="search-box">
-          <SearchIcon size={16} className="search-icon" />
-          <input
-            ref={searchInputRef}
-            value={query}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => window.setTimeout(() => setSearchFocused(false), 160)}
-            onChange={(e) => {
-              const v = e.target.value;
-              setQuery(v);
-              setSearchFocused(true);
-              if (!v.trim()) {
-                clearRemoteSearch();
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                void handleSearchEnter();
-              }
-            }}
-            placeholder={
-              hasAnyPlugin
-                ? t("topbar.searchOnlinePlaceholder")
-                : t("topbar.searchPlaceholder")
-            }
-          />
-          {searchFocused && suggestions.length > 0 && (
-            <div className="search-suggest">
-              {suggestions.map((s) => (
-                <button
-                  key={s}
-                  className="search-suggest-item"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setQuery(s);
-                    void handleSearchEnter(s);
-                  }}
-                >
-                  <SearchIcon size={13} />
-                  <span>{s}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {query && (
-            <button
-              className="search-clear"
-              onClick={() => {
-                clearRemoteSearch();
-                setQuery("");
-              }}
-              title={t("topbar.clearSearch")}
-            >
-              <CloseIcon size={14} />
-            </button>
-          )}
-        </div>
-        <div className="topbar-actions">
-          <button
-            className="primary-btn add-top-btn"
-            onClick={() => void pickVideos()}
-            title={t("app.importFiles")}
-          >
-            <PlusIcon size={15} />
-            <span className="btn-label">{t("topbar.addVideo")}</span>
-          </button>
-          <button
-            className="ghost-btn rescan-top-btn"
-            onClick={() => setRefreshKey((k) => k + 1)}
-            title={t("topbar.rescan")}
-          >
-            <RefreshIcon size={15} className={loading ? "spin" : ""} />
-            <span className="btn-label">{t("topbar.rescan")}</span>
-          </button>
-          {caps.window_controls && (
-          <div className="win-controls">
-            <button
-              className="win-btn"
-              onClick={() => void getCurrentWindow().minimize()}
-              title={t("win.minimize")}
-            >
-              <WinMinIcon size={14} />
-            </button>
-            <button
-              className="win-btn"
-              onClick={() => void getCurrentWindow().toggleMaximize()}
-              title={maximized ? t("win.restore") : t("win.maximize")}
-            >
-              {maximized ? <WinRestoreIcon size={13} /> : <WinMaxIcon size={13} />}
-            </button>
-            <button
-              className="win-btn close"
-              onClick={() => void getCurrentWindow().close()}
-              title={t("win.close")}
-            >
-              <WinCloseIcon size={14} />
-            </button>
-          </div>
-          )}
-        </div>
-      </header>
+      <TopBar
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((o) => !o)}
+        onHome={() => { setPlaying(null); setView("home"); }}
+        query={query}
+        onQueryChange={setQuery}
+        onClearResults={clearRemoteSearch}
+        onSearch={(q) => void handleSearchEnter(q)}
+        searchFocused={searchFocused}
+        onSearchFocus={setSearchFocused}
+        suggestions={suggestions}
+        inputRef={searchInputRef}
+        searchesOnline={hasAnyPlugin}
+        onAddVideos={() => void pickVideos()}
+        onRescan={() => setRefreshKey((k) => k + 1)}
+        scanning={loading}
+        windowControls={caps.window_controls}
+        maximized={maximized}
+      />
 
       <div className="body">
-        {sidebarOpen && (
-          <div
-            className="sidebar-backdrop"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
-        <aside className={`sidebar${sidebarOpen ? "" : " collapsed"}`}>
-          <button
-            className={view === "home" ? "side-item active" : "side-item"}
-            onClick={() => { setView("home"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-          >
-            <HomeIcon size={18} />
-            <span>{t("nav.home")}</span>
-          </button>
-          <button
-            className={view === "shorts" ? "side-item active" : "side-item"}
-            onClick={() => { setView("shorts"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-          >
-            <ShortsIcon size={18} />
-            <span>{t("nav.shorts")}</span>
-          </button>
-          <button
-            className={view === "continue" ? "side-item active" : "side-item"}
-            onClick={() => { setView("continue"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-          >
-            <ClockPlayIcon size={18} />
-            <span>{t("nav.continue")}</span>
-          </button>
-          <button
-            className={view === "all" ? "side-item active" : "side-item"}
-            onClick={() => { setView("all"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-          >
-            <GridIcon size={18} />
-            <span>{t("nav.all")}</span>
-          </button>
-          <button
-            className={view === "history" ? "side-item active" : "side-item"}
-            onClick={() => { setView("history"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-          >
-            <HistoryIcon size={18} />
-            <span>{t("nav.history")}</span>
-          </button>
-          {caps.compress && (
-          <button
-            className={view === "queue" ? "side-item active" : "side-item"}
-            onClick={() => { setView("queue"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-          >
-            <CompressIcon size={18} />
-            <span>{t("nav.queue")}</span>
-          </button>
-          )}
-          <div className="side-divider" />
-          <button
-            className={view === "extensions" ? "side-item active" : "side-item"}
-            onClick={() => { setView("extensions"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-          >
-            <PuzzleIcon size={18} />
-            <span>{t("nav.extensions")}</span>
-          </button>
-          <button
-            className={view === "settings" ? "side-item active" : "side-item"}
-            onClick={() => { setView("settings"); setPlaying(null); setShortsFeed(null); setCollStack([]); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-          >
-            <SettingsIcon size={18} />
-            <span>{t("nav.settings")}</span>
-          </button>
-          {update?.available && (
-            <button
-              className="side-item update-item"
-              title={t("update.title", { version: update.version })}
-              onClick={() => { setUpdateOpen(true); if (window.innerWidth <= 720) setSidebarOpen(false); }}
-            >
-              <DownloadIcon size={18} />
-              <span>{t("update.nav")}</span>
-              <span className="update-badge">{update.version}</span>
-            </button>
-          )}
-          <div className="side-note">
-            <div className="side-note-label">{t("nav.scanningDir")}</div>
-            <div className="side-path" title={root}>{root || "..."}</div>
-            <div className="side-note-hint">
-              {t("nav.dropHint")}
-            </div>
-          </div>
-        </aside>
+        <Sidebar
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          view={view}
+          onNavigate={navigate}
+          showQueue={caps.compress}
+          update={update}
+          onOpenUpdate={() => setUpdateOpen(true)}
+          root={root}
+        />
 
         <main ref={mainRef} className="main">
           {ffmpegMissing && caps.desktop && (
@@ -1874,97 +1689,17 @@ export default function App() {
             ))}
         </main>
       </div>
-
       {ctxMenu && (
-        <div
-          className="ctx-menu"
-          style={{
-            left: Math.min(ctxMenu.x, window.innerWidth - 220),
-            top: Math.min(ctxMenu.y, window.innerHeight - 160),
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            onClick={async () => {
-              const item = ctxMenu.item;
-              const key = item.mediaKey ?? item.path;
-              setCtxMenu(null);
-              if (item.watched) {
-                await clearProgress(key);
-              } else {
-                await markWatched(key, item.duration);
-              }
-              setRefreshKey((k) => k + 1);
-            }}
-          >
-            {ctxMenu.item.watched ? <RotateCcwIcon size={15} /> : <CheckIcon size={15} />}
-            <span>{ctxMenu.item.watched ? t("ctx.markUnwatched") : t("ctx.markWatched")}</span>
-          </button>
-          {ctxMenu.item.progress > 0 && !ctxMenu.item.watched && (
-            <button
-              onClick={async () => {
-                const item = ctxMenu.item;
-                const key = item.mediaKey ?? item.path;
-                setCtxMenu(null);
-                await clearProgress(key);
-                setRefreshKey((k) => k + 1);
-              }}
-            >
-              <TrashIcon size={15} />
-              <span>{t("ctx.clearProgress")}</span>
-            </button>
-          )}
-          {ctxMenu.item.sourceId && ctxMenu.item.sourceId !== "local" ? (
-            <button
-              onClick={() => {
-                const item = ctxMenu.item;
-                setCtxMenu(null);
-                void downloadRemote(item.mediaKey ?? item.path, item.name);
-              }}
-            >
-              <DownloadIcon size={15} />
-              <span>{t("ctx.download")}</span>
-            </button>
-          ) : (
-            <>
-              <button
-                onClick={() => {
-                  const item = ctxMenu.item;
-                  setCtxMenu(null);
-                  setImportModal({ editItem: item });
-                }}
-              >
-                <PlusIcon size={15} />
-                <span>{t("ctx.editMeta")}</span>
-              </button>
-              {caps.reveal_in_folder && (
-              <button
-                onClick={() => {
-                  const path = ctxMenu.item.path;
-                  setCtxMenu(null);
-                  void revealInFolder(path);
-                }}
-              >
-                <FolderIcon size={15} />
-                <span>{t("ctx.reveal")}</span>
-              </button>
-              )}
-              {caps.trash && (
-              <button
-                className="ctx-danger"
-                onClick={() => {
-                  const item = ctxMenu.item;
-                  setCtxMenu(null);
-                  void handleDeleteVideo(item);
-                }}
-              >
-                <TrashIcon size={15} />
-                <span>{t("ctx.delete")}</span>
-              </button>
-              )}
-            </>
-          )}
-        </div>
+        <VideoContextMenu
+          menu={ctxMenu}
+          onClose={() => setCtxMenu(null)}
+          onChanged={() => setRefreshKey((k) => k + 1)}
+          onDownload={(item) => void downloadRemote(item.mediaKey ?? item.path, item.name)}
+          onEdit={(item) => setImportModal({ editItem: item })}
+          onDelete={(item) => void handleDeleteVideo(item)}
+          canReveal={caps.reveal_in_folder}
+          canTrash={caps.trash}
+        />
       )}
 
       {draggingOver && (
