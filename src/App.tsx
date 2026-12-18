@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 // Use the plugin's `confirm` and await it: inside Tauri `window.confirm` is replaced
 // by one that returns a Promise, which is always truthy, so `if (!confirm(...))`
 // never stopped anything.
@@ -14,10 +14,8 @@ import { VirtualGrid } from "./components/VirtualGrid";
 import { useAppUpdate } from "./updates";
 import { ShortsPlayer } from "./components/ShortsPlayer";
 import { CollectionPage } from "./components/CollectionPage";
-import { CollectionShelf } from "./components/CollectionCard";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
-import { planRecBlocks } from "./homeLayout";
 import { detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
 import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./theme";
 import { isErrorCode, LANG_KEY, useI18n, type Lang } from "./i18n";
@@ -26,7 +24,6 @@ import {
   PuzzleIcon,
   RefreshIcon,
   SearchIcon,
-  ShortsIcon,
   TrashIcon,
   UploadCloudIcon,
 } from "./components/Icons";
@@ -70,7 +67,10 @@ import type {
   RemoteVideoItem,
   VideoItem,
 } from "./types";
-import { Card, Thumb } from "./components/LibraryCard";
+import { HomeFeed } from "./components/HomeFeed";
+import { Card } from "./components/LibraryCard";
+import { SearchResults } from "./components/SearchResults";
+import { ShortsPage } from "./components/ShortsPage";
 import { Sidebar, type View } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { VideoContextMenu } from "./components/VideoContextMenu";
@@ -825,6 +825,11 @@ export default function App() {
     gridCols.short,
   ]);
 
+  const focusSearch = () => {
+    searchInputRef.current?.focus();
+    searchInputRef.current?.select();
+  };
+
   /** Opens one of the sidebar's pages, closing what plays and what is open. */
   const navigate = (v: View) => {
     setView(v);
@@ -1112,119 +1117,22 @@ export default function App() {
               onDownload={(r) => void downloadRemote(r.webpage_url, r.title)}
             />
           ) : view === "shorts" && !playing ? (
-            <div className="shorts-page">
-              {(localShorts.length > 0 || !hasSearchPlugin) && (
-                <>
-                  <div className="library-toolbar">
-                    <h3 className="section-title">{t("lib.shortsLocal")}</h3>
-                  </div>
-                  {localShorts.length === 0 ? (
-                    <div className="empty">
-                      <p>{t("lib.shortsEmptyLocal")}</p>
-                      <button className="btn accent" style={{ marginTop: 10 }} onClick={() => setView("extensions")}>
-                        <PuzzleIcon size={14} />
-                        <span>{t("lib.openMarketplace")}</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <VirtualGrid
-                      className="grid shorts-grid"
-                      cols={gridCols.short}
-                      estimateRowHeight={330}
-                      items={localShorts}
-                      render={(v, idx) => (
-                        <Card
-                          key={v.path}
-                          item={v}
-                          onPlay={() => setShortsFeed({ mode: "feed", index: idx })}
-                          onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
-                        />
-                      )}
-                    />
-                  )}
-                </>
-              )}
-              {hasSearchPlugin && (
-                <section
-                  className="remote-section"
-                  style={localShorts.length === 0 ? { marginTop: 0, paddingTop: 0, borderTop: "none" } : undefined}
-                >
-                  <div className="library-toolbar">
-                    <h3 className="section-title">{t("lib.shortsRecs")}</h3>
-                    <button
-                      className="ghost-btn"
-                      disabled={shortRecsLoading}
-                      onClick={() => void loadShortRecommendations(false, true)}
-                    >
-                      <RefreshIcon size={14} className={shortRecsLoading ? "spin" : ""} />
-                      <span>{shortRecsLoading ? "..." : t("lib.shortsRefresh")}</span>
-                    </button>
-                  </div>
-                  {shortRecsLoading && <div className="empty">...</div>}
-                  {!shortRecsLoading && shortRecs.length === 0 && (
-                    <div className="discover-empty-card">
-                      <SearchIcon size={24} />
-                      <h3>{t("lib.shortsEmptyTitle")}</h3>
-                      <p>{t("lib.shortsEmptyDesc")}</p>
-                      <button
-                        className="btn accent"
-                        onClick={() => {
-                          searchInputRef.current?.focus();
-                          searchInputRef.current?.select();
-                        }}
-                      >
-                        <SearchIcon size={14} />
-                        <span>{t("lib.searchNow")}</span>
-                      </button>
-                    </div>
-                  )}
-                  {!shortRecsLoading && shortRecs.length > 0 && (() => {
-                    const visibleShortRecs =
-                      shortRecsHasMore && shortRecs.length >= gridCols.short
-                        ? shortRecs.slice(0, Math.floor(shortRecs.length / gridCols.short) * gridCols.short)
-                        : shortRecs;
-                    return (
-                      <>
-                        <VirtualGrid
-                          className="grid shorts-grid"
-                          cols={gridCols.short}
-                          estimateRowHeight={330}
-                          items={visibleShortRecs}
-                          render={(r, idx) => (
-                            <RemoteCard
-                              key={r.webpage_url}
-                              title={r.title}
-                              subtitle={r.plugin_name}
-                              thumbnail={r.thumbnail}
-                              duration={r.duration}
-                              details={r}
-                              isShort
-                              resolving={resolvingUrl === r.webpage_url}
-                              canDownload
-                              onPlay={() =>
-                                setShortsFeed({
-                                  mode: "feed",
-                                  index: localShorts.length + idx,
-                                })
-                              }
-                              onDownload={() => void downloadRemote(r.webpage_url, r.title)}
-                            />
-                          )}
-                        />
-                        {shortRecsLoadingMore && (
-                          <div className="load-more-wrap" style={{ marginTop: 20 }}>
-                            <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                              <RefreshIcon size={14} className="spin" />
-                              <span>...</span>
-                            </span>
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </section>
-              )}
-            </div>
+            <ShortsPage
+              localShorts={localShorts}
+              hasSources={hasSearchPlugin}
+              recs={shortRecs}
+              loading={shortRecsLoading}
+              loadingMore={shortRecsLoadingMore}
+              hasMore={shortRecsHasMore}
+              cols={gridCols}
+              resolvingUrl={resolvingUrl}
+              onRefresh={() => void loadShortRecommendations(false, true)}
+              onOpenShort={(index) => setShortsFeed({ mode: "feed", index })}
+              onMenu={(x, y, item) => setCtxMenu({ x, y, item })}
+              onDownload={(url, title) => void downloadRemote(url, title)}
+              onOpenExtensions={() => setView("extensions")}
+              onSearchNow={focusSearch}
+            />
           ) : remoteSearching || remoteError || remoteResults.length > 0 ? (
             null
           ) : loading ? (
@@ -1338,188 +1246,29 @@ export default function App() {
             view !== "settings" &&
             view !== "queue" &&
             (remoteSearching || remoteError || remoteResults.length > 0) && (
-              <section className="remote-section">
-                <div className="library-toolbar">
-                  <h3 className="section-title">{t("lib.treeTitle")}</h3>
-                  <div className="toolbar-controls">
-                    <button
-                      className={`btn ${kindFilter === "all" ? "accent" : ""}`}
-                      onClick={() => setKindFilter("all")}
-                    >
-                      {t("lib.filterAll")}
-                    </button>
-                    <button
-                      className={`btn ${kindFilter === "video" ? "accent" : ""}`}
-                      onClick={() => setKindFilter("video")}
-                    >
-                      {t("lib.treeLong")}
-                    </button>
-                    <button
-                      className={`btn ${kindFilter === "short" ? "accent" : ""}`}
-                      onClick={() => setKindFilter("short")}
-                    >
-                      {t("lib.treeShorts")}
-                    </button>
-                  </div>
-                </div>
-                {kindFilter === "all" && searchColls.q === remoteQueryRef.current && (
-                  <CollectionShelf
-                    title={t("lib.collectionsTitle")}
-                    items={searchColls.items.filter((r) => matchesSource(r.plugin_id))}
-                    loading={searchColls.loading}
-                    onOpen={(r) => openCollectionItem(r)}
-                  />
-                )}
-                {remoteSearching && <div className="empty">...</div>}
-                {remoteError && <div className="empty error">{remoteError}</div>}
-                {!remoteSearching && treeResults.length > 0 && (
-                  <>
-                    {(() => {
-                      const renderVideoCard = (item: UnifiedMediaItem) => (
-                        <RemoteCard
-                          key={`${item.sourceId}:${item.key}`}
-                          title={item.title}
-                          subtitle={`${item.sourceName} · ${item.subtitle}`}
-                          thumbnail={item.thumbnail}
-                          duration={item.duration}
-                          details={item.details}
-                          resolving={resolvingUrl === item.key}
-                          canDownload={item.capabilities.canDownload}
-                          customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
-                          onPlay={() =>
-                            item.rawLocal
-                              ? setPlaying(item.rawLocal)
-                              : void playRemoteUrl(item.key, item.title)
-                          }
-                          onDownload={() => void downloadRemote(item.key, item.title)}
-                        />
-                      );
-                      const renderShortCard = (item: UnifiedMediaItem, globalIdx: number) => (
-                        <RemoteCard
-                          key={`${item.sourceId}:${item.key}`}
-                          title={item.title}
-                          subtitle={item.sourceName}
-                          thumbnail={item.thumbnail}
-                          duration={item.duration}
-                          details={item.details}
-                          isShort
-                          resolving={resolvingUrl === item.key}
-                          canDownload={item.capabilities.canDownload}
-                          customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
-                          onPlay={() => setShortsFeed({ mode: "search", index: globalIdx })}
-                          onDownload={() => void downloadRemote(item.key, item.title)}
-                        />
-                      );
-
-                      if (kindFilter === "video") {
-                        const listV =
-                          remoteHasMore && treeVideos.length >= gridCols.video
-                            ? treeVideos.slice(0, Math.floor(treeVideos.length / gridCols.video) * gridCols.video)
-                            : treeVideos;
-                        return (
-                          <VirtualGrid
-                            className="grid"
-                            cols={gridCols.video}
-                            items={listV}
-                            render={renderVideoCard}
-                          />
-                        );
-                      }
-                      if (kindFilter === "short") {
-                        const listS =
-                          remoteHasMore && treeShorts.length >= gridCols.short
-                            ? treeShorts.slice(0, Math.floor(treeShorts.length / gridCols.short) * gridCols.short)
-                            : treeShorts;
-                        return (
-                          <VirtualGrid
-                            className="grid shorts-grid"
-                            cols={gridCols.short}
-                            estimateRowHeight={330}
-                            items={listS}
-                            render={(it, i) => renderShortCard(it, i)}
-                          />
-                        );
-                      }
-
-                      // Responsive YouTube-style interleaved layout:
-                      // 2 full rows of videos (videoCols * 2) -> 1 single full row of Shorts (shortCols) — zero blank holes!
-                      const VIDEOS_PER_BLOCK = gridCols.video * 2;
-                      const SHORTS_PER_SHELF = gridCols.short;
-                      const sections: ReactNode[] = [];
-                      let vCursor = 0;
-                      let sCursor = 0;
-                      let blockIdx = 0;
-                      while (vCursor < treeVideos.length || sCursor < treeShorts.length) {
-                        const remainingV = treeVideos.length - vCursor;
-                        const fullV = Math.floor(remainingV / gridCols.video) * gridCols.video;
-                        const takeV =
-                          remainingV >= VIDEOS_PER_BLOCK
-                            ? VIDEOS_PER_BLOCK
-                            : !remoteHasMore
-                              ? remainingV
-                              : fullV > 0
-                                ? fullV
-                                : sections.length === 0 && treeShorts.length < SHORTS_PER_SHELF
-                                  ? remainingV
-                                  : 0;
-                        const vSlice = takeV > 0 ? treeVideos.slice(vCursor, vCursor + takeV) : [];
-                        if (vSlice.length > 0) {
-                          sections.push(
-                            <VirtualGrid
-                              key={`vblk-${blockIdx}`}
-                              className="grid"
-                              cols={gridCols.video}
-                              style={blockIdx > 0 ? { marginTop: 22 } : undefined}
-                              items={vSlice}
-                              render={renderVideoCard}
-                            />,
-                          );
-                          vCursor += vSlice.length;
-                        }
-                        const remainingS = treeShorts.length - sCursor;
-                        const takeS =
-                          remainingS >= SHORTS_PER_SHELF
-                            ? SHORTS_PER_SHELF
-                            : !remoteHasMore
-                              ? remainingS
-                              : 0;
-                        const sSlice = takeS > 0 ? treeShorts.slice(sCursor, sCursor + takeS) : [];
-                        if (sSlice.length > 0) {
-                          const baseIdx = sCursor;
-                          sections.push(
-                            <div key={`sblk-${blockIdx}`} style={{ marginTop: 22 }}>
-                              <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <ShortsIcon size={15} />
-                                <span>{t("lib.treeShorts")}</span>
-                              </h4>
-                              <VirtualGrid
-                                className="grid shorts-grid"
-                                cols={gridCols.short}
-                                estimateRowHeight={330}
-                                items={sSlice}
-                                render={(it, i) => renderShortCard(it, baseIdx + i)}
-                              />
-                            </div>,
-                          );
-                          sCursor += sSlice.length;
-                        }
-                        if (vSlice.length === 0 && sSlice.length === 0) break;
-                        blockIdx++;
-                      }
-                      return sections;
-                    })()}
-
-                    {remoteLoadingMore && (
-                      <div className="load-more-wrap" style={{ marginTop: 20 }}>
-                        <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                          <RefreshIcon size={14} className="spin" />
-                          <span>...</span>
-                        </span>
-                      </div>
-                    )}
-                  </>
-                )}
-              </section>
+              <SearchResults
+                kindFilter={kindFilter}
+                onKindFilter={setKindFilter}
+                collections={
+                  searchColls.q === remoteQueryRef.current
+                    ? { items: searchColls.items.filter((r) => matchesSource(r.plugin_id)), loading: searchColls.loading }
+                    : null
+                }
+                searching={remoteSearching}
+                error={remoteError}
+                results={treeResults}
+                videos={treeVideos}
+                shorts={treeShorts}
+                hasMore={remoteHasMore}
+                loadingMore={remoteLoadingMore}
+                cols={gridCols}
+                resolvingUrl={resolvingUrl}
+                onOpenCollection={(r) => openCollectionItem(r)}
+                onPlayLocal={setPlaying}
+                onPlayUrl={(url, title) => void playRemoteUrl(url, title)}
+                onDownload={(url, title) => void downloadRemote(url, title)}
+                onOpenShort={(index) => setShortsFeed({ mode: "search", index })}
+              />
             )}
           {!playing &&
             !shortsFeed &&
@@ -1549,144 +1298,26 @@ export default function App() {
             !query.trim() &&
             hasSearchPlugin &&
             sourceFilter !== "local" &&
-            (recsLoading || recs.length > 0 ? (
-              <section
-                className="remote-section"
-                style={shown.length === 0 && continueList.length === 0 ? { marginTop: 0, paddingTop: 0, borderTop: "none" } : undefined}
-              >
-                <div className="library-toolbar">
-                  <h3 className="section-title">{t("lib.recsTitle")}</h3>
-                  <button
-                    className="ghost-btn"
-                    disabled={recsLoading}
-                    onClick={() => void loadRecommendations(false, true)}
-                  >
-                    <RefreshIcon size={14} className={recsLoading ? "spin" : ""} />
-                    <span>{recsLoading ? "..." : t("lib.refreshRecs")}</span>
-                  </button>
-                </div>
-                {hasCollectionSearch && (
-                  <CollectionShelf
-                    title={t("lib.collectionsTitle")}
-                    items={collRecs.items.filter((r) => matchesSource(r.plugin_id))}
-                    loading={collRecs.loading}
-                    onOpen={(r) => openCollectionItem(r)}
-                  />
-                )}
-                {(() => {
-                  const visibleRecs = recs.filter((r) => matchesSource(r.plugin_id));
-                  const recVideos = visibleRecs.filter((r) => r.media_kind !== "short");
-                  const recShorts = visibleRecs.filter((r) => r.media_kind === "short");
-                  const sections: ReactNode[] = [];
-                  const layoutKey = `${gridCols.video}|${gridCols.short}|${sourceFilter}`;
-                  const shownBlocks = recLayoutRef.current?.key === layoutKey ? recLayoutRef.current.blocks : [];
-                  const blocks = planRecBlocks(
-                    recVideos.length,
-                    recShorts.length,
-                    gridCols.video,
-                    gridCols.short,
-                    recsHasMore,
-                    3,
-                    shownBlocks,
-                  );
-                  recLayoutRef.current = { key: layoutKey, blocks };
-                  for (const b of blocks) {
-                    if (b.kind === "videos") {
-                      const vSlice = recVideos.slice(b.start, b.start + b.count);
-                    sections.push(
-                      <VirtualGrid
-                        key={`rv-${b.start}`}
-                        className="grid"
-                        cols={gridCols.video}
-                        style={b.start > 0 ? { marginTop: 22 } : undefined}
-                        items={vSlice}
-                        render={(r) => (
-                          <RemoteCard
-                            key={r.webpage_url}
-                            title={r.title}
-                            subtitle={r.uploader ? `${r.plugin_name} · ${r.uploader}` : r.plugin_name}
-                            thumbnail={r.thumbnail}
-                            duration={r.duration}
-                            details={r}
-                            resolving={resolvingUrl === r.webpage_url}
-                            canDownload
-                            onPlay={() => void playRemoteUrl(r.webpage_url, r.title)}
-                            onDownload={() => void downloadRemote(r.webpage_url, r.title)}
-                          />
-                        )}
-                      />,
-                    );
-                    } else {
-                      const sSlice = recShorts.slice(b.start, b.start + b.count);
-                    const baseIdx = b.start;
-                    sections.push(
-                      <div key={`rs-${b.start}`} style={{ marginTop: 22 }}>
-                        <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <ShortsIcon size={15} />
-                          <span>{t("lib.treeShorts")}</span>
-                        </h4>
-                        <VirtualGrid
-                          className="grid shorts-grid"
-                          cols={gridCols.short}
-                          estimateRowHeight={330}
-                          items={sSlice}
-                          render={(r, i) => (
-                            <RemoteCard
-                              key={r.webpage_url}
-                              title={r.title}
-                              subtitle={r.plugin_name}
-                              thumbnail={r.thumbnail}
-                              duration={r.duration}
-                              details={r}
-                              isShort
-                              resolving={resolvingUrl === r.webpage_url}
-                              canDownload
-                              onPlay={() =>
-                                setShortsFeed({
-                                  mode: "recs",
-                                  index: baseIdx + i,
-                                })
-                              }
-                              onDownload={() => void downloadRemote(r.webpage_url, r.title)}
-                            />
-                          )}
-                        />
-                      </div>,
-                    );
-                    }
-                  }
-                  return sections;
-                })()}
-                {recsLoadingMore && (
-                  <div className="load-more-wrap" style={{ marginTop: 20 }}>
-                    <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                      <RefreshIcon size={14} className="spin" />
-                      <span>...</span>
-                    </span>
-                  </div>
-                )}
-              </section>
-            ) : (
-              <section className="remote-section">
-                <div className="discover-empty-card">
-                  <SearchIcon size={28} />
-                  <h3>{t("lib.discoverTitle")}</h3>
-                  <p>
-                    {t("lib.discoverDesc")}
-                  </p>
-                  <button
-                    className="btn accent"
-                    onClick={() => {
-                      searchInputRef.current?.focus();
-                      searchInputRef.current?.select();
-                    }}
-                  >
-                    <SearchIcon size={14} />
-                    <span>{t("lib.searchNow")}</span>
-                  </button>
-                </div>
-              </section>
-            ))}
+            (
+              <HomeFeed
+                items={recs.filter((r) => matchesSource(r.plugin_id))}
+                loading={recsLoading}
+                loadingMore={recsLoadingMore}
+                hasMore={recsHasMore}
+                flush={shown.length === 0 && continueList.length === 0}
+                collections={hasCollectionSearch ? { items: collRecs.items.filter((r) => matchesSource(r.plugin_id)), loading: collRecs.loading } : null}
+                layoutKey={sourceFilter}
+                layoutRef={recLayoutRef}
+                cols={gridCols}
+                resolvingUrl={resolvingUrl}
+                onRefresh={() => void loadRecommendations(false, true)}
+                onOpenCollection={(r) => openCollectionItem(r)}
+                onPlayUrl={(url, title) => void playRemoteUrl(url, title)}
+                onDownload={(url, title) => void downloadRemote(url, title)}
+                onOpenShort={(index) => setShortsFeed({ mode: "recs", index })}
+                onSearchNow={focusSearch}
+              />
+            )}
         </main>
       </div>
       {ctxMenu && (
