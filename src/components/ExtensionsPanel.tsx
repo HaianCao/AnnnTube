@@ -744,6 +744,9 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                           {permissions.includes("storage") && (
                             <li><CheckIcon size={14} /> <span>{t("ext.permStorage")}</span></li>
                           )}
+                          {permissions.includes("local_network") && (
+                            <li><GlobeIcon size={14} /> <span>{t("ext.permLocalNetwork")}</span></li>
+                          )}
                         </ul>
                       </div>
                     )}

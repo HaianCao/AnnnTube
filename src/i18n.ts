@@ -421,6 +421,7 @@ const VI = {
   "ext.permNone": "Không cần quyền nào (chạy hoàn toàn trong sandbox)",
   "ext.permNetwork": "Truy cập mạng, chỉ tới: {hosts}",
   "ext.permStorage": "Lưu dữ liệu riêng của plugin (tối đa 256 KB)",
+  "ext.permLocalNetwork": "Truy cập máy này và mạng nội bộ (ví dụ máy chủ phim trong nhà)",
   "ext.incompatible": "Không hỗ trợ thiết bị này",
 } as const;
 
@@ -802,6 +803,7 @@ const EN: Record<I18nKey, string> = {
   "ext.permNone": "No permissions needed (runs fully sandboxed)",
   "ext.permNetwork": "Network access, only to: {hosts}",
   "ext.permStorage": "Store its own data (up to 256 KB)",
+  "ext.permLocalNetwork": "Reach this computer and the local network (a home media server, say)",
   "ext.incompatible": "Not supported on this device",
 };
 
