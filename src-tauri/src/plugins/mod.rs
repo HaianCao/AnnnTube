@@ -807,10 +807,11 @@ pub fn default_ytdlp_resolve(
         "--no-playlist",
         "--no-warnings",
         "--dump-single-json",
-        url,
     ]);
     apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
     apply_extra_args(&mut cmd, ctx);
+    // Last, after "--": a link can never be read as an option.
+    cmd.args(["--", url]);
     let out = run_output_with_timeout(cmd, Duration::from_secs(25))
         .map_err(|e| format!("Không lấy được luồng phát ({e})"))?;
 
@@ -1083,7 +1084,6 @@ pub fn default_ytdlp_download(
         &output_tpl,
         "--print",
         "after_move:filepath",
-        url,
     ]);
     apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
     apply_extra_args(&mut cmd, ctx);
@@ -1091,6 +1091,8 @@ pub fn default_ytdlp_download(
     if let Some(dir) = ff.parent().filter(|p| !p.as_os_str().is_empty()) {
         cmd.args(["--ffmpeg-location"]).arg(dir);
     }
+    // Last, after "--": a link can never be read as an option.
+    cmd.args(["--", url]);
 
     let mut child = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
