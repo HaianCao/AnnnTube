@@ -2549,7 +2549,7 @@ pub async fn plugin_resolve(
                 return Ok(kind_of(info));
             }
             if attempt >= policy.attempts {
-                return Err(FORBIDDEN_STREAM_ERR.to_string());
+                return Err(err!("stream.forbidden"));
             }
             attempt += 1;
         }
@@ -2557,9 +2557,6 @@ pub async fn plugin_resolve(
     .await
     .map_err(|e| e.to_string())?
 }
-
-const FORBIDDEN_STREAM_ERR: &str = "Trang nguồn từ chối luồng phát (403) sau nhiều lần thử. \
-Hãy thử lại sau ít phút hoặc cập nhật engine yt-dlp trong Extensions.";
 
 /// Whether the site refuses the resolved links. Some sites refuse part of the
 /// links yt-dlp returns, and resolving again usually gives a working one. Such
