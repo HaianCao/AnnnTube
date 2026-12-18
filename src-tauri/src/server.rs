@@ -277,6 +277,38 @@ fn is_allowed_thumb(p: &Path) -> bool {
     }
 }
 
+/// Compares a token taking the same time wherever the first difference is,
+/// so timing answers cannot tell a page how much of a guess was right.
+fn tokens_match(given: &str, expected: &str) -> bool {
+    let (a, b) = (given.as_bytes(), expected.as_bytes());
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Connections served at once. A player opens a few for one video; past
+/// this, more are refused instead of each taking a thread of its own.
+const MAX_CLIENTS: usize = 64;
+static ACTIVE_CLIENTS: AtomicUsize = AtomicUsize::new(0);
+
+/// Holds one of `max` places counted in `count` while a connection is served.
+struct ClientSlot(&'static AtomicUsize);
+
+impl ClientSlot {
+    fn take(count: &'static AtomicUsize, max: usize) -> Option<Self> {
+        count
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < max).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| ClientSlot(count))
+    }
+}
+
+impl Drop for ClientSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn handle_client(mut stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
@@ -329,7 +361,7 @@ fn handle_client(mut stream: TcpStream) {
         }
     };
 
-    if token_param != auth_token() {
+    if !tokens_match(&token_param, auth_token()) {
         respond(403, &[], b"forbidden", &mut stream);
         return;
     }
@@ -882,8 +914,17 @@ pub fn start_server() {
         PORT.store(addr.port() as usize, Ordering::SeqCst);
     }
     std::thread::spawn(move || {
-        for s in listener.incoming().flatten() {
-            std::thread::spawn(move || handle_client(s));
+        for mut s in listener.incoming().flatten() {
+            let Some(slot) = ClientSlot::take(&ACTIVE_CLIENTS, MAX_CLIENTS) else {
+                let _ = s.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                continue;
+            };
+            std::thread::spawn(move || {
+                let _slot = slot;
+                handle_client(s);
+            });
         }
     });
 }
@@ -946,6 +987,27 @@ mod tests {
             !b.contains("x-api-key") && b.contains("accept: video/*"),
             "{b}"
         );
+    }
+
+    #[test]
+    fn tokens_are_compared_whole() {
+        assert!(tokens_match("abc123", "abc123"));
+        assert!(!tokens_match("abc124", "abc123"));
+        assert!(!tokens_match("abc12", "abc123"));
+        assert!(!tokens_match("", "abc123"));
+    }
+
+    #[test]
+    fn connections_past_the_limit_are_refused() {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let slots: Vec<ClientSlot> = std::iter::from_fn(|| ClientSlot::take(&COUNT, 3))
+            .take(10)
+            .collect();
+        assert_eq!(slots.len(), 3);
+        assert!(ClientSlot::take(&COUNT, 3).is_none());
+        drop(slots);
+        assert_eq!(COUNT.load(Ordering::SeqCst), 0);
+        assert!(ClientSlot::take(&COUNT, 3).is_some());
     }
 
     #[test]
