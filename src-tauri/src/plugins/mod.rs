@@ -2207,20 +2207,101 @@ fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
 
 /// The queries one page of the feed is built from: up to two topics of the
 /// user's own and one explore topic. See `pick_seed_queries`.
+///
+/// The user's topics come from, in this order: online videos they watched,
+/// videos on this computer they watched, then the newest videos in their
+/// library. So someone who has only ever played their own files, or not even
+/// that yet, still gets a feed about what they keep.
 fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec<String>, String) {
-    let titles: Vec<String> =
-        db.0.lock()
-            .ok()
-            .and_then(|conn| {
-                let mut stmt = conn
-                    .prepare("SELECT title FROM media_meta ORDER BY updated_at DESC LIMIT 30")
-                    .ok()?;
-                let rows = stmt.query_map([], |r| r.get::<_, String>(0)).ok()?;
-                Some(rows.flatten().collect())
-            })
-            .unwrap_or_default();
+    let titles: Vec<String> = db
+        .0
+        .lock()
+        .ok()
+        .map(|conn| {
+            let column = |sql: &str| -> Vec<String> {
+                conn.prepare(sql)
+                    .and_then(|mut stmt| {
+                        stmt.query_map([], |r| r.get::<_, String>(0))
+                            .map(|rows| rows.flatten().collect())
+                    })
+                    .unwrap_or_default()
+            };
+            let online = column("SELECT title FROM media_meta ORDER BY updated_at DESC LIMIT 30");
+            let local_paths = column(
+                "SELECT path FROM history WHERE path NOT LIKE 'http%' \
+                 GROUP BY path ORDER BY MAX(watched_at) DESC LIMIT 30",
+            )
+            .into_iter()
+            .chain(column(
+                "SELECT path FROM probe_cache ORDER BY modified DESC LIMIT 60",
+            ));
+            online
+                .into_iter()
+                .chain(local_paths.filter_map(|p| local_video_title(&p)))
+                .collect()
+        })
+        .unwrap_or_default();
     let topics = explore_topics(&current_locale());
     pick_seed_queries(&history_topics(&titles), &topics, page_idx, seed)
+}
+
+/// Words in file names that say nothing about what a video is about.
+const FILE_NAME_NOISE: &[&str] = &[
+    "vid",
+    "video",
+    "img",
+    "mov",
+    "clip",
+    "screen",
+    "recording",
+    "record",
+    "capture",
+    "untitled",
+    "new",
+    "copy",
+    "final",
+    "edit",
+    "export",
+    "output",
+    "download",
+    "hd",
+    "fhd",
+    "uhd",
+    "4k",
+    "8k",
+    "1080p",
+    "720p",
+    "480p",
+    "360p",
+    "2160p",
+    "x264",
+    "x265",
+    "h264",
+    "h265",
+    "hevc",
+    "av1",
+    "web",
+    "dl",
+    "webrip",
+    "bluray",
+];
+
+/// A topic-worthy title from a video file's name, e.g. `Son Tung MTP - Lac
+/// Troi (Official MV).mp4` gives `Son Tung MTP Lac Troi Official MV`. Names
+/// with fewer than two meaningful words (`VID_20240101_1234.mp4`) give none.
+fn local_video_title(path: &str) -> Option<String> {
+    // Either separator: the library may hold paths from Windows or not.
+    let name = path.rsplit(['/', '\\']).next()?;
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let words: Vec<&str> = stem
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| {
+            w.chars().count() >= 2
+                && w.chars().any(char::is_alphabetic)
+                && !FILE_NAME_NOISE.contains(&w.to_lowercase().as_str())
+        })
+        .collect();
+    (words.len() >= 2).then(|| words.join(" "))
 }
 
 /// Up to ten topics from the titles of what the user watched, newest first:
@@ -3435,6 +3516,27 @@ mod tests {
                 registry::validate_locale_extractor_args(bad).is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn library_file_names_become_topics() {
+        assert_eq!(
+            local_video_title(r"D:\Videos\Son Tung MTP - Lac Troi (Official MV) 1080p.mp4")
+                .as_deref(),
+            Some("Son Tung MTP Lac Troi Official MV")
+        );
+        assert_eq!(
+            local_video_title("/home/u/lofi_hip_hop_mix.mkv").as_deref(),
+            Some("lofi hip hop mix")
+        );
+        for noise in [
+            r"C:\DCIM\VID_20240101_123456.mp4",
+            r"C:\Captures\Screen Recording 2024-05-01.mp4",
+            "IMG_1234.mov",
+            "untitled.mp4",
+        ] {
+            assert_eq!(local_video_title(noise), None, "{noise}");
         }
     }
 
