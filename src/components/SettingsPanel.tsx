@@ -13,7 +13,7 @@ import {
   updateYtdlpEngine,
 } from "../api";
 import { THEMES, type ThemeId } from "../theme";
-import { useI18n, type Lang } from "../i18n";
+import { useI18n, type I18nKey, type Lang } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import type { CompressPreset, EngineStatus, StorageStats, VideoItem } from "../types";
 import {
@@ -195,8 +195,10 @@ export default function SettingsPanel({
                   </span>
                 </div>
                 <div className="theme-meta">
-                  <span className="theme-name">{th.name}</span>
-                  <span className="theme-kind">{th.kind}</span>
+                  <span className="theme-name">
+                    {th.id === "annn-studio" ? th.name : t(`theme.${th.id}` as I18nKey)}
+                  </span>
+                  <span className="theme-kind">{t(th.kind === "dark" ? "theme.kindDark" : "theme.kindLight")}</span>
                 </div>
                 {active && (
                   <span className="theme-check">

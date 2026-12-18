@@ -80,7 +80,7 @@ export function ImportModal({
   const pickSubtitle = async () => {
     const picked = await open({
       multiple: false,
-      filters: [{ name: "Phụ đề", extensions: ["srt", "vtt"] }],
+      filters: [{ name: t("import.subtitleFilter"), extensions: ["srt", "vtt"] }],
     });
     if (typeof picked === "string" && picked) {
       setSubPath(picked);

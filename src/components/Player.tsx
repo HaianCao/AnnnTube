@@ -320,7 +320,7 @@ export default function Player({
     let alive = true;
     void subtitleUrl(subtitlePath).then((u) => {
       if (!alive) return;
-      const label = subtitlePath.split(/[/\\]/).pop() ?? "Phụ đề đã lưu";
+      const label = subtitlePath.split(/[/\\]/).pop() ?? t("player.savedSubtitle");
       setLocalSubs([{ lang: "saved", label, url: u }]);
       setActiveSub(u);
     });
@@ -582,7 +582,7 @@ export default function Player({
     const canvas = webgpuCanvasRef.current;
     if (!video || !canvas) return;
     if (!("gpu" in navigator)) {
-      setWebgpuFailed("WebGPU chưa bật");
+      setWebgpuFailed(t("player.webgpuOff"));
       return;
     }
 

@@ -5,7 +5,7 @@ export type ThemeId = "annn-studio" | "midnight-ocean" | "sakura-night" | "light
 export interface ThemeMeta {
   id: ThemeId;
   name: string;
-  kind: "Tối" | "Sáng";
+  kind: "dark" | "light";
   bg: string;
   surface: string;
   accent: string;
@@ -16,7 +16,7 @@ export const THEMES: ThemeMeta[] = [
   {
     id: "annn-studio",
     name: "AnnnTube Studio",
-    kind: "Tối",
+    kind: "dark",
     bg: "#08080c",
     surface: "#15151c",
     accent: "#ff2e63",
@@ -25,7 +25,7 @@ export const THEMES: ThemeMeta[] = [
   {
     id: "midnight-ocean",
     name: "Xanh Đêm",
-    kind: "Tối",
+    kind: "dark",
     bg: "#070c17",
     surface: "#111a2e",
     accent: "#06b6d4",
@@ -34,7 +34,7 @@ export const THEMES: ThemeMeta[] = [
   {
     id: "sakura-night",
     name: "Tím Anime",
-    kind: "Tối",
+    kind: "dark",
     bg: "#100917",
     surface: "#1c1228",
     accent: "#ec4899",
@@ -43,7 +43,7 @@ export const THEMES: ThemeMeta[] = [
   {
     id: "light",
     name: "Sáng (Light)",
-    kind: "Sáng",
+    kind: "light",
     bg: "#f4f6fb",
     surface: "#ffffff",
     accent: "#e11d48",
@@ -52,7 +52,7 @@ export const THEMES: ThemeMeta[] = [
   {
     id: "warm-paper",
     name: "Giấy Dịu Mắt",
-    kind: "Sáng",
+    kind: "light",
     bg: "#f5efe4",
     surface: "#fffdf8",
     accent: "#ea580c",

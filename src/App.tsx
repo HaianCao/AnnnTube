@@ -708,7 +708,7 @@ export default function App() {
         })),
       );
       if (reqId !== resolveReqRef.current) return;
-      const finalTitle = info.title || fallbackTitle || "Video trực tuyến";
+      const finalTitle = info.title || fallbackTitle || t("app.onlineVideo");
       void upsertMediaMeta(
         info.webpage_url,
         info.plugin_id,
@@ -1298,7 +1298,7 @@ export default function App() {
       setRefreshKey((k) => k + 1);
       setPlaying(null);
     } catch (e) {
-      alert("Đặt lại dữ liệu thất bại: " + String(e));
+      alert(t("app.resetFailed", { err: String(e) }));
     }
   };
 
@@ -1309,7 +1309,7 @@ export default function App() {
           <button
             className="ghost-btn icon-only"
             onClick={() => setSidebarOpen((o) => !o)}
-            title={sidebarOpen ? "Thu gọn thanh điều hướng" : "Mở thanh điều hướng"}
+            title={sidebarOpen ? t("app.sidebarCollapse") : t("app.sidebarExpand")}
           >
             <MenuIcon size={17} />
           </button>
@@ -1401,7 +1401,7 @@ export default function App() {
           <button
             className="primary-btn add-top-btn"
             onClick={() => void pickVideos()}
-            title="Chọn file video để sao chép vào thư viện"
+            title={t("app.importFiles")}
           >
             <PlusIcon size={15} />
             <span className="btn-label">{t("topbar.addVideo")}</span>
@@ -1419,21 +1419,21 @@ export default function App() {
             <button
               className="win-btn"
               onClick={() => void getCurrentWindow().minimize()}
-              title="Thu nhỏ"
+              title={t("win.minimize")}
             >
               <WinMinIcon size={14} />
             </button>
             <button
               className="win-btn"
               onClick={() => void getCurrentWindow().toggleMaximize()}
-              title={maximized ? "Khôi phục kích thước" : "Phóng to"}
+              title={maximized ? t("win.restore") : t("win.maximize")}
             >
               {maximized ? <WinRestoreIcon size={13} /> : <WinMaxIcon size={13} />}
             </button>
             <button
               className="win-btn close"
               onClick={() => void getCurrentWindow().close()}
-              title="Đóng"
+              title={t("win.close")}
             >
               <WinCloseIcon size={14} />
             </button>
@@ -1848,7 +1848,7 @@ export default function App() {
           ) : loading ? (
             <div className="empty">{t("lib.scanning")}</div>
           ) : error ? (
-            <div className="empty error">Lỗi: {error}</div>
+            <div className="empty error">{t("err.prefix", { err: error })}</div>
           ) : shown.length === 0 ? (
             view === "home" && !query.trim() && hasSearchPlugin ? (
               continueList.length > 0 ? (

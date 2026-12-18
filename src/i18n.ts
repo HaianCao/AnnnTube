@@ -519,6 +519,26 @@ const VI = {
   "err.registry.badUrl": "Registry URL phải bắt đầu bằng http://, https:// hoặc là đường dẫn tới registry.json",
   "err.registry.fetch": "Không tải được Registry từ URL này (kiểm tra mạng hoặc URL)",
   "err.registry.badFormat": "File registry.json sai định dạng: {e}",
+  "err.prefix": "Lỗi: {err}",
+  "app.onlineVideo": "Video trực tuyến",
+  "app.resetFailed": "Đặt lại dữ liệu thất bại: {err}",
+  "app.sidebarCollapse": "Thu gọn thanh điều hướng",
+  "app.sidebarExpand": "Mở thanh điều hướng",
+  "app.importFiles": "Chọn file video để sao chép vào thư viện",
+  "win.minimize": "Thu nhỏ",
+  "win.restore": "Khôi phục kích thước",
+  "win.maximize": "Phóng to",
+  "win.close": "Đóng",
+  "player.savedSubtitle": "Phụ đề đã lưu",
+  "player.webgpuOff": "WebGPU chưa bật",
+  "import.subtitleFilter": "Phụ đề",
+  "source.local": "Trong máy",
+  "theme.midnight-ocean": "Xanh Đêm",
+  "theme.sakura-night": "Tím Anime",
+  "theme.light": "Sáng (Light)",
+  "theme.warm-paper": "Giấy Dịu Mắt",
+  "theme.kindDark": "Tối",
+  "theme.kindLight": "Sáng",
 } as const;
 
 export type I18nKey = keyof typeof VI;
@@ -997,6 +1017,26 @@ const EN: Record<I18nKey, string> = {
   "err.registry.badUrl": "The registry URL must start with http:// or https://, or be the path of a registry.json",
   "err.registry.fetch": "Could not load the registry from this URL (check the network or the URL)",
   "err.registry.badFormat": "registry.json is not in the right format: {e}",
+  "err.prefix": "Error: {err}",
+  "app.onlineVideo": "Online video",
+  "app.resetFailed": "Resetting the data failed: {err}",
+  "app.sidebarCollapse": "Collapse the sidebar",
+  "app.sidebarExpand": "Expand the sidebar",
+  "app.importFiles": "Choose video files to copy into the library",
+  "win.minimize": "Minimize",
+  "win.restore": "Restore",
+  "win.maximize": "Maximize",
+  "win.close": "Close",
+  "player.savedSubtitle": "Saved subtitles",
+  "player.webgpuOff": "WebGPU is not enabled",
+  "import.subtitleFilter": "Subtitles",
+  "source.local": "On this computer",
+  "theme.midnight-ocean": "Midnight Blue",
+  "theme.sakura-night": "Anime Violet",
+  "theme.light": "Light",
+  "theme.warm-paper": "Soft Paper",
+  "theme.kindDark": "Dark",
+  "theme.kindLight": "Light",
 };
 
 export const DICTS: Record<BuiltinLang, Record<I18nKey, string>> = { vi: VI, en: EN };
@@ -1051,6 +1091,11 @@ function parseCoded(text: string): CodedMessage | null {
   } catch {
     return null;
   }
+}
+
+/** A text in the language in use, for code outside React components. */
+export function translate(key: I18nKey, vars?: Record<string, string | number>): string {
+  return activeTranslate(key, vars);
 }
 
 /** Whether a failure is the core's message `code` (one without

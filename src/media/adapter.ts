@@ -1,3 +1,4 @@
+import { translate } from "../i18n";
 import { pickDetails, storedDetails } from "../mediaFormat";
 import type { MediaDetails, RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
@@ -72,7 +73,7 @@ export function fromLocalVideo(v: VideoItem): UnifiedMediaItem {
   return {
     key: v.path,
     sourceId: "local",
-    sourceName: "Trong máy",
+    sourceName: translate("source.local"),
     mediaKind,
     title: v.name,
     subtitle: v.ext.toUpperCase(),
