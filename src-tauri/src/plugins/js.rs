@@ -272,9 +272,16 @@ impl HostEnv {
             if let Some(b) = &body {
                 builder = builder.body(b.clone());
             }
-            let resp = builder
-                .send()
-                .map_err(|e| format!("Request thất bại: {e}"))?;
+            let resp = builder.send().map_err(|e| {
+                // The reason (a refused address, say) is in the error's sources.
+                let mut text = format!("Request thất bại: {e}");
+                let mut source = std::error::Error::source(&e);
+                while let Some(cause) = source {
+                    text.push_str(&format!(": {cause}"));
+                    source = cause.source();
+                }
+                text
+            })?;
             let Some(next) = redirect_target(&resp) else {
                 break resp;
             };
