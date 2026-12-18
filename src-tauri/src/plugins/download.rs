@@ -1,0 +1,538 @@
+//! Downloading a video into the library, one at a time.
+
+use super::*;
+
+pub(super) static DOWNLOAD_PID: Mutex<Option<u32>> = Mutex::new(None);
+
+pub(super) static DOWNLOAD_RUNNING: AtomicBool = AtomicBool::new(false);
+
+pub(super) static DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+pub(super) struct DownloadRunningGuard;
+
+impl Drop for DownloadRunningGuard {
+    fn drop(&mut self) {
+        DOWNLOAD_RUNNING.store(false, Ordering::SeqCst);
+        if let Ok(mut g) = DOWNLOAD_PID.lock() {
+            *g = None;
+        }
+    }
+}
+
+pub(super) fn parse_percent_line(line: &str) -> Option<f64> {
+    let idx = line.find('%')?;
+    let prefix = line[..idx].trim();
+    let token = prefix.split_whitespace().last()?;
+    token.parse::<f64>().ok().map(|p| p.clamp(0.0, 100.0))
+}
+
+/// File name for a download: the cleaned title when we have one (yt-dlp's raw title
+/// can carry counters, see `details::clean_title`), else yt-dlp's own. Escaped for
+/// yt-dlp's output template and stripped of characters Windows forbids.
+pub fn download_name_template(title: Option<&str>) -> String {
+    let clean: String = title
+        .unwrap_or_default()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean = clean.trim_matches(|c| c == '.' || c == ' ');
+    if clean.is_empty() {
+        return "%(title).120B [%(id)s].%(ext)s".into();
+    }
+    let short: String = clean.chars().take(100).collect();
+    format!("{} [%(id)s].%(ext)s", short.trim_end().replace('%', "%%"))
+}
+
+/// The largest finished media file in a download's own temp folder.
+pub(super) fn finished_file_in(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && !crate::platform::is_temp_file(p))
+        .filter(|p| {
+            // yt-dlp's unmerged parts look like `name.f137.mp4`.
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            !stem.rsplit('.').next().is_some_and(|x| {
+                x.starts_with('f') && x[1..].chars().all(|c| c.is_ascii_digit()) && x.len() > 1
+            })
+        })
+        .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
+}
+
+pub(super) fn remove_dir_with_retry(dir: &Path) {
+    // Killed processes can hold their files for a moment on Windows.
+    for _ in 0..10 {
+        if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+pub fn default_ytdlp_download(
+    ctx: &PluginContext<'_>,
+    url: &str,
+    dest_dir: &Path,
+    title: Option<&str>,
+) -> Result<String, String> {
+    let job = DownloadJob::start(ctx.app, dest_dir, title.unwrap_or(url))?;
+    let work_dir = job.work_dir.clone();
+    let output_tpl = work_dir
+        .join(download_name_template(title))
+        .to_string_lossy()
+        .to_string();
+    let emit =
+        |status: &str, progress: f64, extra: serde_json::Value| job.emit(status, progress, extra);
+
+    let mut cmd = silent_cmd(&ctx.ytdlp_bin);
+    cmd.args([
+        "-f",
+        "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+        "--merge-output-format",
+        "mp4",
+        "--newline",
+        // `--print` below makes yt-dlp quiet, which also hides progress lines;
+        // this brings them back so the download bar moves.
+        "--progress",
+        "--no-playlist",
+        "--no-warnings",
+        // Keep the download time as the file date, so it shows up as recently added.
+        "--no-mtime",
+        // Without this the printed path uses the console code page and loses
+        // Vietnamese letters, so the file could not be found.
+        "--encoding",
+        "utf-8",
+        "-o",
+        &output_tpl,
+        "--print",
+        "after_move:filepath",
+    ]);
+    apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+    apply_extra_args(&mut cmd, ctx);
+    let ff = ffmpeg_path();
+    if let Some(dir) = ff.parent().filter(|p| !p.as_os_str().is_empty()) {
+        cmd.args(["--ffmpeg-location"]).arg(dir);
+    }
+    // Last, after "--": a link can never be read as an option.
+    cmd.args(["--", url]);
+
+    let mut child = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => return job.finish(dest_dir, Err(err!("ytdlp.start", e = e))),
+    };
+    if let Ok(mut g) = DOWNLOAD_PID.lock() {
+        *g = Some(child.id());
+    }
+    let err_lines = collect_stderr(&mut child);
+
+    let mut final_path: Option<PathBuf> = None;
+    if let Some(stdout) = child.stdout.take() {
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        // Read bytes, not `lines()`: one undecodable line must not stop the loop.
+        while matches!(reader.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
+            let line = String::from_utf8_lossy(&buf).into_owned();
+            buf.clear();
+            let t = line.trim();
+            if let Some(pct) = parse_percent_line(t) {
+                emit("running", pct, serde_json::json!({}));
+            } else if !t.is_empty() && Path::new(t).is_file() {
+                final_path = Some(PathBuf::from(t));
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string());
+    if let Ok(mut g) = DOWNLOAD_PID.lock() {
+        *g = None;
+    }
+    let ok = matches!(status, Ok(s) if s.success());
+    let result = match (ok, final_path) {
+        (true, Some(tmp)) => Ok(tmp),
+        (true, None) => finished_file_in(&work_dir).ok_or_else(|| err!("download.noOutput")),
+        (false, _) => Err(failure_message(&err_lines, |l| l.contains("ERROR"))),
+    };
+    job.finish(dest_dir, result)
+}
+
+/// The common part of every download: one at a time, a hidden work folder the
+/// library scanner ignores (so a cancelled or failed download leaves nothing
+/// behind), and progress events for the download dock.
+pub(super) struct DownloadJob<'a> {
+    app: &'a AppHandle,
+    id: String,
+    label: String,
+    work_dir: PathBuf,
+    _guard: DownloadRunningGuard,
+}
+
+impl<'a> DownloadJob<'a> {
+    fn start(app: &'a AppHandle, dest_dir: &Path, label: &str) -> Result<Self, String> {
+        if DOWNLOAD_RUNNING.swap(true, Ordering::SeqCst) {
+            return Err(err!("download.busy"));
+        }
+        let guard = DownloadRunningGuard;
+        // Only one download runs at a time, so any other temp folder is a
+        // leftover from a download interrupted by closing the app.
+        if let Ok(entries) = std::fs::read_dir(dest_dir) {
+            for e in entries.flatten() {
+                if e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".annntube-tmp-dl-")
+                    && e.path().is_dir()
+                {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
+        let id = format!("dl-{}", now_ms());
+        let work_dir = dest_dir.join(format!(".annntube-tmp-{id}"));
+        std::fs::create_dir_all(&work_dir).map_err(|e| err!("download.tempDir", e = e))?;
+        DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+        let job = DownloadJob {
+            app,
+            id,
+            label: label.to_string(),
+            work_dir,
+            _guard: guard,
+        };
+        job.emit("running", 0.0, serde_json::json!({}));
+        Ok(job)
+    }
+
+    fn emit(&self, status: &str, progress: f64, extra: serde_json::Value) {
+        let mut payload = serde_json::json!({ "id": self.id, "title": self.label, "status": status, "progress": progress });
+        if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
+            p.extend(e.clone());
+        }
+        let _ = self.app.emit("download://update", payload);
+    }
+
+    /// Moves the finished file from the work folder into the library.
+    fn finish(self, dest_dir: &Path, result: Result<PathBuf, String>) -> Result<String, String> {
+        if let Ok(mut g) = DOWNLOAD_PID.lock() {
+            *g = None;
+        }
+        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+            remove_dir_with_retry(&self.work_dir);
+            self.emit("cancelled", 0.0, serde_json::json!({}));
+            return Err(err!("download.cancelled"));
+        }
+        let moved = result.and_then(|tmp| {
+            let name = tmp
+                .file_name()
+                .map(|n| n.to_os_string())
+                .unwrap_or_default();
+            let dest = crate::scanner::unique_dest(dest_dir, &name);
+            std::fs::rename(&tmp, &dest)
+                .map(|_| dest)
+                .map_err(|e| err!("download.move", e = e))
+        });
+        remove_dir_with_retry(&self.work_dir);
+        match moved {
+            Ok(dest) => {
+                let path = dest.to_string_lossy().to_string();
+                self.emit("done", 100.0, serde_json::json!({ "path": path }));
+                Ok(path)
+            }
+            Err(e) => {
+                self.emit("error", 0.0, serde_json::json!({ "error": e }));
+                Err(e)
+            }
+        }
+    }
+}
+
+/// "Tải video thất bại: <the most telling line of the tool's errors>".
+pub(super) fn failure_message(
+    lines: &Mutex<Vec<String>>,
+    telling: impl Fn(&str) -> bool,
+) -> String {
+    let tail = lines
+        .lock()
+        .ok()
+        .and_then(|v| {
+            v.iter()
+                .rev()
+                .find(|l| telling(l))
+                .or_else(|| v.last())
+                .cloned()
+        })
+        .unwrap_or_default();
+    let tail: String = tail.trim().chars().take(240).collect();
+    if tail.is_empty() {
+        err!("download.failed")
+    } else {
+        err!("download.failedWith", detail = tail)
+    }
+}
+
+/// Keeps the last 50 lines a child writes to stderr.
+pub(super) fn collect_stderr(
+    child: &mut std::process::Child,
+) -> std::sync::Arc<Mutex<Vec<String>>> {
+    let lines: std::sync::Arc<Mutex<Vec<String>>> = Default::default();
+    if let Some(stderr) = child.stderr.take() {
+        let buf = lines.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Ok(mut v) = buf.lock() {
+                    v.push(line);
+                    if v.len() > 50 {
+                        v.remove(0);
+                    }
+                }
+            }
+        });
+    }
+    lines
+}
+
+/// Downloads what an extension's own `resolve()` found, for sources yt-dlp
+/// cannot read. ffmpeg reads the streams through the app's proxy, which adds
+/// the headers the source needs and handles HLS and picky CDNs the same way as
+/// playback, then copies video and audio (no re-encoding) into one file.
+pub fn download_resolved(
+    ctx: &PluginContext<'_>,
+    info: &RemoteStreamInfo,
+    dest_dir: &Path,
+    title: Option<&str>,
+) -> Result<String, String> {
+    let name = title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or(&info.title);
+    let job = DownloadJob::start(
+        ctx.app,
+        dest_dir,
+        if name.is_empty() {
+            &info.webpage_url
+        } else {
+            name
+        },
+    )?;
+    let proxy = |u: &str| {
+        crate::server::remote_proxy_url(
+            u.to_string(),
+            info.referer.clone(),
+            info.user_agent.clone(),
+            info.stream_session.clone(),
+        )
+    };
+    let file_stem = plain_file_name(name).unwrap_or_else(|| "video".into());
+    let run = |ext: &str| -> Result<PathBuf, String> {
+        let out = job.work_dir.join(format!("{file_stem}.{ext}"));
+        let mut cmd = silent_cmd(ffmpeg_path());
+        cmd.args([
+            "-hide_banner",
+            "-nostdin",
+            "-nostats",
+            "-loglevel",
+            "error",
+            "-y",
+        ]);
+        cmd.args(["-progress", "pipe:1"]);
+        cmd.arg("-i").arg(proxy(&info.stream_url));
+        if let Some(a) = &info.audio_url {
+            cmd.arg("-i").arg(proxy(a));
+            cmd.args(["-map", "0:v:0", "-map", "1:a:0"]);
+        }
+        cmd.args(["-c", "copy"]);
+        if ext == "mp4" {
+            cmd.args(["-movflags", "+faststart"]);
+        }
+        cmd.arg(&out);
+        let mut child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| err!("ffmpeg.start", e = e))?;
+        if let Ok(mut g) = DOWNLOAD_PID.lock() {
+            *g = Some(child.id());
+        }
+        let err_lines = collect_stderr(&mut child);
+        if let Some(stdout) = child.stdout.take() {
+            let mut last = -1.0;
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(pct) = ffmpeg_progress(&line, info.duration) {
+                    if pct - last >= 0.5 {
+                        last = pct;
+                        job.emit("running", pct, serde_json::json!({}));
+                    }
+                }
+            }
+        }
+        let ok = matches!(child.wait(), Ok(s) if s.success());
+        if ok && out.is_file() {
+            Ok(out)
+        } else {
+            let _ = std::fs::remove_file(&out);
+            Err(failure_message(&err_lines, |_| true))
+        }
+    };
+    // MP4 plays everywhere; streams whose codecs MP4 cannot hold go into MKV.
+    let result = match run("mp4") {
+        Err(_) if !DOWNLOAD_CANCELLED.load(Ordering::SeqCst) => run("mkv"),
+        r => r,
+    };
+    job.finish(dest_dir, result)
+}
+
+/// Percent done from one line of ffmpeg's `-progress` output.
+pub(super) fn ffmpeg_progress(line: &str, duration: f64) -> Option<f64> {
+    let us: f64 = line
+        .strip_prefix("out_time_us=")
+        .or_else(|| line.strip_prefix("out_time_ms="))?
+        .trim()
+        .parse()
+        .ok()?;
+    if duration <= 0.0 || us < 0.0 {
+        return None;
+    }
+    Some((us / 1_000_000.0 / duration * 100.0).clamp(0.0, 99.0))
+}
+
+/// A title made safe as a Windows file name, or None if nothing is left.
+pub(super) fn plain_file_name(title: &str) -> Option<String> {
+    let clean: String = title
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean = clean.trim_matches(|c| c == '.' || c == ' ');
+    let short: String = clean.chars().take(100).collect();
+    let short = short.trim_end().to_string();
+    (!short.is_empty()).then_some(short)
+}
+
+#[tauri::command]
+pub fn cancel_download() -> Result<(), String> {
+    DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
+    let pid = DOWNLOAD_PID.lock().ok().and_then(|mut g| g.take());
+    if let Some(pid) = pid {
+        #[cfg(windows)]
+        let _ = silent_cmd("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        #[cfg(unix)]
+        let _ = silent_cmd("kill")
+            .args(["-9", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn plugin_download(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    url: String,
+    dest_dir: String,
+    title: Option<String>,
+) -> Result<String, String> {
+    let adapter = find_enabled_adapter(&app, &db, &url).ok_or_else(|| err!("link.noSource"))?;
+    let info = adapter.info();
+    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    // A source with its own resolve() downloads with ffmpeg, without yt-dlp.
+    if info.needs_engine {
+        ensure_engine(&app).await?;
+    }
+
+    let app_handle = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let ctx = PluginContext {
+            app: &app,
+            ytdlp_bin: ytdlp_path(&app),
+            cookies_browser: cookies,
+            extra_args: Vec::new(),
+            want: WantKind::Any,
+            locale: current_locale(),
+        };
+        adapter.download(&ctx, &url, Path::new(&dest_dir), title.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    crate::db::record_managed_file(&app_handle, &res);
+    Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn finished_download_skips_parts_and_fragments() {
+        let dir = std::env::temp_dir().join(format!("annntube-dl-test-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Sơn Tùng [id].f137.mp4"), vec![0u8; 900]).unwrap();
+        std::fs::write(dir.join("Sơn Tùng [id].mp4.part"), vec![0u8; 800]).unwrap();
+        assert_eq!(finished_file_in(&dir), None);
+        std::fs::write(dir.join("Sơn Tùng [id].mp4"), vec![0u8; 500]).unwrap();
+        assert_eq!(finished_file_in(&dir), Some(dir.join("Sơn Tùng [id].mp4")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_names_are_safe_templates() {
+        assert_eq!(
+            download_name_template(Some("P1: Tổ đội | kì quặc?")),
+            "P1 Tổ đội kì quặc [%(id)s].%(ext)s"
+        );
+        assert_eq!(
+            download_name_template(Some("100% vui")),
+            "100%% vui [%(id)s].%(ext)s"
+        );
+        assert_eq!(
+            download_name_template(Some(" ... ")),
+            "%(title).120B [%(id)s].%(ext)s"
+        );
+        assert_eq!(
+            download_name_template(None),
+            "%(title).120B [%(id)s].%(ext)s"
+        );
+        let long = "a".repeat(300);
+        assert!(download_name_template(Some(&long)).starts_with(&"a".repeat(100)));
+    }
+
+    #[test]
+    fn parse_percent_line_extracts_ytdlp_progress() {
+        assert_eq!(
+            parse_percent_line("[download]  42.5% of   12.34MiB at  2.10MiB/s ETA 00:03"),
+            Some(42.5)
+        );
+        assert_eq!(
+            parse_percent_line("[download] 100% of 10.00MiB"),
+            Some(100.0)
+        );
+        assert_eq!(parse_percent_line("random output"), None);
+    }
+
+    #[test]
+    fn ffmpeg_progress_and_file_names() {
+        assert_eq!(ffmpeg_progress("out_time_us=5000000", 10.0), Some(50.0));
+        assert_eq!(ffmpeg_progress("out_time_ms=20000000", 10.0), Some(99.0));
+        assert_eq!(ffmpeg_progress("out_time_us=5000000", 0.0), None);
+        assert_eq!(ffmpeg_progress("out_time_us=N/A", 10.0), None);
+        assert_eq!(ffmpeg_progress("total_size=100", 10.0), None);
+        assert_eq!(plain_file_name("  a/b: c?  ").as_deref(), Some("a b c"));
+        assert_eq!(plain_file_name(" ... "), None);
+    }
+}
