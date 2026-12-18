@@ -368,7 +368,7 @@ pub fn clear_thumbs_cache(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn clear_work_cache(root: String) -> Result<(), String> {
     if is_compress_running() {
-        return Err("Đang có tiến trình nén chạy — hãy tạm dừng hoặc huỷ trước".to_string());
+        return Err(err!("compress.running"));
     }
     let work = PathBuf::from(&root).join(".annntube-work");
     if work.exists() {
@@ -426,7 +426,7 @@ fn copy_atomic(src: &Path, dest: &Path) -> Result<(), String> {
     tmp_name.push(".annntube-tmp");
     let tmp = PathBuf::from(tmp_name);
     let result = std::fs::copy(src, &tmp)
-        .map_err(|e| format!("Không sao chép được {}: {e}", src.display()))
+        .map_err(|e| err!("import.copy", file = src.display(), e = e))
         .and_then(|_| {
             // `fs::copy` keeps the source's modified time; stamp the copy with the
             // import time so "Recently added" sorting puts it first.
@@ -434,7 +434,7 @@ fn copy_atomic(src: &Path, dest: &Path) -> Result<(), String> {
                 let _ = f.set_modified(std::time::SystemTime::now());
             }
             std::fs::rename(&tmp, dest)
-                .map_err(|e| format!("Không hoàn tất sao chép {}: {e}", src.display()))
+                .map_err(|e| err!("import.finish", file = src.display(), e = e))
         });
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -450,7 +450,7 @@ fn copy_atomic(src: &Path, dest: &Path) -> Result<(), String> {
 /// - Unsupported files are reported in `skipped` instead of failing the import.
 pub fn import_videos_inner(paths: Vec<String>, root: String) -> Result<ImportReport, String> {
     let root_path = PathBuf::from(&root);
-    std::fs::create_dir_all(&root_path).map_err(|e| format!("Không tạo được thư mục: {e}"))?;
+    std::fs::create_dir_all(&root_path).map_err(|e| err!("folder.create", e = e))?;
     let root_canon = canonical(&root_path);
     let mut report = ImportReport::default();
 
@@ -501,7 +501,7 @@ pub fn import_videos_inner(paths: Vec<String>, root: String) -> Result<ImportRep
     }
 
     for (src, dir) in jobs {
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Không tạo được thư mục: {e}"))?;
+        std::fs::create_dir_all(&dir).map_err(|e| err!("folder.create", e = e))?;
         let Some(file_name) = src.file_name() else {
             continue;
         };
@@ -542,23 +542,23 @@ pub fn import_subtitle(
     let src = PathBuf::from(&sub_path);
     let vpath = PathBuf::from(&video_path);
     if !src.is_file() {
-        return Err("File phụ đề không tồn tại".into());
+        return Err(err!("subtitle.missing"));
     }
     let ext = src
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     if ext != "srt" && ext != "vtt" {
-        return Err("Chỉ hỗ trợ phụ đề .srt hoặc .vtt".into());
+        return Err(err!("subtitle.format"));
     }
-    let dir = vpath.parent().ok_or("Không xác định được thư mục video")?;
+    let dir = vpath.parent().ok_or_else(|| err!("subtitle.noFolder"))?;
     let stem = vpath
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "subtitle".into());
     let dest = dir.join(format!("{stem}.{ext}"));
     if src != dest {
-        std::fs::copy(&src, &dest).map_err(|e| format!("Không sao chép được phụ đề: {e}"))?;
+        std::fs::copy(&src, &dest).map_err(|e| err!("subtitle.copy", e = e))?;
     }
     let dest_str = dest.to_string_lossy().to_string();
     crate::db::record_managed_file(&app, &dest_str);
@@ -570,9 +570,9 @@ pub fn import_subtitle(
 pub fn delete_video(path: String, app: AppHandle, db: State<'_, DbState>) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if p.exists() {
-        platform::require(platform::capabilities().trash, "Xoá vào Thùng rác")?;
+        platform::require(platform::capabilities().trash, "trash")?;
         if !platform::get().storage.move_to_trash(&p) {
-            return Err("Không xoá được file video".to_string());
+            return Err(err!("video.delete"));
         }
     }
     if let Some(thumbs) = db_path(&app).parent().map(|d| d.join("thumbs")) {

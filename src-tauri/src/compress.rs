@@ -421,9 +421,7 @@ fn encode_segment(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Không khởi chạy được ffmpeg: {e}"))?;
+    let child = cmd.spawn().map_err(|e| err!("ffmpeg.start", e = e))?;
     let pid = child.id();
     {
         let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
@@ -464,7 +462,7 @@ fn encode_segment(
         guard.take()
     };
     let Some(child_ref) = took_child.as_mut() else {
-        return Err("Không lấy được tiến trình ffmpeg".to_string());
+        return Err(err!("ffmpeg.process"));
     };
     let path_str = src.to_string_lossy().to_string();
     let outcome = pump_progress(
@@ -497,17 +495,14 @@ fn encode_segment(
         return Err("cancelled".to_string());
     }
     if stalled {
-        return Err(format!(
-            "ffmpeg không phản hồi quá {} giây nên đã bị dừng. Bấm Nén tiếp để thử lại từ đoạn này",
-            STALL_TIMEOUT.as_secs()
-        ));
+        return Err(err!("compress.stalled", seconds = STALL_TIMEOUT.as_secs()));
     }
     std::thread::sleep(Duration::from_millis(120));
     if !matches!(status, Ok(s) if s.success()) {
         let tail = err_tail(&err_buf);
         let t: String = tail.chars().take(300).collect();
         return Err(if t.trim().is_empty() {
-            "ffmpeg nén lỗi (exit không thành công)".to_string()
+            err!("compress.ffmpegFailed")
         } else {
             format!("ffmpeg: {t}")
         });
@@ -544,7 +539,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
             &src_str,
             "error",
             0.0,
-            Some("Không đọc được thời lượng video"),
+            Some(&err!("compress.noDuration")),
         );
         return;
     }
@@ -564,7 +559,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
             &src_str,
             "error",
             0.0,
-            Some(&format!("Không tạo được thư mục tạm: {e}")),
+            Some(&err!("compress.tempDir", e = e)),
         );
         return;
     }
@@ -579,7 +574,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
                 &src_str,
                 "cancelled",
                 (i as f64 / n_segs as f64) * 100.0,
-                Some("Đã dừng — mở app lên bấm Nén lại để chạy tiếp từ đoạn này"),
+                Some(&err!("compress.stopped")),
             );
             return;
         }
@@ -640,7 +635,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
                     &src_str,
                     "cancelled",
                     (i as f64 / n_segs as f64) * 100.0,
-                    Some("Đã dừng — mở app lên bấm Nén lại để chạy tiếp từ đoạn này"),
+                    Some(&err!("compress.stopped")),
                 );
                 return;
             }
@@ -669,7 +664,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
             &src_str,
             "error",
             99.0,
-            Some("Không ghi được danh sách đoạn ghép"),
+            Some(&err!("compress.concatList")),
         );
         return;
     }
@@ -694,7 +689,13 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
         .stderr(Stdio::piped())
         .status();
     if !matches!(mux, Ok(s) if s.success()) || probe_duration(&tmp_out) <= 0.0 {
-        set_job(&app, &src_str, "error", 99.0, Some("Ghép các đoạn nén lỗi"));
+        set_job(
+            &app,
+            &src_str,
+            "error",
+            99.0,
+            Some(&err!("compress.joinFailed")),
+        );
         return;
     }
     if std::fs::rename(&tmp_out, &out).is_err() {
@@ -704,9 +705,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
                 &src_str,
                 "error",
                 99.0,
-                Some(&format!(
-                    "Không lưu được file đích (kiểm tra dung lượng ổ đĩa): {e}"
-                )),
+                Some(&err!("compress.saveFailed", e = e)),
             );
             return;
         }
@@ -718,7 +717,7 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
             &src_str,
             "error",
             99.0,
-            Some("File sau nén không tồn tại, giữ nguyên file gốc"),
+            Some(&err!("compress.noOutput")),
         );
         return;
     }
@@ -757,27 +756,27 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
             &src_str,
             "done",
             100.0,
-            Some("Đã nén xong nhưng chưa chuyển được file gốc vào Thùng rác (có thể đang mở). Bạn có thể tự xoá file gốc"),
+            Some(&err!("compress.trashOriginal")),
         );
     }
 }
 
 #[tauri::command]
 pub fn start_compress(app: AppHandle, path: String, preset: String) -> Result<(), String> {
-    platform::require(platform::capabilities().compress, "Nén AV1")?;
+    platform::require(platform::capabilities().compress, "compress")?;
     if path.to_lowercase().ends_with(".annntube.mp4") {
-        return Err("File này đã được nén trước đó".to_string());
+        return Err(err!("compress.already"));
     }
     let src = PathBuf::from(&path);
     if is_audio_only_path(&src) {
-        return Err("File âm thanh không cần nén video AV1".to_string());
+        return Err(err!("compress.audio"));
     }
     if COMPRESS_RUNNING.swap(true, Ordering::SeqCst) {
-        return Err("Đang nén một video khác — chờ xong hoặc huỷ trước".to_string());
+        return Err(err!("compress.busy"));
     }
     if !src.exists() {
         COMPRESS_RUNNING.store(false, Ordering::SeqCst);
-        return Err("File gốc không còn tồn tại".to_string());
+        return Err(err!("compress.sourceGone"));
     }
     set_job(&app, &path, "queued", 0.0, None);
     let app2 = app.clone();
@@ -899,19 +898,11 @@ fn mark_interrupted(app: &AppHandle, path: &str, note: &str) {
 #[tauri::command]
 pub fn pause_compress(app: AppHandle, path: String) -> Result<(), String> {
     let Some(pid) = resume_live_pid(&app, &path) else {
-        mark_interrupted(
-            &app,
-            &path,
-            "Tiến trình nén đã dừng (app tắt/máy tắt) — bấm Nén tiếp để chạy tiếp từ đoạn dở",
-        );
+        mark_interrupted(&app, &path, &err!("compress.interrupted"));
         return Ok(());
     };
     if !suspend_proc(true, pid) {
-        mark_interrupted(
-            &app,
-            &path,
-            "Tiến trình nén vừa kết thúc — bấm Nén tiếp để chạy tiếp từ đoạn dở",
-        );
+        mark_interrupted(&app, &path, &err!("compress.ended"));
         return Ok(());
     }
     COMPRESS_PAUSED.store(true, Ordering::SeqCst);
@@ -923,19 +914,11 @@ pub fn pause_compress(app: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn resume_compress(app: AppHandle, path: String) -> Result<(), String> {
     let Some(pid) = resume_live_pid(&app, &path) else {
-        mark_interrupted(
-            &app,
-            &path,
-            "Tiến trình nén đã dừng (app tắt/máy tắt) — bấm Nén tiếp để chạy tiếp từ đoạn dở",
-        );
+        mark_interrupted(&app, &path, &err!("compress.interrupted"));
         return Ok(());
     };
     if !suspend_proc(false, pid) {
-        mark_interrupted(
-            &app,
-            &path,
-            "Tiến trình nén vừa kết thúc — bấm Nén tiếp để chạy tiếp từ đoạn dở",
-        );
+        mark_interrupted(&app, &path, &err!("compress.ended"));
         return Ok(());
     }
     COMPRESS_PAUSED.store(false, Ordering::SeqCst);
@@ -1044,11 +1027,7 @@ pub fn reconcile_jobs(app: &AppHandle) {
                 set_job(app, &path, "paused", pct, None);
             }
             _ => {
-                mark_interrupted(
-                    app,
-                    &path,
-                    "Đã dừng giữa chừng (đóng app/tắt máy) — bấm Nén tiếp để chạy tiếp từ đoạn dở",
-                );
+                mark_interrupted(app, &path, &err!("compress.stoppedMidway"));
             }
         }
     }

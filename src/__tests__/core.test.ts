@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
 import { DICTS, type I18nKey } from "../i18n";
 import {
@@ -396,6 +397,23 @@ describe("theme values", () => {
 });
 
 describe("messages from the core", () => {
+  // Every err!("key") and capability name in the Rust code, read from its source.
+  const rust = import.meta.glob("../../src-tauri/src/**/*.rs", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  const codes = new Set<string>();
+  for (const src of Object.values(rust)) {
+    const code = src.split("#[cfg(test)]")[0];
+    for (const m of code.matchAll(/err!\(\s*"([\w.]+)"/g)) codes.add(m[1]);
+    for (const m of code.matchAll(/require\([^;]*?,\s*"(\w+)",?\s*\)/g)) codes.add(`feature.${m[1]}`);
+  }
+
+  it("all have a text in Vietnamese and English", () => {
+    expect(codes.size).toBeGreaterThan(40);
+    for (const code of codes) {
+      expect(DICTS.vi[`err.${code}` as I18nKey], code).toBeTruthy();
+      expect(DICTS.en[`err.${code}` as I18nKey], code).toBeTruthy();
+    }
+  });
+
   it("are shown in the language in use, with what they wrap", async () => {
     const { errorText, isErrorCode } = await import("../i18n");
     const inner = JSON.stringify({ err: "process.start", p: { e: "not found" } });

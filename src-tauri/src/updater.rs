@@ -117,9 +117,9 @@ fn fetch_manifest() -> Result<Manifest, String> {
         .timeout(Duration::from_secs(15))
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("Không kiểm tra được bản cập nhật ({e})"))?;
+        .map_err(|e| err!("update.check", e = e))?;
     let text = resp.text().map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| format!("Thông tin cập nhật không hợp lệ ({e})"))
+    serde_json::from_str(&text).map_err(|e| err!("update.badInfo", e = e))
 }
 
 fn update_info(current: &str, m: &Manifest) -> UpdateInfo {
@@ -178,11 +178,11 @@ fn validate_build(build: &PlatformBuild) -> Result<(), String> {
         && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
         && url.username().is_empty();
     if url.scheme() != "https" && !local_test {
-        return Err("Liên kết bản cập nhật không an toàn (cần https)".into());
+        return Err(err!("update.insecure"));
     }
     let hash_ok = build.sha256.len() == 64 && build.sha256.chars().all(|c| c.is_ascii_hexdigit());
     if !hash_ok {
-        return Err("Thông tin cập nhật thiếu mã kiểm tra sha256".into());
+        return Err(err!("update.noHash"));
     }
     Ok(())
 }
@@ -210,7 +210,7 @@ fn download_installer(
             Ok(())
         } else {
             let _ = std::fs::remove_file(&dest);
-            Err("File tải về không khớp mã kiểm tra, đã huỷ cài đặt".to_string())
+            Err(err!("update.hashMismatch"))
         }
     });
     progress.finish(result.as_ref().err());
@@ -230,7 +230,7 @@ fn launch_installer(path: &Path) -> Result<(), String> {
         Err(e) if e.raw_os_error() == Some(740) => {
             let p = path.to_string_lossy();
             if p.contains('"') {
-                return Err("Đường dẫn bộ cài không hợp lệ".into());
+                return Err(err!("update.badPath"));
             }
             crate::utils::silent_cmd("cmd")
                 .raw_arg(format!("/C start \"\" \"{p}\" {}", ARGS.join(" ")))
@@ -238,13 +238,13 @@ fn launch_installer(path: &Path) -> Result<(), String> {
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         }
-        Err(e) => Err(format!("Không chạy được bộ cài ({e})")),
+        Err(e) => Err(err!("update.launch", e = e)),
     }
 }
 
 #[cfg(not(windows))]
 fn launch_installer(_path: &Path) -> Result<(), String> {
-    Err("Tự cập nhật chưa hỗ trợ hệ điều hành này".into())
+    Err(err!("update.unsupported"))
 }
 
 /// Downloads the announced version, checks it, starts its installer and
@@ -258,13 +258,13 @@ pub async fn install_app_update(app: AppHandle) -> Result<(), String> {
         let manifest = fetch_manifest()?;
         let info = update_info(&current_version(&app), &manifest);
         if !info.available {
-            return Err("Không có bản cập nhật mới".to_string());
+            return Err(err!("update.none"));
         }
         let build = manifest
             .platforms
             .get(platform_key())
             .cloned()
-            .ok_or("Chưa có bản cập nhật cho hệ điều hành này")?;
+            .ok_or_else(|| err!("update.noBuild"))?;
         validate_build(&build)?;
         let installer = download_installer(&app, &manifest.version, &build)?;
         launch_installer(&installer)

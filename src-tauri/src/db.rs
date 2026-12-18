@@ -98,7 +98,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         ] {
             if let Err(e) = conn.execute(&format!("ALTER TABLE {column}"), []) {
                 if !e.to_string().contains("duplicate column") {
-                    return Err(format!("Không nâng cấp được dữ liệu: {e}"));
+                    return Err(err!("db.upgrade", e = e));
                 }
             }
         }
@@ -118,7 +118,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| {
             let _ = conn.execute_batch("ROLLBACK;");
-            format!("Không nâng cấp được dữ liệu: {e}")
+            err!("db.upgrade", e = e)
         })?;
     }
     Ok(())
@@ -401,7 +401,7 @@ pub fn set_setting(
 ) -> Result<(), String> {
     // Changed only through `set_registry_url`, which asks the user first.
     if key == crate::plugins::REGISTRY_URL_KEY {
-        return Err("Đổi Registry URL trong Cài đặt".into());
+        return Err(err!("settings.registryUrl"));
     }
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;

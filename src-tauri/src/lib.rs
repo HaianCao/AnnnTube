@@ -1,3 +1,5 @@
+#[macro_use]
+mod errors;
 mod compress;
 mod db;
 mod platform;

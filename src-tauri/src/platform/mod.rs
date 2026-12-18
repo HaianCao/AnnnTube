@@ -261,12 +261,15 @@ pub fn capabilities() -> &'static Capabilities {
     })
 }
 
-/// Returns `Err(msg)` when a capability is missing, for guarding commands.
+/// Returns an error when a capability is missing, for guarding commands.
+/// `feature` names it for the message: `err.feature.<feature>` in the
+/// interface's dictionaries.
 pub fn require(supported: bool, feature: &str) -> Result<(), String> {
     if supported {
         Ok(())
     } else {
-        Err(format!("{feature} chưa được hỗ trợ trên thiết bị này"))
+        let name = crate::errors::coded(&format!("feature.{feature}"), &[]);
+        Err(err!("unsupported", feature = name))
     }
 }
 
@@ -279,15 +282,15 @@ pub fn get_capabilities() -> Capabilities {
 pub fn open_url(app: &AppHandle, url: &str) -> Result<(), String> {
     app.opener()
         .open_url(url, None::<&str>)
-        .map_err(|e| format!("Không mở được trình duyệt: {e}"))
+        .map_err(|e| err!("browser.open", e = e))
 }
 
 /// Shows a file selected in the system file explorer.
 pub fn reveal_in_folder(app: &AppHandle, path: &Path) -> Result<(), String> {
-    require(capabilities().reveal_in_folder, "Mở thư mục chứa file")?;
+    require(capabilities().reveal_in_folder, "reveal")?;
     app.opener()
         .reveal_item_in_dir(path)
-        .map_err(|e| format!("Không mở được thư mục: {e}"))
+        .map_err(|e| err!("folder.open", e = e))
 }
 
 pub fn is_temp_file(p: &Path) -> bool {
@@ -464,6 +467,8 @@ mod tests {
     #[test]
     fn require_reports_missing_capability() {
         assert!(require(true, "X").is_ok());
-        assert!(require(false, "Nén AV1").unwrap_err().contains("Nén AV1"));
+        let e = require(false, "compress").unwrap_err();
+        assert_eq!(crate::errors::code_of(&e).as_deref(), Some("unsupported"));
+        assert!(e.contains("feature.compress"), "{e}");
     }
 }

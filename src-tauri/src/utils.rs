@@ -113,7 +113,7 @@ pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Ou
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Không chạy được tiến trình: {e}"))?;
+        .map_err(|e| err!("process.start", e = e))?;
 
     let mut out_pipe = child.stdout.take();
     let mut err_pipe = child.stderr.take();
@@ -142,7 +142,7 @@ pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Ou
                     let _ = child.wait();
                     let _ = out_handle.join();
                     let _ = err_handle.join();
-                    return Err("Hết thời gian chờ phản hồi từ nguồn online (timeout)".into());
+                    return Err(err!("source.timeout"));
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
