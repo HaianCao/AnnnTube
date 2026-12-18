@@ -2163,12 +2163,34 @@ const EXPLORE_TOPICS_VI: [&str; EXPLORE_TOPIC_COUNT] = [
     "podcast",
 ];
 
-/// The explore topics in the language the user picked for the app (English
-/// for any language without its own list).
-fn explore_topics(lang: Option<&str>) -> &'static [&'static str; EXPLORE_TOPIC_COUNT] {
+/// The explore topic list made for a language, if there is one.
+fn topics_for_language(lang: &str) -> Option<&'static [&'static str; EXPLORE_TOPIC_COUNT]> {
     match lang {
-        Some("vi") => &EXPLORE_TOPICS_VI,
-        _ => &EXPLORE_TOPICS_EN,
+        "vi" => Some(&EXPLORE_TOPICS_VI),
+        "en" => Some(&EXPLORE_TOPICS_EN),
+        _ => None,
+    }
+}
+
+/// The main language of a country, for the countries a topic list is made for.
+fn region_language(region: &str) -> Option<&'static str> {
+    match region {
+        "VN" => Some("vi"),
+        _ => None,
+    }
+}
+
+/// The explore topics for the user: those of their language (English when
+/// it has no list), and when they live where another language with a list is
+/// spoken (an English interface in Vietnam), half from each, alternating.
+fn explore_topics(locale: &crate::platform::Locale) -> [&'static str; EXPLORE_TOPIC_COUNT] {
+    let own = topics_for_language(&locale.lang).unwrap_or(&EXPLORE_TOPICS_EN);
+    let local = region_language(&locale.region)
+        .and_then(topics_for_language)
+        .filter(|local| *local != own);
+    match local {
+        None => *own,
+        Some(local) => std::array::from_fn(|i| if i % 2 == 0 { own[i / 2] } else { local[i / 2] }),
     }
 }
 
@@ -2197,8 +2219,8 @@ fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec<String>, S
                 Some(rows.flatten().collect())
             })
             .unwrap_or_default();
-    let topics = explore_topics(Some(&current_locale().lang));
-    pick_seed_queries(&history_topics(&titles), topics, page_idx, seed)
+    let topics = explore_topics(&current_locale());
+    pick_seed_queries(&history_topics(&titles), &topics, page_idx, seed)
 }
 
 /// Up to ten topics from the titles of what the user watched, newest first:
@@ -3297,10 +3319,31 @@ mod tests {
 
     #[test]
     fn a_new_user_gets_explore_topics_in_their_language() {
-        let topics = explore_topics(Some("vi"));
-        assert_eq!(topics, &EXPLORE_TOPICS_VI);
-        assert_eq!(explore_topics(Some("ja")), &EXPLORE_TOPICS_EN);
-        assert_eq!(explore_topics(None), &EXPLORE_TOPICS_EN);
+        let at = |lang: &str, region: &str| {
+            explore_topics(&crate::platform::Locale {
+                lang: lang.into(),
+                region: region.into(),
+            })
+        };
+        assert_eq!(at("vi", "VN"), EXPLORE_TOPICS_VI);
+        assert_eq!(at("en", "US"), EXPLORE_TOPICS_EN);
+        assert_eq!(at("ja", "JP"), EXPLORE_TOPICS_EN);
+        // An English interface in Vietnam: both, alternating, none twice.
+        let mixed = at("en", "VN");
+        assert_eq!(
+            &mixed[..4],
+            &[
+                EXPLORE_TOPICS_EN[0],
+                EXPLORE_TOPICS_VI[0],
+                EXPLORE_TOPICS_EN[1],
+                EXPLORE_TOPICS_VI[1]
+            ]
+        );
+        assert_eq!(
+            mixed.iter().collect::<std::collections::HashSet<_>>().len(),
+            EXPLORE_TOPIC_COUNT
+        );
+        let topics = &at("vi", "VN");
 
         // No history: every page still has three different queries.
         let (own, explore) = pick_seed_queries(&[], topics, 0, 42);
