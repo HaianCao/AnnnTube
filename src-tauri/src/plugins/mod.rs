@@ -20,6 +20,7 @@ mod topics;
 mod ytdlp;
 
 mod bandit;
+mod rank;
 
 pub use bandit::credit_recommendation;
 pub use collections::*;

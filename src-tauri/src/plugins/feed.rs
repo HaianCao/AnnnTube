@@ -176,6 +176,20 @@ fn tagged(items: Vec<RemoteVideoItem>, origin: RecOrigin) -> Vec<RemoteVideoItem
         .collect()
 }
 
+/// Each video with its place among those found the same way, in the order
+/// they came.
+fn with_ranks(items: Vec<RemoteVideoItem>) -> Vec<(RemoteVideoItem, usize)> {
+    let mut counts: std::collections::HashMap<Option<RecOrigin>, usize> = Default::default();
+    items
+        .into_iter()
+        .map(|it| {
+            let n = counts.entry(it.origin.clone()).or_default();
+            *n += 1;
+            (it, *n - 1)
+        })
+        .collect()
+}
+
 /// The recommended feed, in two tiers, for each source:
 /// 1. its own recommendations, when it has some and what they need is there
 ///    (the user signed in, for a source whose feed needs it);
@@ -183,9 +197,10 @@ fn tagged(items: Vec<RemoteVideoItem>, origin: RecOrigin) -> Vec<RemoteVideoItem
 ///    history (`RecRequest`): topics to search, an explore topic, and the
 ///    videos it played that the user really watched, to list more like.
 ///
-/// What the page shows is counted, and what of it the user opens lifts what
-/// found it next time (see `bandit`). Videos the user hid or watched are
-/// left out throughout.
+/// Every video found, from every source, is then scored on one scale and the
+/// page filled best first while kept varied (see `rank`). What the page shows
+/// is counted, and what of it the user opens lifts what found it next time
+/// (see `bandit`). Videos the user hid or watched are left out throughout.
 #[tauri::command]
 pub async fn plugin_recommendations(
     app: AppHandle,
@@ -225,14 +240,18 @@ pub async fn plugin_recommendations(
                 )
             })
             .unwrap_or_default();
+    let topics = history_topics(&watched, &hidden);
+    let has_history = !topics.is_empty();
+    let profile = rank::Profile::new(&topics, &watched);
     let mut draws = bandit::Draws::new(arms, page_random(seed ^ DRAW_SEED, page_idx as usize));
     let queries = pick_page_queries(
-        &history_topics(&watched, &hidden),
+        &topics,
         &explore_topics(&current_locale()),
         page_idx,
         seed,
         &mut |arm| draws.of(arm),
     );
+
     // Each source is asked for what the feed shows; on Home ("all") a source
     // that can search for Shorts on its own is also asked for them apart.
     let main_want = match target_kind.as_str() {
@@ -300,7 +319,7 @@ pub async fn plugin_recommendations(
 
     let picked = tauri::async_runtime::spawn_blocking(move || {
         let bin = ytdlp_path(&app);
-        let buckets: Vec<Vec<RemoteVideoItem>> = std::thread::scope(|s| {
+        let found: Vec<(RemoteVideoItem, usize)> = std::thread::scope(|s| {
             let handles: Vec<_> = asks
                 .iter()
                 .map(|(i, want, feed, req)| {
@@ -353,55 +372,46 @@ pub async fn plugin_recommendations(
             handles
                 .into_iter()
                 .filter_map(|h| h.join().ok())
-                .filter(|items| !items.is_empty())
+                .flat_map(with_ranks)
+                .filter(|(it, _)| !hidden.leaves_out(it))
                 .collect()
         });
-        let fresh: Vec<RemoteVideoItem> = interleave_buckets(buckets, (count as usize + 24) * 3)
+        let today = now / 86_400_000;
+        let scored = rank::best_per_link(
+            rank::score(found, &profile, &mut |arm| draws.of(arm), today),
+            |url| hidden.link(url),
+        );
+        let share = if has_history {
+            rank::EXPLORE_SHARE
+        } else {
+            0.0
+        };
+        let (shorts, videos): (Vec<_>, Vec<_>) = scored
             .into_iter()
-            .filter(|item| !hidden.leaves_out(item))
-            .collect();
-        let merged = diversify_items(fresh, 2);
-        let filtered: Vec<RemoteVideoItem> = match target_kind.as_str() {
-            "short" => merged
-                .into_iter()
-                .filter(|x| x.media_kind == "short")
-                .take(count as usize)
-                .collect(),
-            "video" => merged
-                .into_iter()
-                .filter(|x| x.media_kind != "short")
-                .take(count as usize)
-                .collect(),
+            .partition(|s| s.item.media_kind == "short");
+        let page: Vec<rank::Scored> = match target_kind.as_str() {
+            "short" => rank::select(shorts, count as usize, share),
+            "video" => rank::select(videos, count as usize, share),
+            // A block of about three rows of videos and a full Shorts shelf.
             _ => {
-                // A block of about three rows of videos and a full Shorts shelf.
-                let mut vids = Vec::with_capacity(count as usize);
-                let mut shorts = Vec::with_capacity(14);
-                for item in merged {
-                    if item.media_kind == "short" {
-                        if shorts.len() < 14 {
-                            shorts.push(item);
-                        }
-                    } else if vids.len() < count as usize {
-                        vids.push(item);
-                    }
-                }
-                vids.extend(shorts);
-                vids
+                let mut page = rank::select(videos, count as usize, share);
+                page.extend(rank::select(shorts, 14, share));
+                page
             }
         };
-        filtered
+        page
     })
     .await
     .map_err(|e| e.to_string())?;
 
     let shown: Vec<(String, Vec<String>)> = picked
         .iter()
-        .map(|it| (it.webpage_url.clone(), bandit::arms_of(it)))
+        .map(|s| (s.item.webpage_url.clone(), s.arms.clone()))
         .collect();
     if let Ok(conn) = db.0.lock() {
         bandit::record_shown(&conn, &shown, now);
     }
-    Ok(picked)
+    Ok(picked.into_iter().map(|s| s.item).collect())
 }
 
 /// What a source recommends when it does not choose itself: a search for
@@ -440,36 +450,6 @@ pub fn default_recommend<P: SourcePlugin + ?Sized>(
             .collect()
     });
     Ok(parts.concat())
-}
-
-pub(super) fn diversify_items(
-    items: Vec<RemoteVideoItem>,
-    max_per_uploader: usize,
-) -> Vec<RemoteVideoItem> {
-    let mut out = Vec::with_capacity(items.len());
-    let mut uploader_counts: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
-    let mut kept: Vec<titles::TitleKey> = Vec::new();
-
-    for item in items {
-        let title = titles::TitleKey::new(&item.title);
-        if kept.iter().any(|k| k.same_video(&title)) {
-            continue;
-        }
-        if let Some(ref up) = item.uploader {
-            let key = up.trim().to_lowercase();
-            if !key.is_empty() {
-                let c = uploader_counts.entry(key).or_insert(0);
-                if *c >= max_per_uploader {
-                    continue;
-                }
-                *c += 1;
-            }
-        }
-        kept.push(title);
-        out.push(item);
-    }
-    out
 }
 
 pub(super) fn interleave_buckets(
@@ -684,47 +664,6 @@ mod tests {
         );
         let ids: Vec<&str> = balanced.iter().map(|x| x.plugin_id.as_str()).collect();
         assert_eq!(ids, vec!["yt", "bili", "yt", "bili"]);
-    }
-
-    #[test]
-    fn diversify_items_caps_uploaders_and_dedupes_similar_titles() {
-        let mk = |id: &str, title: &str, uploader: &str| RemoteVideoItem {
-            id: id.into(),
-            plugin_id: "youtube".into(),
-            plugin_name: "YouTube".into(),
-            title: title.into(),
-            webpage_url: format!("https://youtube.com/watch?v={id}"),
-            thumbnail: None,
-            duration: 120.0,
-            uploader: Some(uploader.into()),
-            media_kind: "video".into(),
-            tags: vec![],
-            score: 1.0,
-            collection_kind: None,
-            item_count: None,
-            episode: None,
-            origin: None,
-            details: Default::default(),
-        };
-        let input = vec![
-            mk("1", "Red Bull x Music Festival 2026 Part 1", "Channel A"),
-            mk("2", "Red Bull x Music Festival 2026 Part 2", "Channel B"),
-            mk("3", "Acoustic Guitar Session Live", "Channel A"),
-            mk("4", "Another Unique Video From A", "Channel A"), // exceeds max_per_uploader=2
-            mk("5", "Space Science Documentary 4K", "Channel C"),
-        ];
-        let out = diversify_items(input, 2);
-        let ids: Vec<&str> = out.iter().map(|x| x.id.as_str()).collect();
-        // "Part 2" is another video; Channel A already has two.
-        assert_eq!(ids, vec!["1", "2", "3", "5"]);
-        let again = diversify_items(
-            vec![
-                mk("6", "Space Science Documentary (Official)", "Channel D"),
-                mk("7", "SPACE SCIENCE DOCUMENTARY 4K [HD]", "Channel E"),
-            ],
-            2,
-        );
-        assert_eq!(again.len(), 1, "a re-upload is the same video");
     }
 
     #[test]

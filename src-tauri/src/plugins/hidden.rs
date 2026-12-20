@@ -108,6 +108,11 @@ impl Hidden {
         hidden
     }
 
+    /// A link as compared here (see `LinkKeys`).
+    pub(super) fn link(&self, url: &str) -> String {
+        self.keys.key(url)
+    }
+
     /// Whether a recommendation is left out.
     pub(super) fn leaves_out(&self, item: &RemoteVideoItem) -> bool {
         let key = self.keys.key(&item.webpage_url);

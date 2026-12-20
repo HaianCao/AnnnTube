@@ -13,7 +13,6 @@
 //! a fixed share for either.
 
 use super::hidden::LinkKeys;
-use super::{RecOrigin, RemoteVideoItem};
 use std::collections::HashMap;
 
 /// How long until what an arm learned counts half as much.
@@ -193,27 +192,6 @@ fn link(url: &str) -> String {
         Some(keys) => keys.key(url),
         None => super::hidden::link_key(url),
     }
-}
-
-/// The arms a video belongs to: how its source found it, its channel, and
-/// the query that found it.
-pub(super) fn arms_of(item: &RemoteVideoItem) -> Vec<String> {
-    let way = match &item.origin {
-        Some(RecOrigin::Feed) => "feed",
-        Some(RecOrigin::Follow(_)) => "follow",
-        Some(RecOrigin::Topic(_)) => "topic",
-        Some(RecOrigin::Explore(_)) => "explore",
-        None => "other",
-    };
-    let mut arms = vec![format!("src:{}:{way}", item.plugin_id)];
-    let channel = item.uploader.as_deref().map(|u| u.trim().to_lowercase());
-    if let Some(ch) = channel.filter(|c| !c.is_empty()) {
-        arms.push(format!("ch:{}:{ch}", item.plugin_id));
-    }
-    if let Some(RecOrigin::Topic(q) | RecOrigin::Explore(q)) = &item.origin {
-        arms.push(super::topics::query_arm(q));
-    }
-    arms
 }
 
 /// Adds to an arm's counts, fading what it had first.
