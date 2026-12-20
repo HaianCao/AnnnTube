@@ -1,19 +1,39 @@
 {
-  "version": "0.1.0",
-  "date": "2026-12-17",
+  "version": "0.2.0",
+  "date": "2026-12-20",
   "required": false,
   "min_version": "0.1.0",
   "notes": {
     "vi": [
-      "Bản phát hành đầu tiên."
+      "Trang chủ gợi ý theo những gì bạn thật sự xem: chủ đề lấy từ các video bạn xem, gợi ý riêng của nguồn khi bạn đã liên kết tài khoản (YouTube), và học dần từ những video bạn mở. Mỗi trang đa dạng hơn, ít video trùng hay cùng một kênh.",
+      "Người mới chưa có lịch sử cũng có gợi ý, theo ngôn ngữ và quốc gia của bạn.",
+      "Không quan tâm: ẩn một video hay cả một kênh khỏi gợi ý ngay từ thẻ. Xem và bỏ ẩn trong Cài đặt.",
+      "Video liên quan (Mix của YouTube), trang kênh, danh sách phát và phim bộ, tự phát tập tiếp theo.",
+      "Trình phát: chế độ chỉ nghe, phụ đề, chế độ cửa sổ, menu cài đặt và thông tin video.",
+      "Extension tự cập nhật, xin quyền rõ ràng hơn, và nhiều sửa lỗi bảo mật.",
+      "Giao diện và thông báo lỗi đầy đủ tiếng Việt và tiếng Anh.",
+      "Từ bản này, AnnnTube tự báo và cài các bản cập nhật đã được ký."
     ],
     "en": [
-      "First release."
+      "Home recommends from what you really watch: topics from the videos you watch, a source's own recommendations once your account is linked (YouTube), and it learns from the videos you open. Each page is more varied, with fewer repeats or videos of one channel.",
+      "New users with no history get recommendations too, in their language and country.",
+      "Not interested: hide a video or a whole channel from recommendations right from its card. See and undo it in Settings.",
+      "Related videos (YouTube's Mix), channel pages, playlists and series, with the next episode played for you.",
+      "Player: audio-only mode, subtitles, window mode, a settings menu and video details.",
+      "Extensions update themselves, ask for access more clearly, and many security fixes.",
+      "The interface and error messages are fully in English and Vietnamese.",
+      "From this version on, AnnnTube offers and installs signed updates by itself."
     ]
   },
-  "platforms": {},
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.2.0/AnnnTube_0.2.0_x64-setup.exe",
+      "sha256": "cd7096d9c945de8a13b6e8dfdf1e6a2f0e47cb8d3a92515171216c1384f5cfb4",
+      "size": 63889837
+    }
+  },
   "signed": {
-    "payload": "{\"version\":\"0.1.0\",\"date\":\"2026-12-17\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Bản phát hành đầu tiên.\"],\"en\":[\"First release.\"]},\"platforms\":{}}",
-    "signature": "76756b7a8d6e3818bee1b3994434e5ab1b4c960badf21a61c7ccd37cef17f9191673fc850ea9db503d70e9799467413cbf4dd1d8f16a63934408176c52d2ae06"
+    "payload": "{\"version\":\"0.2.0\",\"date\":\"2026-12-20\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Trang chủ gợi ý theo những gì bạn thật sự xem: chủ đề lấy từ các video bạn xem, gợi ý riêng của nguồn khi bạn đã liên kết tài khoản (YouTube), và học dần từ những video bạn mở. Mỗi trang đa dạng hơn, ít video trùng hay cùng một kênh.\",\"Người mới chưa có lịch sử cũng có gợi ý, theo ngôn ngữ và quốc gia của bạn.\",\"Không quan tâm: ẩn một video hay cả một kênh khỏi gợi ý ngay từ thẻ. Xem và bỏ ẩn trong Cài đặt.\",\"Video liên quan (Mix của YouTube), trang kênh, danh sách phát và phim bộ, tự phát tập tiếp theo.\",\"Trình phát: chế độ chỉ nghe, phụ đề, chế độ cửa sổ, menu cài đặt và thông tin video.\",\"Extension tự cập nhật, xin quyền rõ ràng hơn, và nhiều sửa lỗi bảo mật.\",\"Giao diện và thông báo lỗi đầy đủ tiếng Việt và tiếng Anh.\",\"Từ bản này, AnnnTube tự báo và cài các bản cập nhật đã được ký.\"],\"en\":[\"Home recommends from what you really watch: topics from the videos you watch, a source's own recommendations once your account is linked (YouTube), and it learns from the videos you open. Each page is more varied, with fewer repeats or videos of one channel.\",\"New users with no history get recommendations too, in their language and country.\",\"Not interested: hide a video or a whole channel from recommendations right from its card. See and undo it in Settings.\",\"Related videos (YouTube's Mix), channel pages, playlists and series, with the next episode played for you.\",\"Player: audio-only mode, subtitles, window mode, a settings menu and video details.\",\"Extensions update themselves, ask for access more clearly, and many security fixes.\",\"The interface and error messages are fully in English and Vietnamese.\",\"From this version on, AnnnTube offers and installs signed updates by itself.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.2.0/AnnnTube_0.2.0_x64-setup.exe\",\"sha256\":\"cd7096d9c945de8a13b6e8dfdf1e6a2f0e47cb8d3a92515171216c1384f5cfb4\",\"size\":63889837}}}",
+    "signature": "ee0a49f1d4da44d5c5fc02444d462c7dcf7cd4d209f0506379a9a620721ffd4f3734b22ed64fbefe575d5c286c3605ba45af408007ec568e756dfd119e656f06"
   }
 }
