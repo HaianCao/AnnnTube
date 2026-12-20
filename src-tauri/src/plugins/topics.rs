@@ -1,5 +1,6 @@
 //! What the feed searches for: the user's own topics, and explore topics for someone new.
 
+use super::titles::{lead_phrase, title_phrases, title_words, topic_words};
 use super::*;
 
 /// How many explore topics each language has; the feed goes round them.
@@ -95,41 +96,126 @@ pub(super) fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
 /// The queries one page of the feed is built from: up to two topics of the
 /// user's own and one explore topic. See `pick_seed_queries`.
 ///
-/// The user's topics come from, in this order: online videos they watched,
-/// videos on this computer they watched, then the newest videos in their
-/// library. So someone who has only ever played their own files, or not even
-/// that yet, still gets a feed about what they keep.
+/// The user's topics come from what they watched, weighed by how much of it,
+/// how lately and how often (`watch_score`), and from the newest videos in
+/// their library. So someone who has only ever played their own files, or
+/// not even that yet, still gets a feed about what they keep.
 pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec<String>, String) {
-    let titles: Vec<String> = db
-        .0
-        .lock()
-        .ok()
-        .map(|conn| {
-            let column = |sql: &str| -> Vec<String> {
-                conn.prepare(sql)
-                    .and_then(|mut stmt| {
-                        stmt.query_map([], |r| r.get::<_, String>(0))
-                            .map(|rows| rows.flatten().collect())
-                    })
-                    .unwrap_or_default()
-            };
-            let online = column("SELECT title FROM media_meta ORDER BY updated_at DESC LIMIT 30");
-            let local_paths = column(
-                "SELECT path FROM history WHERE path NOT LIKE 'http%' \
-                 GROUP BY path ORDER BY MAX(watched_at) DESC LIMIT 30",
-            )
-            .into_iter()
-            .chain(column(
-                "SELECT path FROM probe_cache ORDER BY modified DESC LIMIT 60",
-            ));
-            online
-                .into_iter()
-                .chain(local_paths.filter_map(|p| local_video_title(&p)))
-                .collect()
+    let watched =
+        db.0.lock()
+            .ok()
+            .map(|conn| watched_videos(&conn, now_ms()))
+            .unwrap_or_default();
+    let topics = explore_topics(&current_locale());
+    pick_seed_queries(&history_topics(&watched), &topics, page_idx, seed)
+}
+
+/// A video the user watched, or a file new in their library, with how much
+/// it says about what they like.
+pub(super) struct Watched {
+    pub(super) title: String,
+    pub(super) uploader: Option<String>,
+    pub(super) score: f64,
+}
+
+const WEEK_MS: f64 = 7.0 * 86_400_000.0;
+
+/// How much a watch says about what the user likes:
+/// - how much of it they watched: one closed at once counts for little, one
+///   watched to the end for the most; when that is not known (Shorts keep no
+///   position), half;
+/// - how long ago: half as much with every week;
+/// - how often: a video watched again counts more, less so each time.
+pub(super) fn watch_score(fraction: Option<f64>, age_ms: i64, plays: i64) -> f64 {
+    let watched = fraction.map_or(0.5, |f| if f >= 0.9 { 1.0 } else { f.clamp(0.05, 1.0) });
+    let weeks = age_ms.max(0) as f64 / WEEK_MS;
+    watched * 0.5f64.powf(weeks).max(1e-6) * (1.0 + (plays.max(1) as f64).ln())
+}
+
+/// Files in the library not watched yet count as this much of a watch on the
+/// day they were added.
+const NEW_FILE_SCORE: f64 = 0.25;
+
+/// The last 200 videos watched and the 60 newest files of the library, each
+/// with its `watch_score`.
+pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watched> {
+    type Row = (
+        String,
+        i64,
+        i64,
+        Option<f64>,
+        Option<f64>,
+        Option<String>,
+        Option<String>,
+    );
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<Row> = conn
+        .prepare(
+            // A history from before it kept one row a video may hold a video
+            // several times: each row is a watch.
+            "SELECT h.path, MAX(h.watched_at) AS at, SUM(h.plays), p.pos, p.dur, m.title, m.details \
+             FROM history h LEFT JOIN progress p ON p.path = h.path \
+             LEFT JOIN media_meta m ON m.uri = h.path \
+             GROUP BY h.path ORDER BY at DESC, MAX(h.id) DESC LIMIT 200",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })
+            .map(|rows| rows.flatten().collect())
         })
         .unwrap_or_default();
-    let topics = explore_topics(&current_locale());
-    pick_seed_queries(&history_topics(&titles), &topics, page_idx, seed)
+    for (path, at, plays, pos, dur, title, details) in rows {
+        let Some(title) = title.or_else(|| local_video_title(&path)) else {
+            continue;
+        };
+        let fraction = match (pos, dur) {
+            (Some(p), Some(d)) if d > 0.0 => Some(p / d),
+            _ => None,
+        };
+        let uploader = details
+            .and_then(|d| serde_json::from_str::<serde_json::Value>(&d).ok())
+            .and_then(|v| v.get("uploader")?.as_str().map(|u| u.trim().to_string()))
+            .filter(|u| !u.is_empty());
+        seen.insert(path);
+        out.push(Watched {
+            title,
+            uploader,
+            score: watch_score(fraction, now - at, plays),
+        });
+    }
+    let files: Vec<(String, i64)> = conn
+        .prepare("SELECT path, modified FROM probe_cache ORDER BY modified DESC LIMIT 60")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default();
+    for (path, modified) in files {
+        if seen.contains(&path) {
+            continue;
+        }
+        if let Some(title) = local_video_title(&path) {
+            out.push(Watched {
+                title,
+                uploader: None,
+                score: NEW_FILE_SCORE
+                    * 0.5f64
+                        .powf((now - modified).max(0) as f64 / WEEK_MS)
+                        .max(1e-6),
+            });
+        }
+    }
+    out
 }
 
 /// Words in file names that say nothing about what a video is about.
@@ -191,38 +277,132 @@ pub(super) fn local_video_title(path: &str) -> Option<String> {
     (words.len() >= 2).then(|| words.join(" "))
 }
 
-/// Up to ten topics from the titles of what the user watched, newest first:
-/// the first three words of each title, skipping a title that shares a word
-/// with one already taken.
-pub(super) fn history_topics(titles: &[String]) -> Vec<String> {
-    let mut topics = Vec::new();
-    let mut seen_words = std::collections::HashSet::new();
-    for title in titles {
-        let words: Vec<String> = title
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.chars().count() >= 2)
-            .take(3)
-            .map(|w| w.to_lowercase())
-            .collect();
-        if words.is_empty() || words.iter().any(|w| seen_words.contains(w)) {
+/// The user's topics, the heaviest first, with their weight:
+/// - phrases that several videos they watched share, the longest shared
+///   phrase rather than its pieces;
+/// - channels they watched several videos of;
+/// - for a video alone, the first words of its title, at half its weight.
+///
+/// A video counts once however many times it is in the history. Single words
+/// are no topic: in Vietnamese a word is one syllable and says little alone.
+/// Topics do not share words, so one interest does not take every place.
+pub(super) fn history_topics(watched: &[Watched]) -> Vec<(String, f64)> {
+    use std::collections::{HashMap, HashSet};
+    #[derive(Default)]
+    struct Tally {
+        weight: f64,
+        videos: usize,
+    }
+    // The same title twice (watched again, or kept twice) is one video.
+    let mut videos: Vec<(String, f64, Option<String>)> = Vec::new();
+    let mut by_title: HashMap<String, usize> = HashMap::new();
+    for v in watched {
+        let key = title_words(&v.title).join(" ");
+        if key.is_empty() {
             continue;
         }
-        seen_words.extend(words.iter().cloned());
-        topics.push(words.join(" "));
-        if topics.len() >= 10 {
+        match by_title.get(&key) {
+            Some(&at) => videos[at].1 += v.score,
+            None => {
+                by_title.insert(key, videos.len());
+                videos.push((v.title.clone(), v.score, v.uploader.clone()));
+            }
+        }
+    }
+
+    let mut phrases: HashMap<String, Tally> = HashMap::new();
+    let mut channels: HashMap<String, (String, Tally)> = HashMap::new();
+    for (title, score, uploader) in &videos {
+        for key in title_phrases(title) {
+            let t = phrases.entry(key).or_default();
+            t.weight += score;
+            t.videos += 1;
+        }
+        if let Some(name) = uploader {
+            let entry = channels
+                .entry(name.to_lowercase())
+                .or_insert_with(|| (name.clone(), Tally::default()));
+            entry.1.weight += score;
+            entry.1.videos += 1;
+        }
+    }
+
+    // (query, weight, its words, whether it is a channel)
+    let mut found: Vec<(String, f64, Vec<String>, bool)> = Vec::new();
+    for (key, t) in &phrases {
+        if t.videos < 2 {
+            continue;
+        }
+        let words = topic_words(key);
+        // A longer shared phrase says more, and keeps its pieces out.
+        let factor = 1.0 + 0.1 * (words.len().saturating_sub(2)) as f64;
+        found.push((key.clone(), t.weight * factor, words, false));
+    }
+    for (name, t) in channels.values() {
+        if t.videos >= 2 {
+            found.push((name.clone(), t.weight * 0.8, topic_words(name), true));
+        }
+    }
+    for (title, score, _) in &videos {
+        let Some(lead) = lead_phrase(title) else {
+            continue;
+        };
+        let words = topic_words(&lead);
+        found.push((lead, score * 0.5, words, false));
+    }
+    found.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let mut topics: Vec<(String, f64)> = Vec::new();
+    let mut used_words: HashSet<String> = HashSet::new();
+    for (query, weight, words, channel) in found {
+        if weight <= 0.0 || topics.len() >= 10 {
             break;
         }
+        // A phrase may not share a word with a topic taken. A channel may,
+        // unless its name says nothing new ("Nguyễn Vĩ Official" beside
+        // "nguyễn vĩ"), and it takes up no words.
+        let taken = if channel {
+            !words.is_empty() && words.iter().all(|w| used_words.contains(w))
+        } else {
+            words.iter().any(|w| used_words.contains(w))
+        };
+        if taken
+            || topics
+                .iter()
+                .any(|(q, _)| q.to_lowercase() == query.to_lowercase())
+        {
+            continue;
+        }
+        if !channel {
+            used_words.extend(words);
+        }
+        topics.push((query, weight));
     }
     topics
 }
 
-/// Picks one page's queries. With a history: two of its topics, going round
-/// them as the user scrolls, and one explore topic beside them. Without one
-/// (someone new): three explore topics, shuffled by the seed so Refresh brings
-/// others, and taken three at a time so the pages that follow do not repeat
-/// them until every topic has had its turn.
+/// A small fixed-seed generator for picking topics, so a page of the feed
+/// asks the same queries each time it is loaded.
+pub(super) fn page_random(seed: u32, page_idx: usize) -> impl FnMut() -> f64 {
+    let mut x = (u64::from(seed) << 32 | page_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Picks one page's queries: up to two of the user's topics and one explore
+/// topic, which keeps the feed from closing in on what they already watch.
+///
+/// The user's topics are drawn by weight, so the heavier come up more often
+/// without the lighter ones never coming up: each weighs its square root.
+/// Each page and seed draws its own, the same every time. With no history
+/// every query is an explore topic, from an order that each seed (each
+/// Refresh) shuffles anew.
 pub(super) fn pick_seed_queries(
-    history: &[String],
+    history: &[(String, f64)],
     topics: &[&str; EXPLORE_TOPIC_COUNT],
     page_idx: u32,
     seed: u32,
@@ -235,16 +415,21 @@ pub(super) fn pick_seed_queries(
         let at = |i: usize| order[(page_idx * 3 + i) % order.len()].to_string();
         return (vec![at(0), at(1)], at(2));
     }
-    let mut own = history.to_vec();
-    if seed != 0 {
-        seeded_shuffle(&mut own, seed);
-    }
+    let mut random = page_random(seed, page_idx);
+    let mut pool: Vec<(&str, f64)> = history
+        .iter()
+        .map(|(q, w)| (q.as_str(), w.max(0.0).sqrt()))
+        .collect();
     let mut picked: Vec<String> = Vec::new();
-    for i in 0..own.len().min(2) {
-        let topic = own[(page_idx + i) % own.len()].clone();
-        if !picked.contains(&topic) {
-            picked.push(topic);
+    while picked.len() < 2 && !pool.is_empty() {
+        let total: f64 = pool.iter().map(|(_, w)| w).sum();
+        let mut at = random() * total;
+        let mut i = 0;
+        while i + 1 < pool.len() && at >= pool[i].1 {
+            at -= pool[i].1;
+            i += 1;
         }
+        picked.push(pool.remove(i).0.to_string());
     }
     (picked, topics[page_idx % topics.len()].to_string())
 }
@@ -324,22 +509,189 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_counts_by_how_much_how_lately_and_how_often() {
+        const DAY: i64 = 86_400_000;
+        let full = watch_score(Some(1.0), 0, 1);
+        assert!((full - 1.0).abs() < 1e-9);
+        assert!(
+            watch_score(Some(0.95), 0, 1) == full,
+            "near the end is the end"
+        );
+        assert!(watch_score(Some(0.001), 0, 1) < 0.1, "closed at once");
+        assert!(
+            watch_score(None, 0, 1) == 0.5,
+            "a Short, which keeps no position"
+        );
+        assert!(
+            (watch_score(Some(1.0), 7 * DAY, 1) - 0.5).abs() < 1e-9,
+            "a week ago"
+        );
+        assert!(watch_score(Some(1.0), 0, 3) > watch_score(Some(1.0), 0, 2));
+        assert!(
+            watch_score(Some(1.0), 3650 * DAY, 1) > 0.0,
+            "old watches still count a little"
+        );
+    }
+
+    fn watched(title: &str, uploader: Option<&str>, score: f64) -> Watched {
+        Watched {
+            title: title.into(),
+            uploader: uploader.map(str::to_string),
+            score,
+        }
+    }
+
+    #[test]
     fn a_history_gives_its_own_topics() {
-        let titles: Vec<String> = [
-            "Lofi Hip Hop Radio - beats to relax",
-            "lofi girl live",
-            "Alan Walker - Faded",
-            "#1",
-        ]
-        .iter()
-        .map(|t| t.to_string())
-        .collect();
-        let history = history_topics(&titles);
-        // "lofi girl live" shares "lofi" and "#1" has no word of two letters.
-        assert_eq!(history, vec!["lofi hip hop", "alan walker faded"]);
-        let (own, explore) = pick_seed_queries(&history, &EXPLORE_TOPICS_EN, 1, 0);
-        assert_eq!(own, vec!["alan walker faded", "lofi hip hop"]);
-        assert_eq!(explore, EXPLORE_TOPICS_EN[1]);
+        let history = [
+            watched(
+                "Lofi Hip Hop Radio - beats to relax",
+                Some("Lofi Girl"),
+                1.0,
+            ),
+            watched(
+                "lofi hip hop mix for study [1 HOUR]",
+                Some("Lofi Girl"),
+                0.8,
+            ),
+            watched("Alan Walker - Faded (Official MV)", None, 0.4),
+            watched("#1 (Official)", None, 1.0),
+        ];
+        let topics = history_topics(&history);
+        let queries: Vec<&str> = topics.iter().map(|(q, _)| q.as_str()).collect();
+        // The shared phrase first, then the channel both came from; a video
+        // alone gives its first part, and a title of labels gives nothing.
+        assert_eq!(queries, ["lofi hip hop", "Lofi Girl", "alan walker"]);
+        assert!(topics.windows(2).all(|w| w[0].1 >= w[1].1));
+    }
+
+    #[test]
+    fn a_shared_phrase_is_taken_whole_and_a_video_counts_once() {
+        let history = [
+            watched(
+                "Thời Thế Thế Thời (AIR Remix) - Nguyễn Vĩ ♫ Vốn Dĩ Cuộc Đời",
+                Some("Air Remix"),
+                1.0,
+            ),
+            watched(
+                "THỜI THẾ THẾ THỜI - NGUYỄN VĨ | OFFICIAL MV",
+                Some("Nguyễn Vĩ Official"),
+                0.5,
+            ),
+            watched(
+                "Không Môn Đăng Hộ Đối - Nguyễn Vĩ",
+                Some("Nguyễn Vĩ Official"),
+                0.3,
+            ),
+            // One video in the history several times is not several videos.
+            watched(
+                "Full Live Sơn Tùng M-TP - Red Bull Fest 2026",
+                Some("Bê Gaming"),
+                0.1,
+            ),
+            watched(
+                "Full Live Sơn Tùng M-TP - Red Bull Fest 2026",
+                Some("Bê Gaming"),
+                0.1,
+            ),
+            watched("Top 15 Bản EDM Triệu View Hay Nhất", None, 0.1),
+            watched("Nhạc Trẻ Triệu View 2025", None, 0.1),
+        ];
+        let topics = history_topics(&history);
+        let queries: Vec<&str> = topics.iter().map(|(q, _)| q.as_str()).collect();
+        assert_eq!(queries[..2], ["nguyễn vĩ", "thời thế thế thời"]);
+        assert!(
+            !queries.contains(&"Bê Gaming"),
+            "one video is no channel topic"
+        );
+        assert!(!queries.contains(&"Nguyễn Vĩ Official"), "{queries:?}");
+        assert!(queries.contains(&"sơn tùng m tp"), "{queries:?}");
+        assert!(
+            !queries.iter().any(|q| q.split(' ').count() == 1),
+            "{queries:?}"
+        );
+        assert!(!queries.iter().any(|q| q.contains("view")), "{queries:?}");
+    }
+
+    #[test]
+    fn heavier_topics_come_up_more_often() {
+        let history = vec![
+            ("heavy".to_string(), 9.0),
+            ("light".to_string(), 1.0),
+            ("rare".to_string(), 0.01),
+        ];
+        let mut first = std::collections::HashMap::new();
+        for page in 0..400 {
+            let (own, explore) = pick_seed_queries(&history, &EXPLORE_TOPICS_EN, page, 7);
+            assert_eq!(own.len(), 2);
+            assert_ne!(own[0], own[1]);
+            assert_eq!(
+                explore,
+                EXPLORE_TOPICS_EN[page as usize % EXPLORE_TOPIC_COUNT]
+            );
+            *first.entry(own[0].clone()).or_insert(0) += 1;
+        }
+        assert!(
+            first["heavy"] > first["light"]
+                && first["light"] > first.get("rare").copied().unwrap_or(0)
+        );
+        assert!(
+            first.get("rare").copied().unwrap_or(0) > 0,
+            "a light topic still comes up"
+        );
+        // The same page asks the same again; another seed asks something else.
+        assert_eq!(
+            pick_seed_queries(&history, &EXPLORE_TOPICS_EN, 3, 7),
+            pick_seed_queries(&history, &EXPLORE_TOPICS_EN, 3, 7)
+        );
+        assert!(
+            (0..20).any(|p| pick_seed_queries(&history, &EXPLORE_TOPICS_EN, p, 7)
+                != pick_seed_queries(&history, &EXPLORE_TOPICS_EN, p, 8))
+        );
+        // One topic: one query of the user's own.
+        let (own, _) = pick_seed_queries(&history[..1], &EXPLORE_TOPICS_EN, 0, 1);
+        assert_eq!(own, ["heavy"]);
+    }
+
+    #[test]
+    fn watched_videos_are_read_with_their_score() {
+        let dir = std::env::temp_dir().join(format!("annntube_watched_{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let conn = crate::db::init_db_at(&dir.join("t.db")).unwrap();
+        let now = 100 * 86_400_000;
+        let old = now - 86_400_000;
+        conn.execute_batch(&format!(
+            "INSERT INTO media_meta(uri,source_id,title,updated_at,details) VALUES('https://s/v/1','yt','Online one',1,'{{\"uploader\":\" Chan \"}}');
+             INSERT INTO history(path,watched_at,plays) VALUES('https://s/v/1',{now},1);
+             INSERT INTO progress VALUES('https://s/v/1',600,600,{now});
+             INSERT INTO history(path,watched_at,plays) VALUES('D:\\Videos\\Son Tung - Lac Troi.mp4',{now},2);
+             INSERT INTO history(path,watched_at,plays) VALUES('https://s/v/untitled',{now},1);
+             INSERT INTO history(path,watched_at,plays) VALUES('https://s/v/1',{old},1);
+             INSERT INTO probe_cache VALUES('D:\\Videos\\Son Tung - Lac Troi.mp4',1,{now},'{{}}');
+             INSERT INTO probe_cache VALUES('D:\\Videos\\Cooking Pho Bo.mp4',1,{now},'{{}}');"
+        ))
+        .unwrap();
+        let list = watched_videos(&conn, now);
+        let got: Vec<(&str, Option<&str>, f64)> = list
+            .iter()
+            .map(|w| {
+                (
+                    w.title.as_str(),
+                    w.uploader.as_deref(),
+                    (w.score * 100.0).round() / 100.0,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                // Two rows of an older history: watched twice.
+                ("Online one", Some("Chan"), 1.69),
+                ("Son Tung Lac Troi", None, 0.85),
+                ("Cooking Pho Bo", None, NEW_FILE_SCORE),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

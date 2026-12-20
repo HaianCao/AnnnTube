@@ -14,6 +14,7 @@ mod engine;
 mod feed;
 mod manage;
 mod play;
+mod titles;
 mod topics;
 mod ytdlp;
 

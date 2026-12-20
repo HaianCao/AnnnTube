@@ -257,17 +257,11 @@ pub(super) fn diversify_items(
     let mut out = Vec::with_capacity(items.len());
     let mut uploader_counts: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
-    let mut seen_prefixes: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut kept: Vec<titles::TitleKey> = Vec::new();
 
     for item in items {
-        let norm_prefix: String = item
-            .title
-            .to_lowercase()
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .take(18)
-            .collect();
-        if norm_prefix.len() >= 10 && !seen_prefixes.insert(norm_prefix) {
+        let title = titles::TitleKey::new(&item.title);
+        if kept.iter().any(|k| k.same_video(&title)) {
             continue;
         }
         if let Some(ref up) = item.uploader {
@@ -280,6 +274,7 @@ pub(super) fn diversify_items(
                 *c += 1;
             }
         }
+        kept.push(title);
         out.push(item);
     }
     out
@@ -514,14 +509,23 @@ mod tests {
         };
         let input = vec![
             mk("1", "Red Bull x Music Festival 2026 Part 1", "Channel A"),
-            mk("2", "Red Bull x Music Festival 2026 Part 2", "Channel B"), // duplicate prefix
+            mk("2", "Red Bull x Music Festival 2026 Part 2", "Channel B"),
             mk("3", "Acoustic Guitar Session Live", "Channel A"),
             mk("4", "Another Unique Video From A", "Channel A"), // exceeds max_per_uploader=2
             mk("5", "Space Science Documentary 4K", "Channel C"),
         ];
         let out = diversify_items(input, 2);
         let ids: Vec<&str> = out.iter().map(|x| x.id.as_str()).collect();
-        assert_eq!(ids, vec!["1", "3", "5"]);
+        // "Part 2" is another video; Channel A already has two.
+        assert_eq!(ids, vec!["1", "2", "3", "5"]);
+        let again = diversify_items(
+            vec![
+                mk("6", "Space Science Documentary (Official)", "Channel D"),
+                mk("7", "SPACE SCIENCE DOCUMENTARY 4K [HD]", "Channel E"),
+            ],
+            2,
+        );
+        assert_eq!(again.len(), 1, "a re-upload is the same video");
     }
 
     #[test]
