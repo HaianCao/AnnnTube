@@ -129,7 +129,6 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const [justInstalledId, setJustInstalledId] = useState<string>("");
   // On unless the user turned it off ("0"); see `auto_update_extensions`.
   const [autoUpdate, setAutoUpdate] = useState(true);
-
   useEffect(() => {
     if (!selectedId || BUILTIN_IDS.has(selectedId)) return;
     let alive = true;
@@ -484,6 +483,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           const canSearch = isInst ? selected.plugin.capabilities.search : !!selected.market.search_prefix;
           const canRecommend = isInst ? selected.plugin.capabilities.recommend : !!selected.market.search_prefix;
           const canDownload = isInst ? selected.plugin.capabilities.download : kind === "source";
+          const hasFeed = isInst && !!selected.plugin.capabilities.feed;
+          const feedLogin = isInst && !!selected.plugin.capabilities.feed_login;
           // An update waiting for review shows what the new version asks for.
           const showNew = !isInst || !!marketItem?.update_needs_review;
           const permissions = (showNew ? marketItem?.permissions : selected.plugin.permissions) ?? [];
@@ -768,6 +769,12 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     <li><CheckIcon size={14} /> <span>{t("ext.featStream")}</span></li>
                     {canSearch && <li><CheckIcon size={14} /> <span>{t("ext.featSearch")}</span></li>}
                     {canRecommend && <li><CheckIcon size={14} /> <span>{t("ext.featRecommend")}</span></li>}
+                    {hasFeed && (
+                      <li>
+                        <CheckIcon size={14} />{" "}
+                        <span>{t(feedLogin ? "ext.featFeedLogin" : "ext.featFeed", { name })}</span>
+                      </li>
+                    )}
                     {canDownload && <li><CheckIcon size={14} /> <span>{t("ext.featDownload")}</span></li>}
                   </ul>
                 )}

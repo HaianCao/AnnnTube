@@ -131,6 +131,43 @@ pub async fn plugin_search(
     .map_err(|e| e.to_string())?
 }
 
+/// Where each source's own feed goes on: a page of the feed shown at
+/// `offset` keeps, under `offset + RECS_PAGE_STEP`, the cursor of the next
+/// one. Keyed by (feed seed, source, what is wanted, offset).
+type CursorKey = (u32, String, String, u32);
+static FEED_CURSORS: std::sync::Mutex<Option<std::collections::HashMap<CursorKey, String>>> =
+    std::sync::Mutex::new(None);
+
+/// The cursor a source's feed starts from at `key`: none at the start, and
+/// `None` when it has ended (or is not known, for an older feed).
+fn feed_cursor(key: &CursorKey) -> Option<Option<String>> {
+    if key.3 == 0 {
+        return Some(None);
+    }
+    let cursors = FEED_CURSORS.lock().ok()?;
+    cursors.as_ref()?.get(key).cloned().map(Some)
+}
+
+fn keep_feed_cursor(key: CursorKey, cursor: String) {
+    if let Ok(mut cursors) = FEED_CURSORS.lock() {
+        let map = cursors.get_or_insert_with(Default::default);
+        // Feeds left behind by a refresh are not needed again.
+        if map.len() > 400 {
+            map.clear();
+        }
+        map.insert(key, cursor);
+    }
+}
+
+/// Whether a source's own recommendations can be had: it has some, and they
+/// need no sign-in or the user signed in (browser cookies are set for it).
+pub(super) fn own_feed_ready(caps: &PluginCapabilities, cookies: &str) -> bool {
+    caps.feed && (!caps.feed_login || !cookies.trim().is_empty())
+}
+
+/// The recommended feed. A source whose own recommendations can be had (see
+/// `own_feed_ready`) gives those, page after page; otherwise, or once they
+/// run out, it is asked for the user's topics and an explore topic.
 #[tauri::command]
 pub async fn plugin_recommendations(
     app: AppHandle,
@@ -147,14 +184,14 @@ pub async fn plugin_recommendations(
     // refresh with a new seed brings different videos, while loading more with
     // the same seed carries on from the same mix.
     let seed = seed.unwrap_or(0);
-    let page_idx = start_offset / 6 + seed % 997;
+    let page_idx = start_offset / RECS_PAGE_STEP + seed % 997;
     let (user_seeds, explore_seed) = build_seed_queries(&db, page_idx, seed);
     if user_seeds.is_empty() {
         return Ok(Vec::new());
     }
-    let user_offset = (page_idx % 4) * 6;
-    let explore_offset = (page_idx / EXPLORE_TOPIC_COUNT as u32) * 6;
-    let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend);
+    let user_offset = (page_idx % 4) * RECS_PAGE_STEP;
+    let explore_offset = (page_idx / EXPLORE_TOPIC_COUNT as u32) * RECS_PAGE_STEP;
+    let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend || c.feed);
     if target_kind == "short" {
         // The Shorts feed asks only sources that have Shorts.
         enabled_adapters.retain(|a| a.supports_shorts);
@@ -188,19 +225,26 @@ pub async fn plugin_recommendations(
     tauri::async_runtime::spawn_blocking(move || {
         let bin = ytdlp_path(&app);
         let mut buckets: Vec<Vec<RemoteVideoItem>> = Vec::new();
-        let results: Vec<Result<Vec<RemoteVideoItem>, String>> = std::thread::scope(|s| {
+        let results: Vec<Vec<Vec<RemoteVideoItem>>> = std::thread::scope(|s| {
             let mut handles = Vec::new();
-            for src in &enabled_adapters {
+            for (src, info) in enabled_adapters.iter().zip(&infos) {
                 let adapter = &src.adapter;
-                let mut jobs: Vec<(&[String], u32, u32, WantKind)> = vec![
-                    (&user_seeds, count, user_offset, main_want),
-                    (&explore, 8, explore_offset, main_want),
-                ];
+                let caps = &info.capabilities;
+                let mut wants = vec![(main_want, count, 8)];
                 if main_want == WantKind::Any && src.shorts_search {
-                    jobs.push((&user_seeds, 14, user_offset, WantKind::Short));
-                    jobs.push((&explore, 14, explore_offset, WantKind::Short));
+                    wants.push((WantKind::Short, 14, 14));
                 }
-                for (seeds, limit, off, want) in jobs.into_iter().filter(|j| !j.0.is_empty()) {
+                for (want, limit, explore_limit) in wants {
+                    let feed = own_feed_ready(caps, &src.cookies)
+                        .then(|| {
+                            feed_cursor(&(
+                                seed,
+                                info.id.clone(),
+                                want.as_str().to_string(),
+                                start_offset,
+                            ))
+                        })
+                        .flatten();
                     let ctx = PluginContext {
                         app: &app,
                         ytdlp_bin: bin.clone(),
@@ -209,13 +253,61 @@ pub async fn plugin_recommendations(
                         want,
                         locale: current_locale(),
                     };
-                    handles.push(s.spawn(move || adapter.recommend(&ctx, seeds, limit, off)));
+                    let (user_seeds, explore) = (&user_seeds, &explore);
+                    handles.push(s.spawn(move || {
+                        let mut found: Vec<Vec<RemoteVideoItem>> = Vec::new();
+                        if let Some(cursor) = feed {
+                            let page = adapter
+                                .feed(&ctx, limit, cursor.as_deref())
+                                .unwrap_or_default();
+                            if let Some(next) = page.cursor {
+                                keep_feed_cursor(
+                                    (
+                                        seed,
+                                        info.id.clone(),
+                                        want.as_str().to_string(),
+                                        start_offset + RECS_PAGE_STEP,
+                                    ),
+                                    next,
+                                );
+                            }
+                            found.push(page.items);
+                        }
+                        // No feed of its own, or not now: the app's picks.
+                        if found.iter().all(Vec::is_empty) && caps.recommend {
+                            found = std::thread::scope(|s| {
+                                let jobs = [
+                                    (&user_seeds[..], limit, user_offset),
+                                    (&explore[..], explore_limit, explore_offset),
+                                ];
+                                let handles: Vec<_> = jobs
+                                    .into_iter()
+                                    .filter(|j| !j.0.is_empty())
+                                    .map(|(seeds, n, off)| {
+                                        let ctx = &ctx;
+                                        s.spawn(move || {
+                                            adapter
+                                                .recommend(ctx, seeds, n, off)
+                                                .unwrap_or_default()
+                                        })
+                                    })
+                                    .collect();
+                                handles.into_iter().filter_map(|h| h.join().ok()).collect()
+                            });
+                        }
+                        // What was asked apart for Shorts brings only Shorts:
+                        // a long video it finds is not what this source's own
+                        // feed chose for the rest of the page.
+                        if want == WantKind::Short {
+                            for items in &mut found {
+                                items.retain(|it| it.media_kind == "short");
+                            }
+                        }
+                        found
+                    }));
                 }
             }
-            handles
-                .into_iter()
-                .map(|h| h.join().unwrap_or_else(|_| Ok(Vec::new())))
-                .collect()
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
         });
         for items in results.into_iter().flatten() {
             if !items.is_empty() {
@@ -423,6 +515,20 @@ pub async fn plugin_related(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_feed_goes_on_from_where_its_last_page_ended() {
+        let key = |offset: u32| (7u32, "src".to_string(), "all".to_string(), offset);
+        assert_eq!(feed_cursor(&key(0)), Some(None), "from the start");
+        assert_eq!(feed_cursor(&key(6)), None, "a page not reached");
+        keep_feed_cursor(key(6), "next".into());
+        assert_eq!(feed_cursor(&key(6)), Some(Some("next".into())));
+        assert_eq!(
+            feed_cursor(&(8, "src".into(), "all".into(), 6)),
+            None,
+            "another feed's"
+        );
+    }
+
     #[test]
     fn classify_and_interleave_separate_shorts_and_balance_sources() {
         let none = ShortMarkers::default();

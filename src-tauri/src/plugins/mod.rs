@@ -71,6 +71,14 @@ pub struct PluginCapabilities {
     /// Finds channels, playlists or series by name (`SourcePlugin::search_collections`).
     #[serde(default)]
     pub collection_search: bool,
+    /// Has recommendations of its own (`SourcePlugin::feed`). Where it has,
+    /// and what they need is there (see `feed_login`), the feed takes them
+    /// instead of asking the source for what the app picked.
+    #[serde(default)]
+    pub feed: bool,
+    /// Its feed needs the user signed in (browser cookies).
+    #[serde(default)]
+    pub feed_login: bool,
 }
 
 /// What a list of media is. The app only uses it for labels and for what it
@@ -232,6 +240,14 @@ pub struct RemoteVideoItem {
     pub episode: Option<u32>,
     #[serde(flatten)]
     pub details: details::MediaDetails,
+}
+
+/// One page of a source's own recommendations, and where the next one starts
+/// (none at the end).
+#[derive(Default, Debug)]
+pub struct FeedPage {
+    pub items: Vec<RemoteVideoItem>,
+    pub cursor: Option<String>,
 }
 
 /// How a source marks its Shorts, from its extension.
@@ -510,6 +526,17 @@ pub trait SourcePlugin: Send + Sync {
 
     fn resolve(&self, ctx: &PluginContext<'_>, url: &str) -> Result<RemoteStreamInfo, String> {
         default_ytdlp_resolve(ctx, &self.info().id, url, None)
+    }
+
+    /// The source's own recommendations, `limit` from `cursor` (none: the
+    /// start). By default it has none.
+    fn feed(
+        &self,
+        _ctx: &PluginContext<'_>,
+        _limit: u32,
+        _cursor: Option<&str>,
+    ) -> Result<FeedPage, String> {
+        Ok(FeedPage::default())
     }
 
     /// Videos to watch after the one at `url`. By default a search for its title.

@@ -181,6 +181,15 @@ pub struct YtdlpOptions {
     /// `_:=,;.-` besides the placeholders (`validate_locale_extractor_args`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale_extractor_args: Option<String>,
+    /// The site's own recommendations, as a page yt-dlp lists (an https link,
+    /// or a yt-dlp feed name such as `:ytrec`). Home takes them for this
+    /// source when they can be had (see `feed_needs_login`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed_url: Option<String>,
+    /// The feed is the user's own and needs them signed in (browser cookies);
+    /// without them Home asks the source for what the app picks instead.
+    #[serde(default)]
+    pub feed_needs_login: bool,
 }
 
 /// One `ytdlp.collection_search` page: `url_template` has `{query}`.
@@ -412,6 +421,8 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
                 && m.ytdlp
                     .as_ref()
                     .is_some_and(|o| !o.collection_search.is_empty()),
+            feed: m.kind == "source" && m.ytdlp.as_ref().is_some_and(|o| o.feed_url.is_some()),
+            feed_login: m.kind == "source" && m.ytdlp.as_ref().is_some_and(|o| o.feed_needs_login),
         },
     }
 }
@@ -586,6 +597,41 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             items,
             ..Default::default()
         })
+    }
+
+    /// The `feed_url` page, `limit` at a time; the cursor is how far it got.
+    fn feed(
+        &self,
+        ctx: &PluginContext<'_>,
+        limit: u32,
+        cursor: Option<&str>,
+    ) -> Result<super::FeedPage, String> {
+        let opts = self.manifest.ytdlp.clone().unwrap_or_default();
+        let Some(url) = opts.feed_url.clone() else {
+            return Ok(super::FeedPage::default());
+        };
+        // A feed lists videos; Shorts come from their own search.
+        if ctx.want == super::WantKind::Short
+            || (opts.feed_needs_login && ctx.cookies_browser.trim().is_empty())
+        {
+            return Ok(super::FeedPage::default());
+        }
+        let offset: u32 = cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
+        let short_only = !self.manifest.media_types.is_empty()
+            && self.manifest.media_types.iter().all(|m| m == "short");
+        let (items, _) = super::providers::ytdlp_list(
+            ctx,
+            &self.manifest.id,
+            &self.manifest.name,
+            &opts,
+            &short_markers(&self.manifest),
+            &url,
+            limit,
+            offset,
+            short_only,
+        )?;
+        let cursor = (!items.is_empty()).then(|| offset.saturating_add(limit).to_string());
+        Ok(super::FeedPage { items, cursor })
     }
 
     fn search_collections(
@@ -896,6 +942,31 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
                 "shorts_hashtag_tries must be 1 to {MAX_HASHTAG_TRIES} and needs a shorts_url_template with {{hashtag}}"
             ));
         }
+    }
+    if let Some(feed) = &o.feed_url {
+        // A yt-dlp feed name, or a page of the source's own site.
+        let ok = if let Some(name) = feed.strip_prefix(':') {
+            !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_alphanumeric())
+        } else {
+            is_short_token(feed, 300)
+                && reqwest::Url::parse(feed).is_ok_and(|u| {
+                    let host = u.host_str().unwrap_or("");
+                    u.scheme() == "https"
+                        && u.username().is_empty()
+                        && u.password().is_none()
+                        && m.domains
+                            .iter()
+                            .any(|d| host == d || host.ends_with(&format!(".{d}")))
+                })
+        };
+        if !ok {
+            return Err(
+                "Invalid ytdlp.feed_url (an https link or a yt-dlp feed like \":ytrec\")".into(),
+            );
+        }
+    }
+    if o.feed_needs_login && o.feed_url.is_none() {
+        return Err("ytdlp.feed_needs_login needs a feed_url".into());
     }
     if let Some(sfx) = &o.channel_url_suffix {
         let ok = sfx.starts_with('/')
@@ -1741,6 +1812,38 @@ mod tests {
         let policy = registry::DynamicYtdlpAdapter { manifest: m }.resolve_policy();
         assert_eq!(policy.attempts, 5);
         assert_eq!(policy.retry_args, vec!["--no-js-runtimes".to_string()]);
+    }
+
+    #[test]
+    fn a_source_may_offer_its_own_feed() {
+        let m = source_manifest(serde_json::json!({
+            "feed_url": ":ytrec",
+            "feed_needs_login": true,
+        }));
+        assert!(registry::validate_manifest(&m).is_ok());
+        let caps = registry::manifest_info(&m).capabilities;
+        assert!(caps.feed && caps.feed_login);
+        let page =
+            source_manifest(serde_json::json!({ "feed_url": "https://www.example.com/feed" }));
+        assert!(registry::validate_manifest(&page).is_ok());
+        assert!(!registry::manifest_info(&page).capabilities.feed_login);
+        assert!(
+            !registry::manifest_info(&source_manifest(serde_json::json!({})))
+                .capabilities
+                .feed
+        );
+        for bad in [
+            serde_json::json!({ "feed_url": "https://evil.com/feed" }),
+            serde_json::json!({ "feed_url": "http://www.example.com/feed" }),
+            serde_json::json!({ "feed_url": ":yt rec" }),
+            serde_json::json!({ "feed_url": "--exec" }),
+            serde_json::json!({ "feed_needs_login": true }),
+        ] {
+            assert!(
+                registry::validate_manifest(&source_manifest(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

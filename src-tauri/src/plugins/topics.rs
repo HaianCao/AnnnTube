@@ -93,6 +93,9 @@ pub(super) fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
     }
 }
 
+/// How far the interface moves `offset` for each page of the feed it loads.
+pub(super) const RECS_PAGE_STEP: u32 = 6;
+
 /// The queries one page of the feed is built from: up to two topics of the
 /// user's own and one explore topic. See `pick_seed_queries`.
 ///

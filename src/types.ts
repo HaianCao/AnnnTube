@@ -117,6 +117,10 @@ export interface PluginCapabilities {
   collections?: boolean;
   /** Finds channels, playlists or series by name. */
   collection_search?: boolean;
+  /** Has recommendations of its own, which Home takes when they can be had. */
+  feed?: boolean;
+  /** Its own recommendations need the user signed in (browser cookies). */
+  feed_login?: boolean;
 }
 
 export type ExtensionKind = "source" | "theme" | "language";

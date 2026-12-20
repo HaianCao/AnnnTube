@@ -6,6 +6,7 @@
 //! ```js
 //! async function search(query, { limit, offset }) { return [/* items */]; }
 //! async function recommend(seeds, { limit, offset }) { return [/* items */]; }
+//! async function feed({ limit, cursor }) { return { items: [], cursor }; }
 //! async function resolve(url) { return { streamUrl, title, ... }; }
 //! ```
 //!
@@ -115,6 +116,7 @@ const EXPORTS: &str = r#"JSON.stringify({
   related: typeof globalThis.related === "function",
   collection: typeof globalThis.collection === "function",
   searchCollections: typeof globalThis.searchCollections === "function",
+  feed: typeof globalThis.feed === "function",
 })"#;
 
 /// Which hooks a script implements, found by evaluating it once.
@@ -129,6 +131,8 @@ pub struct JsExports {
     pub collection: bool,
     #[serde(default, rename = "searchCollections")]
     pub search_collections: bool,
+    #[serde(default)]
+    pub feed: bool,
 }
 
 /// Everything a running script is allowed to touch.
@@ -918,6 +922,26 @@ impl JsSourcePlugin {
 }
 
 impl JsSourcePlugin {
+    /// Reads what `feed()` returned: `{ items, cursor }` or just the items
+    /// (the end of the feed).
+    fn to_feed_page(&self, out: serde_json::Value, limit: u32) -> Result<super::FeedPage, String> {
+        match out {
+            serde_json::Value::Object(mut o) => {
+                let cursor = o
+                    .get("cursor")
+                    .and_then(|c| c.as_str())
+                    .map(|c| c.chars().take(2000).collect::<String>())
+                    .filter(|c| !c.is_empty());
+                let items = self.to_items(o.remove("items").unwrap_or_default(), limit)?;
+                Ok(super::FeedPage { items, cursor })
+            }
+            other => Ok(super::FeedPage {
+                items: self.to_items(other, limit)?,
+                cursor: None,
+            }),
+        }
+    }
+
     /// Reads what `searchCollections()` returned: every entry is a list, a
     /// playlist unless it says what else.
     fn to_collection_items(
@@ -985,6 +1009,9 @@ impl SourcePlugin for JsSourcePlugin {
             related: ex.related || ex.search,
             collections: ex.collection,
             collection_search: ex.search_collections,
+            feed: ex.feed,
+            // A script signs in its own way, if at all.
+            feed_login: false,
         };
         info
     }
@@ -1041,6 +1068,26 @@ impl SourcePlugin for JsSourcePlugin {
             SEARCH_TIMEOUT,
         )?;
         self.to_items(out, limit)
+    }
+
+    /// `feed({ limit, cursor, kind, lang, region })` returns `{ items, cursor }`
+    /// (a string or nothing at the end) or just the items. The cursor is the
+    /// script's own: the app only gives back what it last returned.
+    fn feed(
+        &self,
+        ctx: &PluginContext<'_>,
+        limit: u32,
+        cursor: Option<&str>,
+    ) -> Result<super::FeedPage, String> {
+        if !self.exports().feed {
+            return Ok(super::FeedPage::default());
+        }
+        let out = self.script.call(
+            "feed",
+            serde_json::json!([{ "limit": limit, "cursor": cursor, "kind": ctx.want.as_str(), "lang": ctx.locale.lang, "region": ctx.locale.region }]),
+            SEARCH_TIMEOUT,
+        )?;
+        self.to_feed_page(out, limit)
     }
 
     /// `collection(url, { kind, limit, offset, lang, region })` returns `{ title, items }` or
@@ -1357,6 +1404,7 @@ mod tests {
                 related: false,
                 collection: false,
                 search_collections: false,
+                feed: false,
             }
         );
         let out = s
@@ -1661,6 +1709,54 @@ mod tests {
         };
         let caps = plain.info().capabilities;
         assert!(caps.related && !caps.collections);
+    }
+
+    #[test]
+    fn a_script_may_have_its_own_feed() {
+        let src = "function search(q) { return []; }
+          function related(u, o) { return []; }
+          function feed(o) {
+            const n = o.cursor ? Number(o.cursor) : 0;
+            const items = [{ title: 'pick ' + n, url: 'https://example.com/v/' + n }];
+            return n < 1 ? { items, cursor: String(n + 1) } : items;
+          }";
+        let m = manifest(&[]);
+        let plugin = JsSourcePlugin {
+            script: JsScript::from_manifest(&m, src.into(), std::env::temp_dir()),
+            manifest: m,
+        };
+        let caps = plugin.info().capabilities;
+        assert!(caps.feed && !caps.feed_login);
+        let feed = |cursor: Option<&str>| {
+            let out = plugin
+                .script
+                .call(
+                    "feed",
+                    serde_json::json!([{ "limit": 5, "cursor": cursor }]),
+                    SEARCH_TIMEOUT,
+                )
+                .unwrap();
+            plugin.to_feed_page(out, 5).unwrap()
+        };
+        let first = feed(None);
+        assert_eq!(first.items[0].title, "pick 0");
+        assert_eq!(first.cursor.as_deref(), Some("1"));
+        let last = feed(first.cursor.as_deref());
+        assert_eq!(last.items[0].title, "pick 1");
+        assert_eq!(last.cursor, None, "a list alone is the end");
+
+        // A plugin that only searches has no feed.
+        let m = manifest(&[]);
+        let plain = JsSourcePlugin {
+            script: JsScript::from_manifest(
+                &m,
+                "function search(q) { return []; }".into(),
+                std::env::temp_dir(),
+            ),
+            manifest: m,
+        };
+        let caps = plain.info().capabilities;
+        assert!(!caps.feed);
     }
 
     #[test]
