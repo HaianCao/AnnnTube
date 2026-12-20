@@ -125,6 +125,8 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         // How many times each video was watched, whether it was watched as a
         // Short, and what the user asked recommendations to leave out: a
         // video by its link, or a channel by its lowercase name within a source.
+        // `rec_arm` and `rec_shown` are what the feed learns from what it
+        // showed and what of it was watched (see `plugins::bandit`).
         conn.execute_batch(
             "BEGIN;
              ALTER TABLE history ADD COLUMN plays INTEGER NOT NULL DEFAULT 1;
@@ -136,6 +138,17 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 label TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
                 PRIMARY KEY (kind, source_id, value)
+             );
+             CREATE TABLE IF NOT EXISTS rec_arm (
+                arm TEXT PRIMARY KEY,
+                shown REAL NOT NULL,
+                won REAL NOT NULL,
+                at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS rec_shown (
+                link TEXT PRIMARY KEY,
+                arms TEXT NOT NULL,
+                at INTEGER NOT NULL
              );
              PRAGMA user_version = 3;
              COMMIT;",
@@ -256,7 +269,10 @@ pub fn add_history(
     db: State<'_, DbState>,
 ) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    record_watch(&conn, &path, now_ms(), short.unwrap_or(false))
+    let (now, short) = (now_ms(), short.unwrap_or(false));
+    record_watch(&conn, &path, now, short)?;
+    crate::plugins::credit_recommendation(&conn, &path, short, now);
+    Ok(())
 }
 
 /// One row a video, at its last watch, with how many times it was watched:
@@ -412,6 +428,10 @@ pub fn clear_history(db: State<'_, DbState>) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM history", [])
         .map_err(|e| e.to_string())?;
+    // What the feed learned from the history goes with it.
+    for t in ["rec_arm", "rec_shown"] {
+        let _ = conn.execute(&format!("DELETE FROM {t}"), []);
+    }
     Ok(())
 }
 
@@ -471,6 +491,8 @@ pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), Stri
             "media_meta",
             "probe_cache",
             "rec_hidden",
+            "rec_arm",
+            "rec_shown",
         ] {
             let _ = conn.execute(&format!("DELETE FROM {t}"), []);
         }

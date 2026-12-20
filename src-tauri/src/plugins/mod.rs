@@ -19,6 +19,9 @@ mod titles;
 mod topics;
 mod ytdlp;
 
+mod bandit;
+
+pub use bandit::credit_recommendation;
 pub use collections::*;
 pub use download::*;
 pub use engine::*;

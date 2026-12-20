@@ -183,7 +183,9 @@ fn tagged(items: Vec<RemoteVideoItem>, origin: RecOrigin) -> Vec<RemoteVideoItem
 ///    history (`RecRequest`): topics to search, an explore topic, and the
 ///    videos it played that the user really watched, to list more like.
 ///
-/// Videos the user hid or watched are left out throughout.
+/// What the page shows is counted, and what of it the user opens lifts what
+/// found it next time (see `bandit`). Videos the user hid or watched are
+/// left out throughout.
 #[tauri::command]
 pub async fn plugin_recommendations(
     app: AppHandle,
@@ -210,20 +212,26 @@ pub async fn plugin_recommendations(
         return Ok(Vec::new());
     }
     let infos: Vec<PluginInfo> = enabled_adapters.iter().map(|s| s.adapter.info()).collect();
-    let (watched, hidden) =
+    let now = now_ms();
+    let keys = hidden::LinkKeys::of(&infos);
+    bandit::remember_link_keys(&keys);
+    let (watched, hidden, arms) =
         db.0.lock()
             .map(|conn| {
                 (
-                    watched_videos(&conn, now_ms()),
-                    Hidden::read(&conn, hidden::LinkKeys::of(&infos)),
+                    watched_videos(&conn, now),
+                    Hidden::read(&conn, keys),
+                    bandit::Arms::read(&conn, now),
                 )
             })
             .unwrap_or_default();
+    let mut draws = bandit::Draws::new(arms, page_random(seed ^ DRAW_SEED, page_idx as usize));
     let queries = pick_page_queries(
         &history_topics(&watched, &hidden),
         &explore_topics(&current_locale()),
         page_idx,
         seed,
+        &mut |arm| draws.of(arm),
     );
     // Each source is asked for what the feed shows; on Home ("all") a source
     // that can search for Shorts on its own is also asked for them apart.
@@ -290,7 +298,7 @@ pub async fn plugin_recommendations(
         ensure_engine(&app).await?;
     }
 
-    tauri::async_runtime::spawn_blocking(move || {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
         let bin = ytdlp_path(&app);
         let buckets: Vec<Vec<RemoteVideoItem>> = std::thread::scope(|s| {
             let handles: Vec<_> = asks
@@ -381,10 +389,19 @@ pub async fn plugin_recommendations(
                 vids
             }
         };
-        Ok(filtered)
+        filtered
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    let shown: Vec<(String, Vec<String>)> = picked
+        .iter()
+        .map(|it| (it.webpage_url.clone(), bandit::arms_of(it)))
+        .collect();
+    if let Ok(conn) = db.0.lock() {
+        bandit::record_shown(&conn, &shown, now);
+    }
+    Ok(picked)
 }
 
 /// What a source recommends when it does not choose itself: a search for

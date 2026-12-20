@@ -96,24 +96,36 @@ pub(super) fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
 /// How far the interface moves `offset` for each page of the feed it loads.
 pub(super) const RECS_PAGE_STEP: u32 = 6;
 
+/// Mixed into a feed's seed for the bandit's draws (see `bandit::Draws`).
+pub(super) const DRAW_SEED: u32 = 0xB4D1;
+
+/// The bandit arm of a query (see `bandit`).
+pub(super) fn query_arm(query: &str) -> String {
+    format!("q:{}", query.trim().to_lowercase())
+}
+
 /// The queries for one page of the feed (see `pick_page_queries`), read from
 /// the database.
 pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> Vec<RecQuery> {
-    let (watched, hidden) =
+    let now = now_ms();
+    let (watched, hidden, arms) =
         db.0.lock()
             .ok()
             .map(|conn| {
                 (
-                    watched_videos(&conn, now_ms()),
+                    watched_videos(&conn, now),
                     hidden::Hidden::read(&conn, hidden::LinkKeys::default()),
+                    bandit::Arms::read(&conn, now),
                 )
             })
             .unwrap_or_default();
+    let mut draws = bandit::Draws::new(arms, page_random(seed ^ DRAW_SEED, page_idx as usize));
     pick_page_queries(
         &history_topics(&watched, &hidden),
         &explore_topics(&current_locale()),
         page_idx,
         seed,
+        &mut |arm| draws.of(arm),
     )
 }
 
@@ -452,9 +464,11 @@ pub(super) fn page_random(seed: u32, page_idx: usize) -> impl FnMut() -> f64 {
 /// Picks one page's queries: up to two of the user's topics and one explore
 /// topic, which keeps the feed from closing in on what they already watch.
 ///
-/// The user's topics are drawn by weight, so the heavier come up more often
-/// without the lighter ones never coming up: each weighs its square root.
-/// Each page and seed draws its own, the same every time. With no history
+/// The user's topics are drawn by Thompson sampling: each weighs the square
+/// root of its weight (the heavier come up more often, the lighter still
+/// do) times what its arm draws (`draw`, see `bandit::Draws`). A topic
+/// whose videos are opened comes up more; one shown again and again and
+/// never opened makes way. Each page and seed draws its own. With no history
 /// every query is an explore topic, from an order that each seed (each
 /// Refresh) shuffles anew, and scrolling goes through all of them.
 pub(super) fn pick_page_queries(
@@ -462,6 +476,7 @@ pub(super) fn pick_page_queries(
     topics: &[&str; EXPLORE_TOPIC_COUNT],
     page_idx: u32,
     seed: u32,
+    draw: &mut dyn FnMut(&str) -> f64,
 ) -> Vec<RecQuery> {
     let page = page_idx as usize;
     let explore = |text: &str, offset: u32| RecQuery {
@@ -484,27 +499,21 @@ pub(super) fn pick_page_queries(
             })
             .collect();
     }
-    let mut random = page_random(seed, page);
-    let mut pool: Vec<(&str, f64)> = history
+    let mut drawn: Vec<(&str, f64)> = history
         .iter()
-        .map(|(q, w)| (q.as_str(), w.max(0.0).sqrt()))
+        .map(|(q, w)| (q.as_str(), w.max(0.0).sqrt() * draw(&query_arm(q))))
         .collect();
+    drawn.sort_by(|a, b| b.1.total_cmp(&a.1));
     let user_offset = (page_idx % 4) * RECS_PAGE_STEP;
-    let mut out: Vec<RecQuery> = Vec::new();
-    while out.len() < 2 && !pool.is_empty() {
-        let total: f64 = pool.iter().map(|(_, w)| w).sum();
-        let mut at = random() * total;
-        let mut i = 0;
-        while i + 1 < pool.len() && at >= pool[i].1 {
-            at -= pool[i].1;
-            i += 1;
-        }
-        out.push(RecQuery {
-            text: pool.remove(i).0.to_string(),
+    let mut out: Vec<RecQuery> = drawn
+        .into_iter()
+        .take(2)
+        .map(|(q, _)| RecQuery {
+            text: q.to_string(),
             offset: user_offset,
             explore: false,
-        });
-    }
+        })
+        .collect();
     out.push(explore(
         topics[page % topics.len()],
         (page / topics.len()) as u32 * RECS_PAGE_STEP,
@@ -516,19 +525,32 @@ pub(super) fn pick_page_queries(
 mod tests {
     use super::*;
 
-    /// One page's queries: the user's own, and the explore topics.
+    /// One page's queries with arms that know `arms`: the user's own, and
+    /// the explore topics.
+    fn picks_with(
+        history: &[(String, f64)],
+        topics: &[&str; EXPLORE_TOPIC_COUNT],
+        page: u32,
+        seed: u32,
+        arms: &bandit::Arms,
+    ) -> (Vec<String>, Vec<String>) {
+        let mut draws =
+            bandit::Draws::new(arms.clone(), page_random(seed ^ DRAW_SEED, page as usize));
+        let qs = pick_page_queries(history, topics, page, seed, &mut |a| draws.of(a));
+        let (explore, own): (Vec<_>, Vec<_>) = qs.into_iter().partition(|q| q.explore);
+        (
+            own.into_iter().map(|q| q.text).collect(),
+            explore.into_iter().map(|q| q.text).collect(),
+        )
+    }
+
     fn picks(
         history: &[(String, f64)],
         topics: &[&str; EXPLORE_TOPIC_COUNT],
         page: u32,
         seed: u32,
     ) -> (Vec<String>, Vec<String>) {
-        let qs = pick_page_queries(history, topics, page, seed);
-        let (explore, own): (Vec<_>, Vec<_>) = qs.into_iter().partition(|q| q.explore);
-        (
-            own.into_iter().map(|q| q.text).collect(),
-            explore.into_iter().map(|q| q.text).collect(),
-        )
+        picks_with(history, topics, page, seed, &bandit::Arms::default())
     }
 
     #[test]
@@ -570,7 +592,7 @@ mod tests {
         // goes on to its next page of results.
         let mut seen = std::collections::HashSet::new();
         for page in 0..6 {
-            let qs = pick_page_queries(&[], topics, page, 42);
+            let qs = pick_page_queries(&[], topics, page, 42, &mut |_| 0.5);
             for q in qs {
                 let again = !seen.insert(q.text.clone());
                 assert_eq!(q.offset, if again { RECS_PAGE_STEP } else { 0 }, "{q:?}");
@@ -780,6 +802,21 @@ mod tests {
         // One topic: one query of the user's own.
         let (own, _) = picks(&history[..1], &EXPLORE_TOPICS_EN, 0, 1);
         assert_eq!(own, ["heavy"]);
+    }
+
+    #[test]
+    fn a_topic_shown_often_and_never_opened_makes_way() {
+        let history = vec![("heavy".to_string(), 4.0), ("light".to_string(), 1.0)];
+        let count = |arms: &bandit::Arms| {
+            (0..300)
+                .filter(|&p| picks_with(&history, &EXPLORE_TOPICS_EN, p, 5, arms).0[0] == "heavy")
+                .count()
+        };
+        let before = count(&bandit::Arms::default());
+        let ignored = bandit::Arms::with(&[("q:heavy", 60.0, 0.0), ("q:light", 10.0, 3.0)]);
+        let after = count(&ignored);
+        assert!(before > 200, "{before}");
+        assert!(after < 100, "{before} -> {after}");
     }
 
     #[test]

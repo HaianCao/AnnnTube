@@ -158,6 +158,9 @@ pub fn hide_recommendation(
         rusqlite::params![kind, source_id, value, label, now_ms()],
     )
     .map_err(|e| e.to_string())?;
+    if kind == "video" {
+        super::bandit::penalize_hidden(&conn, &value, now_ms());
+    }
     Ok(())
 }
 
