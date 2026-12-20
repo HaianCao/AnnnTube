@@ -11,8 +11,8 @@ jobs:
     name: Frontend (TypeScript & Vite)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -25,7 +25,7 @@ jobs:
     name: Rust Format & Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -36,6 +36,8 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
       - name: Prepare dummy dist for Tauri embed
         run: mkdir -p dist && touch dist/index.html
+      - name: Prepare FFmpeg resource placeholders for CI
+        run: mkdir -p src-tauri/binaries && touch src-tauri/binaries/ffmpeg src-tauri/binaries/ffprobe
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
@@ -47,8 +49,8 @@ jobs:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -59,12 +61,14 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
-      - name: Prepare Windows resource placeholders for CI
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
+      # The FFmpeg each installer bundles (tauri.<os>.conf.json) must exist
+      # for the build; the release workflow downloads the real ones.
+      - name: Prepare FFmpeg resource placeholders for CI
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
-          New-Item -ItemType File -Force -Path src-tauri/binaries/ffmpeg.exe, src-tauri/binaries/ffprobe.exe | Out-Null
+          mkdir -p src-tauri/binaries
+          if [ "${{ runner.os }}" = Windows ]; then ext=.exe; else ext=; fi
+          touch "src-tauri/binaries/ffmpeg$ext" "src-tauri/binaries/ffprobe$ext"
       - run: npm ci
       - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml

@@ -3,6 +3,9 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # A trial run: builds every platform and checks what it bundles, without
+  # making or touching any release.
+  workflow_dispatch:
 
 jobs:
   release:
@@ -14,14 +17,17 @@ jobs:
         include:
           - platform: windows-latest
             args: ""
+            bundle: src-tauri/target/release/bundle
           - platform: ubuntu-latest
             args: ""
+            bundle: src-tauri/target/release/bundle
           - platform: macos-latest
             args: "--target universal-apple-darwin"
+            bundle: src-tauri/target/universal-apple-darwin/release/bundle
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -35,7 +41,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
       - run: npm ci
-      - name: Download FFmpeg essentials (Windows)
+
+      # FFmpeg and FFprobe go into every installer (bundle.resources in
+      # tauri.<os>.conf.json), so compressing and reading videos needs nothing
+      # else installed. The app finds them where each installer puts them
+      # (find_tool in src-tauri/src/utils.rs).
+      - name: Download FFmpeg (Windows)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
@@ -46,7 +57,36 @@ jobs:
           $probe = Get-ChildItem ffmpeg_tmp -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
           Copy-Item $bin.FullName src-tauri/binaries/ffmpeg.exe
           Copy-Item $probe.FullName src-tauri/binaries/ffprobe.exe
-      - uses: tauri-apps/tauri-action@v0
+      - name: Download FFmpeg (Linux, static x86_64 build)
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          mkdir -p src-tauri/binaries ffmpeg_tmp
+          curl -fsSL -o ffmpeg.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+          tar -xf ffmpeg.tar.xz -C ffmpeg_tmp
+          for t in ffmpeg ffprobe; do
+            install -m 755 "$(find ffmpeg_tmp -type f -name "$t" | head -n 1)" "src-tauri/binaries/$t"
+          done
+      - name: Download FFmpeg (macOS, static arm64 + x86_64 made universal)
+        if: matrix.platform == 'macos-latest'
+        run: |
+          set -euo pipefail
+          mkdir -p src-tauri/binaries
+          for t in ffmpeg ffprobe; do
+            for arch in arm64 amd64; do
+              curl -fsSL -o "$t-$arch.zip" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/$arch/release/$t.zip"
+              unzip -o -q "$t-$arch.zip" -d "ffmpeg_$arch"
+            done
+            lipo -create \
+              "$(find ffmpeg_arm64 -type f -name "$t" | head -n 1)" \
+              "$(find ffmpeg_amd64 -type f -name "$t" | head -n 1)" \
+              -output "src-tauri/binaries/$t"
+            chmod 755 "src-tauri/binaries/$t"
+          done
+
+      - name: Build and publish a draft release
+        if: github.event_name == 'push'
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -55,3 +95,41 @@ jobs:
           releaseBody: "AnnnTube multi-platform release (Windows / macOS / Linux)."
           releaseDraft: true
           args: ${{ matrix.args }}
+      - name: Build only (trial run)
+        if: github.event_name != 'push'
+        run: npx tauri build ${{ matrix.args }}
+
+      # Runs the bundled tools from inside each package, at the place the app
+      # looks for them, so a package that would leave them out fails here.
+      - name: Check the bundled FFmpeg
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="${{ matrix.bundle }}"
+          case "${{ runner.os }}" in
+            Windows)
+              ls "$bundle"/nsis/*.exe
+              for t in ffmpeg ffprobe; do src-tauri/binaries/$t.exe -version | head -n 1; done
+              ;;
+            macOS)
+              app="$(ls -d "$bundle"/macos/*.app | head -n 1)"
+              exe="$(ls "$app/Contents/MacOS" | head -n 1)"
+              for t in ffmpeg ffprobe; do
+                f="$app/Contents/MacOS/../Resources/binaries/$t"
+                lipo -info "$f"
+                "$f" -version | head -n 1
+              done
+              echo "app executable: $exe"
+              ;;
+            Linux)
+              dpkg-deb -x "$(ls "$bundle"/deb/*.deb | head -n 1)" deb_root
+              appimage="$(ls "$bundle"/appimage/*.AppImage | head -n 1)"
+              chmod +x "$appimage"
+              (cd "$(dirname "$appimage")" && "./$(basename "$appimage")" --appimage-extract > /dev/null)
+              for root in deb_root "$(dirname "$appimage")/squashfs-root"; do
+                ls "$root/usr/bin"
+                for t in ffmpeg ffprobe; do "$root/usr/bin/../lib/AnnnTube/binaries/$t" -version | head -n 1; done
+              done
+              ;;
+          esac
+          du -h "$bundle"/*/* | sort -h | tail -n 8

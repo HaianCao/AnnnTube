@@ -59,16 +59,24 @@ fn find_tool(name: &str) -> PathBuf {
     #[cfg(not(windows))]
     let bin_name = name.to_string();
 
-    // 1. Sidecar next to the executable (for bundled/portable releases)
+    // 1. Bundled with the app: next to the executable (Windows, portable
+    // builds), or where the installer puts resources (`bundle.resources` in
+    // tauri.<os>.conf.json): the app's Resources on macOS, lib/<product>
+    // beside bin on Linux (.deb, .rpm and AppImage alike).
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sidecar = dir.join(&bin_name);
-            if sidecar.exists() {
-                return sidecar;
+            let mut places = vec![dir.to_path_buf(), dir.join("binaries")];
+            if cfg!(target_os = "macos") {
+                places.push(dir.join("../Resources/binaries"));
             }
-            let bin_sidecar = dir.join("binaries").join(&bin_name);
-            if bin_sidecar.exists() {
-                return bin_sidecar;
+            if cfg!(target_os = "linux") {
+                places.push(dir.join("../lib/AnnnTube/binaries"));
+            }
+            for place in places {
+                let tool = place.join(&bin_name);
+                if tool.is_file() {
+                    return tool;
+                }
             }
         }
     }
