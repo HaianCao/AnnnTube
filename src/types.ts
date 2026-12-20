@@ -121,6 +121,8 @@ export interface PluginCapabilities {
   feed?: boolean;
   /** Its own recommendations need the user signed in (browser cookies). */
   feed_login?: boolean;
+  /** Lists videos like one watched from its own data, not a title search. */
+  own_related?: boolean;
 }
 
 export type ExtensionKind = "source" | "theme" | "language";

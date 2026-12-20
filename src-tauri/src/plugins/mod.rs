@@ -79,6 +79,10 @@ pub struct PluginCapabilities {
     /// Its feed needs the user signed in (browser cookies).
     #[serde(default)]
     pub feed_login: bool,
+    /// Its related videos are its own list, not a search for the title, so
+    /// the app asks it for videos like the ones the user watched.
+    #[serde(default)]
+    pub own_related: bool,
 }
 
 /// What a list of media is. The app only uses it for labels and for what it

@@ -190,6 +190,12 @@ pub struct YtdlpOptions {
     /// without them Home asks the source for what the app picks instead.
     #[serde(default)]
     pub feed_needs_login: bool,
+    /// Turns a video's link into a page yt-dlp lists of videos like it, the
+    /// site's own pick (YouTube's Mix of a video, say). The video itself is
+    /// left out of the list; a video the rule does not match, or whose page
+    /// lists nothing else, gets a search for its title instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_url_rule: Option<UrlRule>,
 }
 
 /// One `ytdlp.collection_search` page: `url_template` has `{query}`.
@@ -423,6 +429,10 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
                     .is_some_and(|o| !o.collection_search.is_empty()),
             feed: m.kind == "source" && m.ytdlp.as_ref().is_some_and(|o| o.feed_url.is_some()),
             feed_login: m.kind == "source" && m.ytdlp.as_ref().is_some_and(|o| o.feed_needs_login),
+            own_related: m.kind == "source"
+                && m.ytdlp
+                    .as_ref()
+                    .is_some_and(|o| o.related_url_rule.is_some()),
         },
     }
 }
@@ -597,6 +607,43 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             items,
             ..Default::default()
         })
+    }
+
+    /// The `related_url_rule` page of the video, or a search for its title.
+    fn related(
+        &self,
+        ctx: &PluginContext<'_>,
+        url: &str,
+        title: &str,
+        limit: u32,
+    ) -> Result<Vec<RemoteVideoItem>, String> {
+        let opts = self.manifest.ytdlp.clone().unwrap_or_default();
+        let page = opts.related_url_rule.as_ref().and_then(|r| {
+            let pattern = compile_url_rule(&r.pattern)?;
+            pattern
+                .is_match(url.trim())
+                .then(|| pattern.replace(url.trim(), r.replace.as_str()).into_owned())
+        });
+        if let Some(page) = page {
+            let (items, _) = super::providers::ytdlp_list(
+                ctx,
+                &self.manifest.id,
+                &self.manifest.name,
+                &opts,
+                &short_markers(&self.manifest),
+                &page,
+                limit.saturating_add(1),
+                0,
+                false,
+            )
+            .unwrap_or_default();
+            let mut items = super::without_page(url, items);
+            items.truncate(limit as usize);
+            if !items.is_empty() {
+                return Ok(items);
+            }
+        }
+        super::default_related(self, ctx, url, title, limit)
     }
 
     /// The `feed_url` page, `limit` at a time; the cursor is how far it got.
@@ -963,6 +1010,19 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             return Err(
                 "Invalid ytdlp.feed_url (an https link or a yt-dlp feed like \":ytrec\")".into(),
             );
+        }
+    }
+    if let Some(rule) = &o.related_url_rule {
+        validate_url_rules(std::slice::from_ref(rule))?;
+        let filled = rule.replace.replace('$', "");
+        let own = reqwest::Url::parse(&filled).is_ok_and(|u| {
+            let host = u.host_str().unwrap_or("");
+            m.domains
+                .iter()
+                .any(|d| host == d || host.ends_with(&format!(".{d}")))
+        });
+        if !own {
+            return Err("ytdlp.related_url_rule must point to one of the domains".into());
         }
     }
     if o.feed_needs_login && o.feed_url.is_none() {
@@ -1815,14 +1875,29 @@ mod tests {
     }
 
     #[test]
-    fn a_source_may_offer_its_own_feed() {
-        let m = source_manifest(serde_json::json!({
+    fn a_source_may_offer_its_own_feed_and_link_rules() {
+        let mut m = source_manifest(serde_json::json!({
             "feed_url": ":ytrec",
             "feed_needs_login": true,
         }));
+        m.canonical_url_rules = vec![registry::UrlRule {
+            pattern: r"^https?://ex\.am/(\w+)".into(),
+            replace: "https://example.com/v/$1".into(),
+        }];
         assert!(registry::validate_manifest(&m).is_ok());
         let caps = registry::manifest_info(&m).capabilities;
-        assert!(caps.feed && caps.feed_login);
+        assert!(caps.feed && caps.feed_login && !caps.own_related);
+        let mix = source_manifest(serde_json::json!({ "related_url_rule": {
+            "pattern": r"^https://www\.example\.com/v/(\w+)$",
+            "replace": "https://www.example.com/v/$1?list=like$1",
+        } }));
+        assert!(registry::validate_manifest(&mix).is_ok());
+        assert!(registry::manifest_info(&mix).capabilities.own_related);
+        let elsewhere = source_manifest(serde_json::json!({ "related_url_rule": {
+            "pattern": r"^https://www\.example\.com/v/(\w+)$",
+            "replace": "https://evil.com/$1",
+        } }));
+        assert!(registry::validate_manifest(&elsewhere).is_err());
         let page =
             source_manifest(serde_json::json!({ "feed_url": "https://www.example.com/feed" }));
         assert!(registry::validate_manifest(&page).is_ok());
@@ -1832,6 +1907,7 @@ mod tests {
                 .capabilities
                 .feed
         );
+
         for bad in [
             serde_json::json!({ "feed_url": "https://evil.com/feed" }),
             serde_json::json!({ "feed_url": "http://www.example.com/feed" }),
@@ -1844,20 +1920,6 @@ mod tests {
                 "{bad}"
             );
         }
-    }
-
-    #[test]
-    fn a_source_may_give_its_link_rules() {
-        let mut m = source_manifest(serde_json::json!({}));
-        m.canonical_url_rules = vec![registry::UrlRule {
-            pattern: r"^https?://ex\.am/(\w+)".into(),
-            replace: "https://example.com/v/$1".into(),
-        }];
-        assert!(registry::validate_manifest(&m).is_ok());
-        assert_eq!(
-            registry::manifest_info(&m).canonical_url_rules,
-            m.canonical_url_rules
-        );
         for (pattern, replace) in [
             ("(unclosed", "https://example.com/$1"),
             (r"^https?://ex\.am/(\w+)", "javascript:alert(1)"),

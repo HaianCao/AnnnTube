@@ -1012,6 +1012,7 @@ impl SourcePlugin for JsSourcePlugin {
             feed: ex.feed,
             // A script signs in its own way, if at all.
             feed_login: false,
+            own_related: ex.related,
         };
         info
     }
@@ -1726,7 +1727,7 @@ mod tests {
             manifest: m,
         };
         let caps = plugin.info().capabilities;
-        assert!(caps.feed && !caps.feed_login);
+        assert!(caps.feed && caps.own_related && !caps.feed_login);
         let feed = |cursor: Option<&str>| {
             let out = plugin
                 .script
@@ -1745,7 +1746,8 @@ mod tests {
         assert_eq!(last.items[0].title, "pick 1");
         assert_eq!(last.cursor, None, "a list alone is the end");
 
-        // A plugin that only searches has no feed.
+        // A plugin that only searches has no feed, and its related videos
+        // are a search for the title.
         let m = manifest(&[]);
         let plain = JsSourcePlugin {
             script: JsScript::from_manifest(
@@ -1756,7 +1758,7 @@ mod tests {
             manifest: m,
         };
         let caps = plain.info().capabilities;
-        assert!(!caps.feed);
+        assert!(!caps.feed && !caps.own_related);
     }
 
     #[test]

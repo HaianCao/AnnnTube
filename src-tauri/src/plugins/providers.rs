@@ -339,6 +339,7 @@ impl SourcePlugin for LocalPlugin {
                 collection_search: false,
                 feed: false,
                 feed_login: false,
+                own_related: false,
             },
         }
     }
