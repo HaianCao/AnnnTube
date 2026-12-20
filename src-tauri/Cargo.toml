@@ -1,6 +1,6 @@
 [package]
 name = "annntube"
-version = "0.1.0"
+version = "0.2.0"
 description = "AnnnTube - local YouTube-like video library"
 authors = ["caohao"]
 edition = "2021"
