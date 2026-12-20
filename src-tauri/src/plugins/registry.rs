@@ -7,6 +7,33 @@ use tauri::{AppHandle, Manager};
 pub const DEFAULT_REGISTRY_URL: &str =
     "https://raw.githubusercontent.com/HaianCao/annntube-extensions/main/registry.json";
 
+/// Put before the registry's text when it is signed, so that this signature
+/// passes for nothing else the release key signs (see `updater`). Must match
+/// CONTEXT in the extensions repository's scripts/sign-registry.mjs.
+const REGISTRY_SIGNING_CONTEXT: &str = "AnnnTube extension registry v1\n";
+
+/// Whether `signature` (hex, from `registry.json.sig`) is `public_key`'s
+/// signature of the registry `bytes`. Line endings count as LF, as the
+/// registry is signed: a checkout may have turned them into CRLF.
+fn registry_signed_by(bytes: &[u8], signature: &str, public_key: &str) -> bool {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let Some(key) =
+        crate::updater::hex_bytes::<32>(public_key).and_then(|k| VerifyingKey::from_bytes(&k).ok())
+    else {
+        return false;
+    };
+    let Some(signature) =
+        crate::updater::hex_bytes::<64>(signature).map(|s| Signature::from_bytes(&s))
+    else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let message = format!("{REGISTRY_SIGNING_CONTEXT}{}", text.replace("\r\n", "\n"));
+    key.verify_strict(message.as_bytes(), &signature).is_ok()
+}
+
 fn default_schema_version() -> u32 {
     1
 }
@@ -1408,6 +1435,16 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
     if trimmed.starts_with("http://") && !is_local_dev_url(trimmed) {
         return Err(err!("registry.https"));
     }
+    let get = |url: &str| -> Result<Vec<u8>, String> {
+        crate::utils::http_client()
+            .get(url)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.bytes())
+            .map(|b| b.to_vec())
+            .map_err(|_| err!("registry.fetch"))
+    };
     let raw_bytes = if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         let p = Path::new(local_path);
         if p.is_file() {
@@ -1416,15 +1453,21 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
             return Err(err!("registry.badUrl"));
         }
     } else {
-        crate::utils::http_client()
-            .get(trimmed)
-            .timeout(std::time::Duration::from_secs(8))
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
-            .map_err(|_| err!("registry.fetch"))?
-            .to_vec()
+        get(trimmed)?
     };
+    // The default registry is trusted only as the release key signed it, so
+    // that whoever could change the repository it is served from still
+    // cannot make apps install or update an extension. Another registry
+    // was confirmed by the user in a system dialog when they set it.
+    if trimmed == DEFAULT_REGISTRY_URL {
+        let signature = get(&format!("{trimmed}.sig"))
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+            .unwrap_or_default();
+        if !registry_signed_by(&raw_bytes, &signature, crate::updater::UPDATE_PUBLIC_KEY) {
+            return Err(err!("registry.unsigned"));
+        }
+    }
     let list: Vec<PluginManifest> =
         serde_json::from_slice(&raw_bytes).map_err(|e| err!("registry.badFormat", e = e))?;
     Ok(list
@@ -1872,6 +1915,50 @@ mod tests {
         let policy = registry::DynamicYtdlpAdapter { manifest: m }.resolve_policy();
         assert_eq!(policy.attempts, 5);
         assert_eq!(policy.retry_args, vec!["--no-js-runtimes".to_string()]);
+    }
+
+    #[test]
+    fn only_a_registry_the_key_signed_is_trusted() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let public: String = key
+            .verifying_key()
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let text = "[\n  {\"id\": \"yt\"}\n]\n";
+        let sig: String = key
+            .sign(format!("AnnnTube extension registry v1\n{text}").as_bytes())
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let signed = |bytes: &[u8], sig: &str| registry::registry_signed_by(bytes, sig, &public);
+        assert!(signed(text.as_bytes(), &sig));
+        assert!(
+            signed(text.as_bytes(), &format!("{sig}\n")),
+            "the .sig file's newline"
+        );
+        assert!(
+            signed(text.replace('\n', "\r\n").as_bytes(), &sig),
+            "checked out with CRLF"
+        );
+        assert!(
+            !signed(text.replace("yt", "evil").as_bytes(), &sig),
+            "changed"
+        );
+        assert!(!signed(text.as_bytes(), ""), "no signature");
+        assert!(!signed(text.as_bytes(), &"0".repeat(128)), "a wrong one");
+        // A signature of the same text made for something else, such as an
+        // update announcement, does not pass.
+        let other: String = key
+            .sign(format!("AnnnTube update manifest v1\n{text}").as_bytes())
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert!(!signed(text.as_bytes(), &other));
     }
 
     #[test]

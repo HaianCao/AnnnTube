@@ -45,7 +45,8 @@ use tauri::AppHandle;
 const MANIFEST_URL: &str = "https://raw.githubusercontent.com/HaianCao/AnnnTube/main/update.json";
 
 /// The Ed25519 public key (hex) of the release key, which signs announcements.
-const UPDATE_PUBLIC_KEY: &str = "27fa4eb50fe7dd29fe3f34a0e0e82473b4c6278a117599b7851e84f45081a459";
+pub(crate) const UPDATE_PUBLIC_KEY: &str =
+    "27fa4eb50fe7dd29fe3f34a0e0e82473b4c6278a117599b7851e84f45081a459";
 
 /// Put before the payload when signing, so a signature made by this key for
 /// something else can never pass as an announcement.
@@ -63,7 +64,7 @@ struct Signed {
     signature: String,
 }
 
-fn hex_bytes<const N: usize>(hex: &str) -> Option<[u8; N]> {
+pub(crate) fn hex_bytes<const N: usize>(hex: &str) -> Option<[u8; N]> {
     let hex = hex.trim();
     if hex.len() != N * 2 || !hex.is_ascii() {
         return None;
