@@ -24,6 +24,20 @@ const MIN_TAIL_SECS: f64 = 0.5;
 /// ffmpeg reports progress every 0.5 s; this long without a report means it hung.
 const STALL_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// How far a compressed file's duration may be from the `want` seconds it
+/// should last and still count as all of it. Encoding and joining keep it to
+/// a few milliseconds; what is off by more lost or repeated part of the
+/// video, and the original must not go to the trash for it.
+pub fn duration_tolerance(want: f64) -> f64 {
+    (want * 0.002).max(2.0)
+}
+
+/// Whether a compressed part or file lasting `got` seconds holds all the
+/// `want` seconds it should.
+pub fn lasts_as_long(got: f64, want: f64) -> bool {
+    (got - want).abs() <= duration_tolerance(want)
+}
+
 /// Number of `SEG_SECS` segments needed to cover `dur` seconds.
 pub fn segment_count(dur: f64) -> u32 {
     if !dur.is_finite() || dur <= 0.0 {
@@ -580,7 +594,9 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
         }
         let seg = work_dir.join(format!("seg-{i:04}.mp4"));
         let expected_dur = (dur - i as f64 * SEG_SECS).min(SEG_SECS);
-        let min_valid_dur = (expected_dur * 0.85).max(0.5);
+        // A part left by an earlier run is kept only if it is all there.
+        let min_valid_dur =
+            (expected_dur - duration_tolerance(expected_dur)).max(expected_dur * 0.5);
         if seg.exists() && probe_duration(&seg) < min_valid_dur {
             let _ = std::fs::remove_file(&seg);
         }
@@ -688,13 +704,30 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .status();
-    if !matches!(mux, Ok(s) if s.success()) || probe_duration(&tmp_out) <= 0.0 {
+    let joined_dur = probe_duration(&tmp_out);
+    if !matches!(mux, Ok(s) if s.success()) || joined_dur <= 0.0 {
         set_job(
             &app,
             &src_str,
             "error",
             99.0,
             Some(&err!("compress.joinFailed")),
+        );
+        return;
+    }
+    // The original goes to the trash next: only for a file that is all of it.
+    if !lasts_as_long(joined_dur, dur) {
+        let _ = std::fs::remove_file(&tmp_out);
+        set_job(
+            &app,
+            &src_str,
+            "error",
+            99.0,
+            Some(&err!(
+                "compress.wrongLength",
+                got = format!("{joined_dur:.1}"),
+                want = format!("{dur:.1}")
+            )),
         );
         return;
     }
@@ -1148,6 +1181,21 @@ mod tests {
         let _ = child.wait();
         assert!(matches!(out, PumpOutcome::Finished));
         assert_eq!(seen, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    #[test]
+    fn only_a_file_as_long_as_the_original_counts_as_all_of_it() {
+        // Measured: three AV1 parts of a 620 s video joined to 620.005 s.
+        assert!(lasts_as_long(620.005, 620.0));
+        assert!(lasts_as_long(300.003, 300.0));
+        assert!(lasts_as_long(618.5, 620.0));
+        // A part lost, cut short, or repeated.
+        assert!(!lasts_as_long(320.0, 620.0));
+        assert!(!lasts_as_long(615.0, 620.0));
+        assert!(!lasts_as_long(920.0, 620.0));
+        // Long videos get a little more room: 2 h may be 14.4 s off.
+        assert!(lasts_as_long(7190.0, 7200.0));
+        assert!(!lasts_as_long(7180.0, 7200.0));
     }
 
     #[test]
