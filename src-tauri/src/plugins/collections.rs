@@ -124,10 +124,9 @@ pub async fn plugin_search_collections(
         Some(q) if !q.is_empty() => vec![q],
         _ => {
             let seed = seed.unwrap_or(0);
-            let (user, explore) = build_seed_queries(&db, offset / 6 + seed % 997, seed);
-            user.into_iter()
-                .take(2)
-                .chain(std::iter::once(explore))
+            build_seed_queries(&db, offset / RECS_PAGE_STEP + seed % 997, seed)
+                .into_iter()
+                .map(|q| q.text)
                 .filter(|q| !q.trim().is_empty())
                 .collect()
         }

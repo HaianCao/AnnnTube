@@ -242,8 +242,49 @@ pub struct RemoteVideoItem {
     /// An episode's number in its series or season.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub episode: Option<u32>,
+    /// How a recommendation was found, for ranking it; set by the app, never
+    /// read from an extension nor sent to the interface.
+    #[serde(skip)]
+    pub origin: Option<RecOrigin>,
     #[serde(flatten)]
     pub details: details::MediaDetails,
+}
+
+/// How a recommendation was found.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum RecOrigin {
+    /// The source's own recommendations.
+    Feed,
+    /// The source's videos like one the user watched, at this link.
+    Follow(String),
+    /// A search for one of the user's topics.
+    Topic(String),
+    /// A search for an explore topic, outside what the user watches.
+    Explore(String),
+}
+
+/// A query the app asks a source to recommend from, and the page of its
+/// results to start at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecQuery {
+    pub text: String,
+    pub offset: u32,
+    /// An explore topic rather than one of the user's.
+    pub explore: bool,
+}
+
+/// What the app hands a source to recommend from, when the source has no
+/// recommendations of its own to give: what it gathered from the history,
+/// never the history itself.
+#[derive(Clone, Debug, Default)]
+pub struct RecRequest {
+    /// Topics to search, the user's and explore ones.
+    pub queries: Vec<RecQuery>,
+    /// Videos of this source the user really watched (link, title), to list
+    /// more like.
+    pub follow: Vec<(String, String)>,
+    /// About how many videos the page needs.
+    pub limit: u32,
 }
 
 /// One page of a source's own recommendations, and where the next one starts
@@ -500,32 +541,15 @@ pub trait SourcePlugin: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Videos to recommend from what the app gathered (`req`). By default a
+    /// search for each topic and the source's related videos for each video
+    /// to follow (see `default_recommend`).
     fn recommend(
         &self,
         ctx: &PluginContext<'_>,
-        seed_queries: &[String],
-        limit: u32,
-        offset: u32,
+        req: &RecRequest,
     ) -> Result<Vec<RemoteVideoItem>, String> {
-        if seed_queries.is_empty() {
-            return Ok(Vec::new());
-        }
-        let per_seed = (limit / seed_queries.len().max(1) as u32).max(3);
-        let parts: Vec<Vec<RemoteVideoItem>> = std::thread::scope(|s| {
-            let handles: Vec<_> = seed_queries
-                .iter()
-                .map(|q| s.spawn(move || self.search(ctx, q, per_seed, offset).unwrap_or_default()))
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| h.join().unwrap_or_default())
-                .collect()
-        });
-        let mut out = Vec::new();
-        for p in parts {
-            out.extend(p);
-        }
-        Ok(out)
+        default_recommend(self, ctx, req)
     }
 
     fn resolve(&self, ctx: &PluginContext<'_>, url: &str) -> Result<RemoteStreamInfo, String> {

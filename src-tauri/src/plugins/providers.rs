@@ -279,6 +279,7 @@ pub fn ytdlp_list(
             episode: v["episode_number"]
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok()),
+            origin: None,
             details: details::from_ytdlp(&v, details::SNIPPET_CHARS),
         });
     }

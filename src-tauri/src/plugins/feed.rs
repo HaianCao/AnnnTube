@@ -165,9 +165,25 @@ pub(super) fn own_feed_ready(caps: &PluginCapabilities, cookies: &str) -> bool {
     caps.feed && (!caps.feed_login || !cookies.trim().is_empty())
 }
 
-/// The recommended feed. A source whose own recommendations can be had (see
-/// `own_feed_ready`) gives those, page after page; otherwise, or once they
-/// run out, it is asked for the user's topics and an explore topic.
+/// Marks where a list of recommendations came from.
+fn tagged(items: Vec<RemoteVideoItem>, origin: RecOrigin) -> Vec<RemoteVideoItem> {
+    items
+        .into_iter()
+        .map(|mut it| {
+            it.origin = Some(origin.clone());
+            it
+        })
+        .collect()
+}
+
+/// The recommended feed, in two tiers, for each source:
+/// 1. its own recommendations, when it has some and what they need is there
+///    (the user signed in, for a source whose feed needs it);
+/// 2. otherwise, or when they run out, what the app hands it from the
+///    history (`RecRequest`): topics to search, an explore topic, and the
+///    videos it played that the user really watched, to list more like.
+///
+/// Videos the user hid or watched are left out throughout.
 #[tauri::command]
 pub async fn plugin_recommendations(
     app: AppHandle,
@@ -185,12 +201,6 @@ pub async fn plugin_recommendations(
     // the same seed carries on from the same mix.
     let seed = seed.unwrap_or(0);
     let page_idx = start_offset / RECS_PAGE_STEP + seed % 997;
-    let (user_seeds, explore_seed) = build_seed_queries(&db, page_idx, seed);
-    if user_seeds.is_empty() {
-        return Ok(Vec::new());
-    }
-    let user_offset = (page_idx % 4) * RECS_PAGE_STEP;
-    let explore_offset = (page_idx / EXPLORE_TOPIC_COUNT as u32) * RECS_PAGE_STEP;
     let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend || c.feed);
     if target_kind == "short" {
         // The Shorts feed asks only sources that have Shorts.
@@ -199,16 +209,22 @@ pub async fn plugin_recommendations(
     if enabled_adapters.is_empty() {
         return Ok(Vec::new());
     }
-    // What the user hid, and videos they watched, stay out, by any of the
-    // links their sources give them.
     let infos: Vec<PluginInfo> = enabled_adapters.iter().map(|s| s.adapter.info()).collect();
-    let hidden =
+    let (watched, hidden) =
         db.0.lock()
-            .map(|conn| Hidden::read(&conn, hidden::LinkKeys::of(&infos)))
+            .map(|conn| {
+                (
+                    watched_videos(&conn, now_ms()),
+                    Hidden::read(&conn, hidden::LinkKeys::of(&infos)),
+                )
+            })
             .unwrap_or_default();
-    if enabled_adapters.iter().any(|a| a.needs_engine) {
-        ensure_engine(&app).await?;
-    }
+    let queries = pick_page_queries(
+        &history_topics(&watched, &hidden),
+        &explore_topics(&current_locale()),
+        page_idx,
+        seed,
+    );
     // Each source is asked for what the feed shows; on Home ("all") a source
     // that can search for Shorts on its own is also asked for them apart.
     let main_want = match target_kind.as_str() {
@@ -216,104 +232,122 @@ pub async fn plugin_recommendations(
         "video" => WantKind::Video,
         _ => WantKind::Any,
     };
-    let explore: Vec<String> = if explore_seed.is_empty() {
-        Vec::new()
-    } else {
-        vec![explore_seed.clone()]
-    };
+    let follow = videos_to_follow(&watched);
+    let mut random = page_random(seed ^ 0x5EED, page_idx as usize);
+    // For each source and each thing wanted of it: where its own feed goes
+    // on (`None`: not to be asked), and what to hand it otherwise.
+    let mut asks: Vec<(usize, WantKind, Option<Option<String>>, RecRequest)> = Vec::new();
+    for (i, (src, info)) in enabled_adapters.iter().zip(&infos).enumerate() {
+        let caps = &info.capabilities;
+        // Two of the six videos most worth following on this source, a
+        // different two from page to page.
+        let mut like = Vec::new();
+        if caps.own_related {
+            let mut mine: Vec<_> = follow
+                .iter()
+                .filter(|w| src.adapter.matches_url(&w.path))
+                .take(6)
+                .collect();
+            while like.len() < 2 && !mine.is_empty() {
+                let w = mine.remove((random() * mine.len() as f64) as usize % mine.len());
+                like.push((w.path.clone(), w.title.clone()));
+            }
+        }
+        let mut wants = vec![(main_want, count)];
+        if main_want == WantKind::Any && src.shorts_search {
+            wants.push((WantKind::Short, 14));
+        }
+        for (want, limit) in wants {
+            let feed = own_feed_ready(caps, &src.cookies)
+                .then(|| {
+                    feed_cursor(&(
+                        seed,
+                        info.id.clone(),
+                        want.as_str().to_string(),
+                        start_offset,
+                    ))
+                })
+                .flatten();
+            let req = RecRequest {
+                queries: if caps.recommend {
+                    queries.clone()
+                } else {
+                    Vec::new()
+                },
+                // Videos like a long one are no Shorts.
+                follow: if want == WantKind::Short {
+                    Vec::new()
+                } else {
+                    like.clone()
+                },
+                limit,
+            };
+            asks.push((i, want, feed, req));
+        }
+    }
+
+    if enabled_adapters.iter().any(|a| a.needs_engine) {
+        ensure_engine(&app).await?;
+    }
 
     tauri::async_runtime::spawn_blocking(move || {
         let bin = ytdlp_path(&app);
-        let mut buckets: Vec<Vec<RemoteVideoItem>> = Vec::new();
-        let results: Vec<Vec<Vec<RemoteVideoItem>>> = std::thread::scope(|s| {
-            let mut handles = Vec::new();
-            for (src, info) in enabled_adapters.iter().zip(&infos) {
-                let adapter = &src.adapter;
-                let caps = &info.capabilities;
-                let mut wants = vec![(main_want, count, 8)];
-                if main_want == WantKind::Any && src.shorts_search {
-                    wants.push((WantKind::Short, 14, 14));
-                }
-                for (want, limit, explore_limit) in wants {
-                    let feed = own_feed_ready(caps, &src.cookies)
-                        .then(|| {
-                            feed_cursor(&(
-                                seed,
-                                info.id.clone(),
-                                want.as_str().to_string(),
-                                start_offset,
-                            ))
-                        })
-                        .flatten();
-                    let ctx = PluginContext {
-                        app: &app,
-                        ytdlp_bin: bin.clone(),
-                        cookies_browser: src.cookies.clone(),
-                        extra_args: Vec::new(),
-                        want,
-                        locale: current_locale(),
-                    };
-                    let (user_seeds, explore) = (&user_seeds, &explore);
-                    handles.push(s.spawn(move || {
-                        let mut found: Vec<Vec<RemoteVideoItem>> = Vec::new();
+        let buckets: Vec<Vec<RemoteVideoItem>> = std::thread::scope(|s| {
+            let handles: Vec<_> = asks
+                .iter()
+                .map(|(i, want, feed, req)| {
+                    let src = &enabled_adapters[*i];
+                    let id = &infos[*i].id;
+                    let bin = bin.clone();
+                    let app = &app;
+                    s.spawn(move || {
+                        let ctx = PluginContext {
+                            app,
+                            ytdlp_bin: bin,
+                            cookies_browser: src.cookies.clone(),
+                            extra_args: Vec::new(),
+                            want: *want,
+                            locale: current_locale(),
+                        };
+                        let mut items = Vec::new();
                         if let Some(cursor) = feed {
-                            let page = adapter
-                                .feed(&ctx, limit, cursor.as_deref())
+                            let page = src
+                                .adapter
+                                .feed(&ctx, req.limit, cursor.as_deref())
                                 .unwrap_or_default();
                             if let Some(next) = page.cursor {
                                 keep_feed_cursor(
                                     (
                                         seed,
-                                        info.id.clone(),
+                                        id.clone(),
                                         want.as_str().to_string(),
                                         start_offset + RECS_PAGE_STEP,
                                     ),
                                     next,
                                 );
                             }
-                            found.push(page.items);
+                            items = tagged(page.items, RecOrigin::Feed);
                         }
                         // No feed of its own, or not now: the app's picks.
-                        if found.iter().all(Vec::is_empty) && caps.recommend {
-                            found = std::thread::scope(|s| {
-                                let jobs = [
-                                    (&user_seeds[..], limit, user_offset),
-                                    (&explore[..], explore_limit, explore_offset),
-                                ];
-                                let handles: Vec<_> = jobs
-                                    .into_iter()
-                                    .filter(|j| !j.0.is_empty())
-                                    .map(|(seeds, n, off)| {
-                                        let ctx = &ctx;
-                                        s.spawn(move || {
-                                            adapter
-                                                .recommend(ctx, seeds, n, off)
-                                                .unwrap_or_default()
-                                        })
-                                    })
-                                    .collect();
-                                handles.into_iter().filter_map(|h| h.join().ok()).collect()
-                            });
+                        if items.is_empty() && (!req.queries.is_empty() || !req.follow.is_empty()) {
+                            items = src.adapter.recommend(&ctx, req).unwrap_or_default();
                         }
                         // What was asked apart for Shorts brings only Shorts:
                         // a long video it finds is not what this source's own
                         // feed chose for the rest of the page.
-                        if want == WantKind::Short {
-                            for items in &mut found {
-                                items.retain(|it| it.media_kind == "short");
-                            }
+                        if *want == WantKind::Short {
+                            items.retain(|it| it.media_kind == "short");
                         }
-                        found
-                    }));
-                }
-            }
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+                        items
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().ok())
+                .filter(|items| !items.is_empty())
+                .collect()
         });
-        for items in results.into_iter().flatten() {
-            if !items.is_empty() {
-                buckets.push(items);
-            }
-        }
         let fresh: Vec<RemoteVideoItem> = interleave_buckets(buckets, (count as usize + 24) * 3)
             .into_iter()
             .filter(|item| !hidden.leaves_out(item))
@@ -331,7 +365,7 @@ pub async fn plugin_recommendations(
                 .take(count as usize)
                 .collect(),
             _ => {
-                // Guarantee a balanced 1:1 block ratio (1 block of ~3 video rows + >=1 full Shorts shelf)
+                // A block of about three rows of videos and a full Shorts shelf.
                 let mut vids = Vec::with_capacity(count as usize);
                 let mut shorts = Vec::with_capacity(14);
                 for item in merged {
@@ -351,6 +385,44 @@ pub async fn plugin_recommendations(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// What a source recommends when it does not choose itself: a search for
+/// each query, and its related videos for each video to follow, all at once.
+pub fn default_recommend<P: SourcePlugin + ?Sized>(
+    plugin: &P,
+    ctx: &PluginContext<'_>,
+    req: &RecRequest,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    // More than the page needs, so that ranking has a choice.
+    let per_query = (req.limit * 2 / 3).max(4);
+    let parts: Vec<Vec<RemoteVideoItem>> = std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for q in &req.queries {
+            handles.push(s.spawn(move || {
+                let origin = if q.explore {
+                    RecOrigin::Explore(q.text.clone())
+                } else {
+                    RecOrigin::Topic(q.text.clone())
+                };
+                let found = plugin
+                    .search(ctx, &q.text, per_query, q.offset)
+                    .unwrap_or_default();
+                tagged(found, origin)
+            }));
+        }
+        for (url, title) in &req.follow {
+            handles.push(s.spawn(move || {
+                let found = plugin.related(ctx, url, title, 5).unwrap_or_default();
+                tagged(without_page(url, found), RecOrigin::Follow(url.clone()))
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    Ok(parts.concat())
 }
 
 pub(super) fn diversify_items(
@@ -583,6 +655,7 @@ mod tests {
             collection_kind: None,
             item_count: None,
             episode: None,
+            origin: None,
             details: Default::default(),
         };
         let balanced = interleave_buckets(
@@ -613,6 +686,7 @@ mod tests {
             collection_kind: None,
             item_count: None,
             episode: None,
+            origin: None,
             details: Default::default(),
         };
         let input = vec![
@@ -689,6 +763,7 @@ mod tests {
             collection_kind: ck.map(String::from),
             item_count: None,
             episode: None,
+            origin: None,
             details: Default::default(),
         };
         let mut items = vec![

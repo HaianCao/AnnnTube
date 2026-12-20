@@ -5,7 +5,7 @@
 //!
 //! ```js
 //! async function search(query, { limit, offset }) { return [/* items */]; }
-//! async function recommend(seeds, { limit, offset }) { return [/* items */]; }
+//! async function recommend(seeds, { limit, offset, follow }) { return [/* items */]; }
 //! async function feed({ limit, cursor }) { return { items: [], cursor }; }
 //! async function resolve(url) { return { streamUrl, title, ... }; }
 //! ```
@@ -914,6 +914,7 @@ impl JsSourcePlugin {
                     collection_kind,
                     item_count: it.item_count,
                     episode: it.episode,
+                    origin: None,
                     details: it.details.sanitize(details::SNIPPET_CHARS),
                 }
             })
@@ -1035,22 +1036,37 @@ impl SourcePlugin for JsSourcePlugin {
         self.to_items(out, limit)
     }
 
+    /// `recommend(seeds, { limit, offset, follow, kind, lang, region })`: the
+    /// topics the app picked (`seeds`, the explore one last), where their
+    /// results start, and the videos of this source the user really watched
+    /// (`follow`: `{ url, title }`), for the script to recommend from as it
+    /// sees fit. Without the hook, each topic is searched and the script's
+    /// `related` asked for each video to follow.
     fn recommend(
         &self,
         ctx: &PluginContext<'_>,
-        seed_queries: &[String],
-        limit: u32,
-        offset: u32,
+        req: &super::RecRequest,
     ) -> Result<Vec<RemoteVideoItem>, String> {
-        if !self.exports().recommend {
-            return default_recommend(self, ctx, seed_queries, limit, offset);
+        let ex = self.exports();
+        if !ex.recommend {
+            if !ex.search && !ex.related {
+                return Ok(Vec::new());
+            }
+            return super::default_recommend(self, ctx, req);
         }
+        let seeds: Vec<&str> = req.queries.iter().map(|q| q.text.as_str()).collect();
+        let offset = req.queries.first().map_or(0, |q| q.offset);
+        let follow: Vec<serde_json::Value> = req
+            .follow
+            .iter()
+            .map(|(url, title)| serde_json::json!({ "url": url, "title": title }))
+            .collect();
         let out = self.script.call(
             "recommend",
-            serde_json::json!([seed_queries, { "limit": limit, "offset": offset, "kind": ctx.want.as_str(), "lang": ctx.locale.lang, "region": ctx.locale.region }]),
+            serde_json::json!([seeds, { "limit": req.limit, "offset": offset, "follow": follow, "kind": ctx.want.as_str(), "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
         )?;
-        self.to_items(out, limit)
+        self.to_items(out, req.limit)
     }
 
     fn related(
@@ -1209,31 +1225,6 @@ impl SourcePlugin for JsSourcePlugin {
             stream_session: None,
         })
     }
-}
-
-/// Same as the trait's default `recommend`: one search per seed, in parallel.
-fn default_recommend(
-    plugin: &JsSourcePlugin,
-    ctx: &PluginContext<'_>,
-    seed_queries: &[String],
-    limit: u32,
-    offset: u32,
-) -> Result<Vec<RemoteVideoItem>, String> {
-    if seed_queries.is_empty() || !plugin.exports().search {
-        return Ok(Vec::new());
-    }
-    let per_seed = (limit / seed_queries.len().max(1) as u32).max(3);
-    let parts: Vec<Vec<RemoteVideoItem>> = std::thread::scope(|s| {
-        let handles: Vec<_> = seed_queries
-            .iter()
-            .map(|q| s.spawn(move || plugin.search(ctx, q, per_seed, offset).unwrap_or_default()))
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap_or_default())
-            .collect()
-    });
-    Ok(parts.into_iter().flatten().collect())
 }
 
 /// Checks a downloaded script before it is installed: size, hash and that it

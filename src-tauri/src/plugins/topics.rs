@@ -96,14 +96,9 @@ pub(super) fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
 /// How far the interface moves `offset` for each page of the feed it loads.
 pub(super) const RECS_PAGE_STEP: u32 = 6;
 
-/// The queries one page of the feed is built from: up to two topics of the
-/// user's own and one explore topic. See `pick_seed_queries`.
-///
-/// The user's topics come from what they watched, weighed by how much of it,
-/// how lately and how often (`watch_score`), and from the newest videos in
-/// their library. So someone who has only ever played their own files, or
-/// not even that yet, still gets a feed about what they keep.
-pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec<String>, String) {
+/// The queries for one page of the feed (see `pick_page_queries`), read from
+/// the database.
+pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> Vec<RecQuery> {
     let (watched, hidden) =
         db.0.lock()
             .ok()
@@ -114,13 +109,35 @@ pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec
                 )
             })
             .unwrap_or_default();
-    let topics = explore_topics(&current_locale());
-    pick_seed_queries(&history_topics(&watched, &hidden), &topics, page_idx, seed)
+    pick_page_queries(
+        &history_topics(&watched, &hidden),
+        &explore_topics(&current_locale()),
+        page_idx,
+        seed,
+    )
 }
+
+/// The videos to ask a source for more like (`SourcePlugin::related`): those
+/// the user really watched lately, the most telling first, at most 8.
+pub(super) fn videos_to_follow(watched: &[Watched]) -> Vec<&Watched> {
+    let mut follow: Vec<&Watched> = watched
+        .iter()
+        .filter(|w| w.score >= FOLLOW_SCORE && w.path.contains("://"))
+        .collect();
+    follow.sort_by(|a, b| b.score.total_cmp(&a.score));
+    follow.truncate(8);
+    follow
+}
+
+/// What a watch must count for to be followed: about a third of a video
+/// watched this week, or one watched to the end a week ago.
+const FOLLOW_SCORE: f64 = 0.3;
 
 /// A video the user watched, or a file new in their library, with how much
 /// it says about what they like.
 pub(super) struct Watched {
+    /// The link or file it was watched at.
+    pub(super) path: String,
     pub(super) title: String,
     pub(super) uploader: Option<String>,
     pub(super) score: f64,
@@ -203,8 +220,9 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
             .and_then(|d| serde_json::from_str::<serde_json::Value>(&d).ok())
             .and_then(|v| v.get("uploader")?.as_str().map(|u| u.trim().to_string()))
             .filter(|u| !u.is_empty());
-        seen.insert(path);
+        seen.insert(path.clone());
         out.push(Watched {
+            path,
             title,
             uploader,
             score: watch_score(fraction, now - at, plays, later),
@@ -223,6 +241,7 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
         }
         if let Some(title) = local_video_title(&path) {
             out.push(Watched {
+                path,
                 title,
                 uploader: None,
                 score: NEW_FILE_SCORE
@@ -437,28 +456,42 @@ pub(super) fn page_random(seed: u32, page_idx: usize) -> impl FnMut() -> f64 {
 /// without the lighter ones never coming up: each weighs its square root.
 /// Each page and seed draws its own, the same every time. With no history
 /// every query is an explore topic, from an order that each seed (each
-/// Refresh) shuffles anew.
-pub(super) fn pick_seed_queries(
+/// Refresh) shuffles anew, and scrolling goes through all of them.
+pub(super) fn pick_page_queries(
     history: &[(String, f64)],
     topics: &[&str; EXPLORE_TOPIC_COUNT],
     page_idx: u32,
     seed: u32,
-) -> (Vec<String>, String) {
-    let page_idx = page_idx as usize;
+) -> Vec<RecQuery> {
+    let page = page_idx as usize;
+    let explore = |text: &str, offset: u32| RecQuery {
+        text: text.to_string(),
+        offset,
+        explore: true,
+    };
     if history.is_empty() {
         let mut order: Vec<&str> = topics.to_vec();
         seeded_shuffle(&mut order, seed);
-        // 3 and 16 share no factor, so these steps reach every topic.
-        let at = |i: usize| order[(page_idx * 3 + i) % order.len()].to_string();
-        return (vec![at(0), at(1)], at(2));
+        // 3 and 16 share no factor, so these steps reach every topic; a
+        // topic come round again goes on to its next page.
+        return (0..3)
+            .map(|i| {
+                let k = page * 3 + i;
+                explore(
+                    order[k % order.len()],
+                    (k / order.len()) as u32 * RECS_PAGE_STEP,
+                )
+            })
+            .collect();
     }
-    let mut random = page_random(seed, page_idx);
+    let mut random = page_random(seed, page);
     let mut pool: Vec<(&str, f64)> = history
         .iter()
         .map(|(q, w)| (q.as_str(), w.max(0.0).sqrt()))
         .collect();
-    let mut picked: Vec<String> = Vec::new();
-    while picked.len() < 2 && !pool.is_empty() {
+    let user_offset = (page_idx % 4) * RECS_PAGE_STEP;
+    let mut out: Vec<RecQuery> = Vec::new();
+    while out.len() < 2 && !pool.is_empty() {
         let total: f64 = pool.iter().map(|(_, w)| w).sum();
         let mut at = random() * total;
         let mut i = 0;
@@ -466,14 +499,38 @@ pub(super) fn pick_seed_queries(
             at -= pool[i].1;
             i += 1;
         }
-        picked.push(pool.remove(i).0.to_string());
+        out.push(RecQuery {
+            text: pool.remove(i).0.to_string(),
+            offset: user_offset,
+            explore: false,
+        });
     }
-    (picked, topics[page_idx % topics.len()].to_string())
+    out.push(explore(
+        topics[page % topics.len()],
+        (page / topics.len()) as u32 * RECS_PAGE_STEP,
+    ));
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One page's queries: the user's own, and the explore topics.
+    fn picks(
+        history: &[(String, f64)],
+        topics: &[&str; EXPLORE_TOPIC_COUNT],
+        page: u32,
+        seed: u32,
+    ) -> (Vec<String>, Vec<String>) {
+        let qs = pick_page_queries(history, topics, page, seed);
+        let (explore, own): (Vec<_>, Vec<_>) = qs.into_iter().partition(|q| q.explore);
+        (
+            own.into_iter().map(|q| q.text).collect(),
+            explore.into_iter().map(|q| q.text).collect(),
+        )
+    }
+
     #[test]
     fn a_new_user_gets_explore_topics_in_their_language() {
         let at = |lang: &str, region: &str| {
@@ -502,26 +559,27 @@ mod tests {
         );
         let topics = &at("vi", "VN");
 
-        // No history: every page still has three different queries.
-        let (own, explore) = pick_seed_queries(&[], topics, 0, 42);
-        assert_eq!(own.len(), 2);
-        assert!(!explore.is_empty());
-        assert!(own[0] != own[1] && !own.contains(&explore));
+        // No history: every page still has three different queries, all
+        // explore topics.
+        let (own, explore) = picks(&[], topics, 0, 42);
+        assert!(own.is_empty());
+        assert_eq!(explore.len(), 3);
+        assert!(explore[0] != explore[1] && explore[1] != explore[2] && explore[0] != explore[2]);
 
-        // Scrolling goes through every topic before one comes back.
+        // Scrolling goes through every topic before one comes back, and then
+        // goes on to its next page of results.
         let mut seen = std::collections::HashSet::new();
         for page in 0..6 {
-            let (own, explore) = pick_seed_queries(&[], topics, page, 42);
-            seen.extend(own);
-            seen.insert(explore);
+            let qs = pick_page_queries(&[], topics, page, 42);
+            for q in qs {
+                let again = !seen.insert(q.text.clone());
+                assert_eq!(q.offset, if again { RECS_PAGE_STEP } else { 0 }, "{q:?}");
+            }
         }
         assert_eq!(seen.len(), EXPLORE_TOPIC_COUNT);
 
         // Another seed (Refresh) starts from other topics.
-        assert_ne!(
-            pick_seed_queries(&[], topics, 0, 42),
-            pick_seed_queries(&[], topics, 0, 43)
-        );
+        assert_ne!(picks(&[], topics, 0, 42), picks(&[], topics, 0, 43));
     }
 
     #[test]
@@ -580,6 +638,7 @@ mod tests {
 
     fn watched(title: &str, uploader: Option<&str>, score: f64) -> Watched {
         Watched {
+            path: format!("https://s/v/{title}"),
             title: title.into(),
             uploader: uploader.map(str::to_string),
             score,
@@ -667,6 +726,26 @@ mod tests {
     }
 
     #[test]
+    fn videos_really_watched_are_followed_the_most_telling_first() {
+        let mut history = vec![
+            watched("Opened and closed", None, 0.05),
+            watched("Watched last week", None, 0.5),
+            watched("Watched today", None, 1.0),
+        ];
+        history.push(Watched {
+            path: "D:/Videos/clip.mp4".into(),
+            title: "A file".into(),
+            uploader: None,
+            score: 1.0,
+        });
+        let follow: Vec<&str> = videos_to_follow(&history)
+            .iter()
+            .map(|w| w.title.as_str())
+            .collect();
+        assert_eq!(follow, ["Watched today", "Watched last week"]);
+    }
+
+    #[test]
     fn heavier_topics_come_up_more_often() {
         let history = vec![
             ("heavy".to_string(), 9.0),
@@ -674,13 +753,15 @@ mod tests {
             ("rare".to_string(), 0.01),
         ];
         let mut first = std::collections::HashMap::new();
+        let mut rare_at_all = 0;
         for page in 0..400 {
-            let (own, explore) = pick_seed_queries(&history, &EXPLORE_TOPICS_EN, page, 7);
+            let (own, explore) = picks(&history, &EXPLORE_TOPICS_EN, page, 7);
+            rare_at_all += own.iter().filter(|q| *q == "rare").count();
             assert_eq!(own.len(), 2);
             assert_ne!(own[0], own[1]);
             assert_eq!(
                 explore,
-                EXPLORE_TOPICS_EN[page as usize % EXPLORE_TOPIC_COUNT]
+                [EXPLORE_TOPICS_EN[page as usize % EXPLORE_TOPIC_COUNT]]
             );
             *first.entry(own[0].clone()).or_insert(0) += 1;
         }
@@ -688,21 +769,16 @@ mod tests {
             first["heavy"] > first["light"]
                 && first["light"] > first.get("rare").copied().unwrap_or(0)
         );
-        assert!(
-            first.get("rare").copied().unwrap_or(0) > 0,
-            "a light topic still comes up"
-        );
+        assert!(rare_at_all > 0, "a light topic still comes up");
         // The same page asks the same again; another seed asks something else.
         assert_eq!(
-            pick_seed_queries(&history, &EXPLORE_TOPICS_EN, 3, 7),
-            pick_seed_queries(&history, &EXPLORE_TOPICS_EN, 3, 7)
+            picks(&history, &EXPLORE_TOPICS_EN, 3, 7),
+            picks(&history, &EXPLORE_TOPICS_EN, 3, 7)
         );
-        assert!(
-            (0..20).any(|p| pick_seed_queries(&history, &EXPLORE_TOPICS_EN, p, 7)
-                != pick_seed_queries(&history, &EXPLORE_TOPICS_EN, p, 8))
-        );
+        assert!((0..20).any(|p| picks(&history, &EXPLORE_TOPICS_EN, p, 7)
+            != picks(&history, &EXPLORE_TOPICS_EN, p, 8)));
         // One topic: one query of the user's own.
-        let (own, _) = pick_seed_queries(&history[..1], &EXPLORE_TOPICS_EN, 0, 1);
+        let (own, _) = picks(&history[..1], &EXPLORE_TOPICS_EN, 0, 1);
         assert_eq!(own, ["heavy"]);
     }
 

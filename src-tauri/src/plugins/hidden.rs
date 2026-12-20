@@ -246,6 +246,7 @@ mod tests {
             collection_kind: None,
             item_count: None,
             episode: None,
+            origin: None,
             details: Default::default(),
         };
         let out = |url: &str, uploader: &str, source: &str| {
