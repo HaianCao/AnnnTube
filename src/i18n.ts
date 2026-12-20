@@ -391,6 +391,7 @@ const VI = {
   "lib.sourceLocal": "Trong máy",
 
   // Cards, Banners & Global App UI
+  "err.rec.badHide": "Không ẩn được mục này khỏi gợi ý",
   "card.watch": "Xem",
   "card.opening": "Đang mở...",
   "card.save": "Lưu",
@@ -892,6 +893,7 @@ const EN: Record<I18nKey, string> = {
   "lib.sourceAll": "All sources",
   "lib.sourceLocal": "On this device",
 
+  "err.rec.badHide": "This item could not be hidden from recommendations",
   "card.watch": "Watch",
   "card.opening": "Opening...",
   "card.save": "Save",

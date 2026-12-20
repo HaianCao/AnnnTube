@@ -122,12 +122,21 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         })?;
     }
     if version < 3 {
-        // How many times each video was watched, and whether it was watched
-        // as a Short.
+        // How many times each video was watched, whether it was watched as a
+        // Short, and what the user asked recommendations to leave out: a
+        // video by its link, or a channel by its lowercase name within a source.
         conn.execute_batch(
             "BEGIN;
              ALTER TABLE history ADD COLUMN plays INTEGER NOT NULL DEFAULT 1;
              ALTER TABLE history ADD COLUMN short INTEGER NOT NULL DEFAULT 0;
+             CREATE TABLE IF NOT EXISTS rec_hidden (
+                kind TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                value TEXT NOT NULL,
+                label TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (kind, source_id, value)
+             );
              PRAGMA user_version = 3;
              COMMIT;",
         )
@@ -455,7 +464,14 @@ pub fn set_setting(
 pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), String> {
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
-        for t in ["progress", "history", "jobs", "media_meta", "probe_cache"] {
+        for t in [
+            "progress",
+            "history",
+            "jobs",
+            "media_meta",
+            "probe_cache",
+            "rec_hidden",
+        ] {
             let _ = conn.execute(&format!("DELETE FROM {t}"), []);
         }
     }
@@ -670,6 +686,7 @@ mod tests {
             "migrating keeps every row"
         );
         assert_eq!(count("SELECT SUM(plays) FROM history"), 2);
+        assert_eq!(count("SELECT COUNT(*) FROM rec_hidden"), 0);
         assert_eq!(
             count("SELECT COUNT(*) FROM media_meta WHERE description='d' AND media_kind IS NULL"),
             1

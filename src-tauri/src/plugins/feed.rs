@@ -149,6 +149,11 @@ pub async fn plugin_recommendations(
     let seed = seed.unwrap_or(0);
     let page_idx = start_offset / 6 + seed % 997;
     let (user_seeds, explore_seed) = build_seed_queries(&db, page_idx, seed);
+    // What the user hid, and videos they watched, stay out.
+    let hidden =
+        db.0.lock()
+            .map(|conn| Hidden::read(&conn))
+            .unwrap_or_default();
     if user_seeds.is_empty() {
         return Ok(Vec::new());
     }
@@ -215,7 +220,11 @@ pub async fn plugin_recommendations(
                 buckets.push(items);
             }
         }
-        let merged = diversify_items(interleave_buckets(buckets, (count as usize + 24) * 3), 2);
+        let fresh: Vec<RemoteVideoItem> = interleave_buckets(buckets, (count as usize + 24) * 3)
+            .into_iter()
+            .filter(|item| !hidden.leaves_out(item))
+            .collect();
+        let merged = diversify_items(fresh, 2);
         let filtered: Vec<RemoteVideoItem> = match target_kind.as_str() {
             "short" => merged
                 .into_iter()
@@ -334,16 +343,7 @@ pub fn related_query(title: &str) -> String {
 
 /// Same page, whatever the scheme, `www.` or a trailing slash.
 pub(super) fn same_link(a: &str, b: &str) -> bool {
-    let norm = |u: &str| {
-        u.trim()
-            .to_lowercase()
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .trim_start_matches("www.")
-            .trim_end_matches('/')
-            .to_string()
-    };
-    norm(a) == norm(b)
+    link_key(a) == link_key(b)
 }
 
 /// Related videos for sources without their own list: a search for the title.

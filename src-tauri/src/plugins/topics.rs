@@ -101,13 +101,13 @@ pub(super) fn seeded_shuffle<T>(items: &mut [T], seed: u32) {
 /// their library. So someone who has only ever played their own files, or
 /// not even that yet, still gets a feed about what they keep.
 pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec<String>, String) {
-    let watched =
+    let (watched, hidden) =
         db.0.lock()
             .ok()
-            .map(|conn| watched_videos(&conn, now_ms()))
+            .map(|conn| (watched_videos(&conn, now_ms()), hidden::Hidden::read(&conn)))
             .unwrap_or_default();
     let topics = explore_topics(&current_locale());
-    pick_seed_queries(&history_topics(&watched), &topics, page_idx, seed)
+    pick_seed_queries(&history_topics(&watched, &hidden), &topics, page_idx, seed)
 }
 
 /// A video the user watched, or a file new in their library, with how much
@@ -277,6 +277,10 @@ pub(super) fn local_video_title(path: &str) -> Option<String> {
     (words.len() >= 2).then(|| words.join(" "))
 }
 
+/// Each video the user said they do not want weighs this much against the
+/// topics its title shares, about a recent video watched to the end.
+const HIDDEN_WEIGHT: f64 = 1.0;
+
 /// The user's topics, the heaviest first, with their weight:
 /// - phrases that several videos they watched share, the longest shared
 ///   phrase rather than its pieces;
@@ -285,8 +289,10 @@ pub(super) fn local_video_title(path: &str) -> Option<String> {
 ///
 /// A video counts once however many times it is in the history. Single words
 /// are no topic: in Vietnamese a word is one syllable and says little alone.
-/// Topics do not share words, so one interest does not take every place.
-pub(super) fn history_topics(watched: &[Watched]) -> Vec<(String, f64)> {
+/// The titles of hidden videos weigh against the phrases they share, and a
+/// hidden channel is never a topic. Topics do not share words, so one
+/// interest does not take every place.
+pub(super) fn history_topics(watched: &[Watched], hidden: &hidden::Hidden) -> Vec<(String, f64)> {
     use std::collections::{HashMap, HashSet};
     #[derive(Default)]
     struct Tally {
@@ -326,6 +332,15 @@ pub(super) fn history_topics(watched: &[Watched]) -> Vec<(String, f64)> {
             entry.1.videos += 1;
         }
     }
+    let mut hidden_words: HashSet<String> = HashSet::new();
+    for title in &hidden.titles {
+        for key in title_phrases(title) {
+            if let Some(t) = phrases.get_mut(&key) {
+                t.weight -= HIDDEN_WEIGHT;
+            }
+        }
+        hidden_words.extend(topic_words(title));
+    }
 
     // (query, weight, its words, whether it is a channel)
     let mut found: Vec<(String, f64, Vec<String>, bool)> = Vec::new();
@@ -338,8 +353,8 @@ pub(super) fn history_topics(watched: &[Watched]) -> Vec<(String, f64)> {
         let factor = 1.0 + 0.1 * (words.len().saturating_sub(2)) as f64;
         found.push((key.clone(), t.weight * factor, words, false));
     }
-    for (name, t) in channels.values() {
-        if t.videos >= 2 {
+    for (key, (name, t)) in &channels {
+        if t.videos >= 2 && !hidden.channel_names.contains(key) {
             found.push((name.clone(), t.weight * 0.8, topic_words(name), true));
         }
     }
@@ -348,7 +363,12 @@ pub(super) fn history_topics(watched: &[Watched]) -> Vec<(String, f64)> {
             continue;
         };
         let words = topic_words(&lead);
-        found.push((lead, score * 0.5, words, false));
+        let against = if words.iter().any(|w| hidden_words.contains(w)) {
+            HIDDEN_WEIGHT
+        } else {
+            0.0
+        };
+        found.push((lead, score * 0.5 - against, words, false));
     }
     found.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
@@ -557,12 +577,20 @@ mod tests {
             watched("Alan Walker - Faded (Official MV)", None, 0.4),
             watched("#1 (Official)", None, 1.0),
         ];
-        let topics = history_topics(&history);
+        let topics = history_topics(&history, &hidden::Hidden::default());
         let queries: Vec<&str> = topics.iter().map(|(q, _)| q.as_str()).collect();
         // The shared phrase first, then the channel both came from; a video
         // alone gives its first part, and a title of labels gives nothing.
         assert_eq!(queries, ["lofi hip hop", "Lofi Girl", "alan walker"]);
         assert!(topics.windows(2).all(|w| w[0].1 >= w[1].1));
+
+        // Hiding a video weighs against the words it shares.
+        let mut hidden = hidden::Hidden::default();
+        hidden.titles.push("Alan Walker - Alone".into());
+        hidden.channel_names.insert("lofi girl".into());
+        let topics = history_topics(&history, &hidden);
+        let queries: Vec<&str> = topics.iter().map(|(q, _)| q.as_str()).collect();
+        assert_eq!(queries, ["lofi hip hop"]);
     }
 
     #[test]
@@ -597,7 +625,7 @@ mod tests {
             watched("Top 15 Bản EDM Triệu View Hay Nhất", None, 0.1),
             watched("Nhạc Trẻ Triệu View 2025", None, 0.1),
         ];
-        let topics = history_topics(&history);
+        let topics = history_topics(&history, &hidden::Hidden::default());
         let queries: Vec<&str> = topics.iter().map(|(q, _)| q.as_str()).collect();
         assert_eq!(queries[..2], ["nguyễn vĩ", "thời thế thế thời"]);
         assert!(
