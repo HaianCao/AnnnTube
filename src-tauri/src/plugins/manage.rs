@@ -271,7 +271,33 @@ pub fn auto_update_key(id: &str) -> String {
     format!("plugin.{id}.auto_update")
 }
 
-/// Which installed extensions to update from the registry: newer, made for
+/// Whether the registry's manifest of an extension has something the
+/// installed one lacks at the same version: a field an older app did not know
+/// and so left out when it saved it. Both are read by this app, so a field it
+/// does not know itself is left out of both and never asks for an update.
+fn lacks_fields(installed: &registry::PluginManifest, catalog: &registry::PluginManifest) -> bool {
+    fn lacks(have: &serde_json::Value, want: &serde_json::Value) -> bool {
+        match (have, want) {
+            (serde_json::Value::Object(h), serde_json::Value::Object(w)) => {
+                w.iter().any(|(k, v)| match h.get(k) {
+                    None => !v.is_null(),
+                    Some(hv) => lacks(hv, v),
+                })
+            }
+            _ => false,
+        }
+    }
+    match (
+        serde_json::to_value(installed),
+        serde_json::to_value(catalog),
+    ) {
+        (Ok(have), Ok(want)) => lacks(&have, &want),
+        _ => false,
+    }
+}
+
+/// Which installed extensions to update from the registry: newer (or the same
+/// version with fields the installed one lacks, see `lacks_fields`), made for
 /// this app version and device, not reaching further than the installed
 /// version (`registry::widens_access`), and not opted out of automatic updates.
 pub(super) fn pick_auto_updates(
@@ -285,7 +311,8 @@ pub(super) fn pick_auto_updates(
         .filter(|m| {
             installed.iter().any(|i| {
                 i.id == m.id
-                    && is_newer_version(&i.version, &m.version)
+                    && (is_newer_version(&i.version, &m.version)
+                        || (i.version == m.version && lacks_fields(i, m)))
                     && !registry::widens_access(i, m)
             }) && m.supports_current_platform()
                 && !is_newer_version(app_version, &m.min_app_version)
@@ -410,6 +437,46 @@ mod tests {
         let picked = pick_auto_updates(&installed, catalog, "0.1.0", |id| id != "bb");
         let ids: Vec<&str> = picked.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(ids, vec!["aa"]);
+    }
+
+    #[test]
+    fn a_manifest_an_older_app_saved_without_new_fields_is_installed_again() {
+        let m = |extra: serde_json::Value| -> registry::PluginManifest {
+            let mut v = serde_json::json!({
+                "id": "src", "name": "src", "version": "1.0.0", "author": "me",
+                "description": "x", "domains": ["example.com"], "kind": "source",
+                "search_prefix": "ytsearch", "ytdlp": { "feed_needs_login": false },
+            });
+            if let (Some(o), serde_json::Value::Object(e)) = (v.as_object_mut(), extra) {
+                o.extend(e);
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let full = m(serde_json::json!({
+            "canonical_url_rules": [{ "pattern": "^https://ex\\.am/(\\w+)", "replace": "https://example.com/v/$1" }],
+            "ytdlp": { "feed_url": ":ytrec", "feed_needs_login": true },
+        }));
+        let stripped = m(serde_json::json!({}));
+        assert!(lacks_fields(&stripped, &full));
+        assert!(!lacks_fields(&full, &full));
+        assert!(
+            !lacks_fields(&full, &stripped),
+            "an older registry is no reason"
+        );
+        let picked = pick_auto_updates(
+            std::slice::from_ref(&stripped),
+            vec![full.clone()],
+            "0.1.0",
+            |_| true,
+        );
+        assert_eq!(picked.len(), 1);
+        assert!(pick_auto_updates(
+            std::slice::from_ref(&full),
+            vec![full.clone()],
+            "0.1.0",
+            |_| true
+        )
+        .is_empty());
     }
 
     #[test]
