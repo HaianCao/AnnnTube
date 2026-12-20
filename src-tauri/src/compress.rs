@@ -1136,9 +1136,11 @@ mod tests {
     fn progress_lines_reach_the_callback_and_finish() {
         let mut child = silent_child(5, true);
         let mut seen = Vec::new();
+        // Generous: a cold PowerShell on a busy CI runner can take several
+        // seconds before its first line, which is not what is tested here.
         let out = pump_progress(
             &mut child,
-            Duration::from_secs(10),
+            Duration::from_secs(60),
             &|| false,
             &|| false,
             |l| seen.extend(l.strip_prefix("out_time=").and_then(parse_time_to_secs)),
