@@ -58,7 +58,7 @@
 
 ## Cài đặt (Windows)
 
-1. Tải trình cài đặt **`AnnnTube_0.1.0_x64-setup.exe`** tại mục **Releases**.
+1. Tải trình cài đặt **`AnnnTube_0.2.0_x64-setup.exe`** tại mục **Releases**.
 2. Chạy file cài đặt (đã tích hợp sẵn `ffmpeg` và `ffprobe`, không cần cài thêm công cụ ngoài).
 
 ---
