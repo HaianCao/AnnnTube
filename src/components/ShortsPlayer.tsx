@@ -158,7 +158,7 @@ export function ShortsPlayer({
       setLoading(false);
       setErr("");
       setPaused(false);
-      void addHistory(current.key).catch(() => undefined);
+      void addHistory(current.key, true).catch(() => undefined);
     } else {
       setLoading(true);
       setErr("");
@@ -170,7 +170,7 @@ export function ShortsPlayer({
           if (!alive) return;
           setSrc(res.src);
           setAudioSrc(res.audioSrc);
-          void addHistory(current.key).catch(() => undefined);
+          void addHistory(current.key, true).catch(() => undefined);
         })
         .catch((e) => {
           if (alive) setErr(String(e));

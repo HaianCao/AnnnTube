@@ -70,7 +70,7 @@ pub fn init_db_at(path: &PathBuf) -> Result<Connection, String> {
 }
 
 /// The schema version this build writes, kept in SQLite's `user_version`.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 /// Brings an older database up to `SCHEMA_VERSION`, one step at a time, each
 /// step in a transaction with the version it reaches. A database from a newer
@@ -114,6 +114,21 @@ fn migrate(conn: &Connection) -> Result<(), String> {
              CREATE INDEX IF NOT EXISTS media_meta_updated ON media_meta(updated_at);
              CREATE INDEX IF NOT EXISTS probe_cache_modified ON probe_cache(modified);
              PRAGMA user_version = 2;
+             COMMIT;",
+        )
+        .map_err(|e| {
+            let _ = conn.execute_batch("ROLLBACK;");
+            err!("db.upgrade", e = e)
+        })?;
+    }
+    if version < 3 {
+        // How many times each video was watched, and whether it was watched
+        // as a Short.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE history ADD COLUMN plays INTEGER NOT NULL DEFAULT 1;
+             ALTER TABLE history ADD COLUMN short INTEGER NOT NULL DEFAULT 0;
+             PRAGMA user_version = 3;
              COMMIT;",
         )
         .map_err(|e| {
@@ -226,19 +241,31 @@ pub fn mark_watched(path: String, dur: f64, db: State<'_, DbState>) -> Result<()
 }
 
 #[tauri::command]
-pub fn add_history(path: String, db: State<'_, DbState>) -> Result<(), String> {
+pub fn add_history(
+    path: String,
+    short: Option<bool>,
+    db: State<'_, DbState>,
+) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    record_watch(&conn, &path, now_ms())
+    record_watch(&conn, &path, now_ms(), short.unwrap_or(false))
 }
 
-/// One row a video, at its last watch: only that is ever read, so the
-/// history grows with the videos watched, not with every time one is.
+/// One row a video, at its last watch, with how many times it was watched:
+/// the history grows with the videos watched, not with every time one is.
 /// Past `HISTORY_LIMIT` videos the ones watched longest ago are dropped.
-fn record_watch(conn: &Connection, path: &str, at: i64) -> Result<(), String> {
+/// `short`: watched in the Shorts player; a video once watched so stays a Short.
+pub(crate) fn record_watch(
+    conn: &Connection,
+    path: &str,
+    at: i64,
+    short: bool,
+) -> Result<(), String> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     tx.execute(
-        "INSERT INTO history(path,watched_at) VALUES(?1,?2)",
-        params![path, at],
+        "INSERT INTO history(path,watched_at,plays,short) \
+         VALUES(?1,?2,1 + (SELECT COALESCE(SUM(plays),0) FROM history WHERE path=?1), \
+         MAX(?3, (SELECT COALESCE(MAX(short),0) FROM history WHERE path=?1)))",
+        params![path, at, short],
     )
     .map_err(|e| e.to_string())?;
     let id = tx.last_insert_rowid();
@@ -642,6 +669,7 @@ mod tests {
             2,
             "migrating keeps every row"
         );
+        assert_eq!(count("SELECT SUM(plays) FROM history"), 2);
         assert_eq!(
             count("SELECT COUNT(*) FROM media_meta WHERE description='d' AND media_kind IS NULL"),
             1
@@ -680,9 +708,9 @@ mod tests {
     #[test]
     fn the_history_keeps_each_video_once_and_is_bounded() {
         let c = init_db_at(&temp_db("history")).unwrap();
-        record_watch(&c, "a.mp4", 1).unwrap();
-        record_watch(&c, "b.mp4", 2).unwrap();
-        record_watch(&c, "a.mp4", 3).unwrap();
+        record_watch(&c, "a.mp4", 1, true).unwrap();
+        record_watch(&c, "b.mp4", 2, false).unwrap();
+        record_watch(&c, "a.mp4", 3, false).unwrap();
         let rows: Vec<(String, i64)> = c
             .prepare("SELECT path, watched_at FROM history ORDER BY watched_at")
             .unwrap()
@@ -691,8 +719,27 @@ mod tests {
             .flatten()
             .collect();
         assert_eq!(rows, vec![("b.mp4".into(), 2), ("a.mp4".into(), 3)]);
+        let plays = |path: &str| -> i64 {
+            c.query_row("SELECT plays FROM history WHERE path=?1", [path], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            (plays("a.mp4"), plays("b.mp4")),
+            (2, 1),
+            "watching again counts"
+        );
+        let short = |path: &str| -> bool {
+            c.query_row("SELECT short FROM history WHERE path=?1", [path], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        assert!(short("a.mp4"), "a Short stays one when watched again");
+        assert!(!short("b.mp4"));
         for i in 0..HISTORY_LIMIT + 5 {
-            record_watch(&c, &format!("v{i}.mp4"), 10 + i).unwrap();
+            record_watch(&c, &format!("v{i}.mp4"), 10 + i, false).unwrap();
         }
         let count: i64 = c
             .query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))

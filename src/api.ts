@@ -48,7 +48,9 @@ export const markWatched = (path: string, dur: number) =>
   invoke("mark_watched", { path, dur });
 export const revealInFolder = (path: string) =>
   invoke("reveal_in_folder", { path });
-export const addHistory = (path: string) => invoke("add_history", { path });
+/** `short`: watched in the Shorts player, so recommendations leave it out once seen. */
+export const addHistory = (path: string, short = false) =>
+  invoke("add_history", { path, short });
 export const listHistory = () => invoke<HistoryEntry[]>("list_history");
 export const upsertMediaMeta = (
   uri: string,
