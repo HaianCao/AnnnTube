@@ -46,41 +46,54 @@ jobs:
       # tauri.<os>.conf.json), so compressing and reading videos needs nothing
       # else installed. The app finds them where each installer puts them
       # (find_tool in src-tauri/src/utils.rs).
-      - name: Download FFmpeg (Windows)
+      #
+      # Each download is pinned to one build and checked against its SHA-256
+      # (the hashes match the .sha256 files each site publishes), so a file
+      # changed at its source fails the build instead of shipping. To move to
+      # a newer FFmpeg, change the links and hashes together.
+      - name: Download FFmpeg (Windows, 9.1 essentials by gyan.dev)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
-          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip" -OutFile ffmpeg.zip
+          $hash = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd") { throw "ffmpeg.zip SHA-256 mismatch: $hash" }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp -Force
           $bin = Get-ChildItem ffmpeg_tmp -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
           $probe = Get-ChildItem ffmpeg_tmp -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
           Copy-Item $bin.FullName src-tauri/binaries/ffmpeg.exe
           Copy-Item $probe.FullName src-tauri/binaries/ffprobe.exe
-      - name: Download FFmpeg (Linux, static x86_64 build)
-        if: matrix.platform == 'ubuntu-latest'
+      - name: Download FFmpeg (Linux x86_64 and macOS universal, 9.1 by martin-riedl.de)
+        if: matrix.platform != 'windows-latest'
         run: |
           set -euo pipefail
-          mkdir -p src-tauri/binaries ffmpeg_tmp
-          curl -fsSL -o ffmpeg.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
-          tar -xf ffmpeg.tar.xz -C ffmpeg_tmp
-          for t in ffmpeg ffprobe; do
-            install -m 755 "$(find ffmpeg_tmp -type f -name "$t" | head -n 1)" "src-tauri/binaries/$t"
-          done
-      - name: Download FFmpeg (macOS, static arm64 + x86_64 made universal)
-        if: matrix.platform == 'macos-latest'
-        run: |
-          set -euo pipefail
+          site=https://ffmpeg.martin-riedl.de/download
+          # One line per file: build path, then SHA-256.
+          if [ "${{ runner.os }}" = macOS ]; then
+            files="macos/arm64/1795207104_9.1/ffmpeg.zip 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
+          macos/arm64/1795207104_9.1/ffprobe.zip 6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd
+          macos/amd64/1795212433_9.1/ffmpeg.zip 35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e
+          macos/amd64/1795212433_9.1/ffprobe.zip 41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad"
+          else
+            files="linux/amd64/1795205506_9.1/ffmpeg.zip 707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e
+          linux/amd64/1795205506_9.1/ffprobe.zip 5e4c53c9c86d6371027efa83d62c2cea00e02ded0234d8cc952d06c9259e4b33"
+          fi
           mkdir -p src-tauri/binaries
+          while read -r path sha; do
+            arch="$(echo "$path" | cut -d/ -f2)"
+            zip="$arch-$(basename "$path")"
+            curl -fsSL -o "$zip" "$site/$path"
+            echo "$sha  $zip" | shasum -a 256 -c -
+            unzip -o -q "$zip" -d "ffmpeg_$arch"
+          done <<< "$files"
           for t in ffmpeg ffprobe; do
-            for arch in arm64 amd64; do
-              curl -fsSL -o "$t-$arch.zip" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/$arch/release/$t.zip"
-              unzip -o -q "$t-$arch.zip" -d "ffmpeg_$arch"
-            done
-            lipo -create \
-              "$(find ffmpeg_arm64 -type f -name "$t" | head -n 1)" \
-              "$(find ffmpeg_amd64 -type f -name "$t" | head -n 1)" \
-              -output "src-tauri/binaries/$t"
+            if [ "${{ runner.os }}" = macOS ]; then
+              lipo -create "ffmpeg_arm64/$t" "ffmpeg_amd64/$t" -output "src-tauri/binaries/$t"
+            else
+              cp "ffmpeg_amd64/$t" "src-tauri/binaries/$t"
+            fi
             chmod 755 "src-tauri/binaries/$t"
           done
 
