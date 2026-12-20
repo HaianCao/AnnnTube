@@ -213,6 +213,17 @@ export interface EngineStatus {
   path: string;
 }
 
+/** A video or channel left out of recommendations (Not interested). */
+export interface HiddenRecommendation {
+  kind: "video" | "channel";
+  source_id: string;
+  /** The video's link, or the channel's lowercase name. */
+  value: string;
+  /** The video's title, or the channel's name as shown. */
+  label: string;
+  created_at: number;
+}
+
 export interface RemoteVideoItem extends MediaDetails {
   id: string;
   plugin_id: string;

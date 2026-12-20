@@ -1,13 +1,14 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { fmtDuration } from "../api";
 import { useI18n } from "../i18n";
 import type { MediaDetails } from "../types";
-import { DownloadIcon, FilmIcon, PlaySolidIcon } from "./Icons";
+import { DownloadIcon, FilmIcon, MoreIcon, PlaySolidIcon } from "./Icons";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 
 interface Props {
   title: string;
   subtitle: string;
+  /** Why it is recommended, shown under the subtitle. */
   thumbnail: string | null;
   duration: number;
   isShort?: boolean;
@@ -18,6 +19,53 @@ interface Props {
   details?: MediaDetails | null;
   onPlay: () => void;
   onDownload?: () => void;
+  /** The card's own menu, opened by its ⋮ button or a right click. */
+  menu?: CardMenuItem[];
+}
+
+export interface CardMenuItem {
+  label: string;
+  icon?: ReactNode;
+  onClick: () => void;
+}
+
+/** A card's menu at x, y; any click elsewhere or Escape closes it. */
+function CardMenu({ x, y, items, onClose }: { x: number; y: number; items: CardMenuItem[]; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("click", onClose);
+    window.addEventListener("contextmenu", onClose);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", onClose);
+      window.removeEventListener("contextmenu", onClose);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+  return (
+    <div
+      className="ctx-menu"
+      role="menu"
+      style={{ left: Math.min(x, window.innerWidth - 260), top: Math.min(y, window.innerHeight - 50 * items.length - 20) }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {items.map((it) => (
+        <button
+          key={it.label}
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            it.onClick();
+          }}
+        >
+          {it.icon}
+          <span>{it.label}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 import { CardTitle } from "./CardTitle";
@@ -35,10 +83,24 @@ export function RemoteCard({
   details,
   onPlay,
   onDownload,
+  menu,
 }: Props) {
   const { t } = useI18n();
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const hasMenu = !!menu && menu.length > 0;
   return (
-    <div className="card">
+    <div
+      className="card"
+      onContextMenu={
+        hasMenu
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenuAt({ x: e.clientX, y: e.clientY });
+            }
+          : undefined
+      }
+    >
       <div
         className={`thumb-wrap${isShort ? " short-thumb" : ""}`}
         onClick={onPlay}
@@ -58,7 +120,23 @@ export function RemoteCard({
           <PlaySolidIcon size={22} />
         </div>
       </div>
-      <div className="card-meta">
+      <div className={hasMenu ? "card-meta has-menu" : "card-meta"}>
+        {hasMenu && (
+          <button
+            className="card-more"
+            title={t("rec.more")}
+            aria-label={t("rec.more")}
+            aria-haspopup="menu"
+            aria-expanded={!!menuAt}
+            onClick={(e) => {
+              e.stopPropagation();
+              const r = e.currentTarget.getBoundingClientRect();
+              setMenuAt(menuAt ? null : { x: r.right - 215, y: r.bottom + 4 });
+            }}
+          >
+            <MoreIcon size={16} />
+          </button>
+        )}
         <CardTitle text={title} />
         <div className="card-sub">
           {subtitle}
@@ -82,6 +160,7 @@ export function RemoteCard({
           </div>
         )}
       </div>
+      {menuAt && menu && <CardMenu x={menuAt.x} y={menuAt.y} items={menu} onClose={() => setMenuAt(null)} />}
     </div>
   );
 }

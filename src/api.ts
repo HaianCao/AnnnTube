@@ -6,6 +6,7 @@ import type {
   ImportReport,
   CompressPreset,
   EngineStatus,
+  HiddenRecommendation,
   HistoryEntry,
   JobItem,
   MarketplaceItem,
@@ -79,6 +80,12 @@ export const upsertMediaMeta = (
   });
 export const listRemoteMedia = () => invoke<RemoteMediaMeta[]>("list_remote_media");
 export const clearHistory = () => invoke("clear_history");
+/** Leaves a video (by its link) or a channel (by its name) out of recommendations. */
+export const hideRecommendation = (kind: "video" | "channel", sourceId: string, value: string, label: string) =>
+  invoke("hide_recommendation", { kind, sourceId, value, label });
+export const unhideRecommendation = (kind: string, sourceId: string, value: string) =>
+  invoke("unhide_recommendation", { kind, sourceId, value });
+export const listHiddenRecommendations = () => invoke<HiddenRecommendation[]>("list_hidden_recommendations");
 export const importVideos = (paths: string[], root: string) =>
   invoke<ImportReport>("import_videos", { paths, root });
 export const importSubtitle = (subPath: string, videoPath: string) =>

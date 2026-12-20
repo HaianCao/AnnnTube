@@ -21,6 +21,7 @@ import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./t
 import { isErrorCode, LANG_KEY, useI18n, type Lang } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
+  EyeOffIcon,
   PuzzleIcon,
   RefreshIcon,
   SearchIcon,
@@ -33,6 +34,7 @@ import {
   deleteVideo,
   getAppPaths,
   getSetting,
+  hideRecommendation,
   listHistory,
   autoUpdateExtensions,
   listPlugins,
@@ -68,6 +70,7 @@ import type {
   VideoItem,
 } from "./types";
 import { HomeFeed } from "./components/HomeFeed";
+import type { CardMenuItem } from "./components/RemoteCard";
 import { Card } from "./components/LibraryCard";
 import { SearchResults } from "./components/SearchResults";
 import { ShortsPage } from "./components/ShortsPage";
@@ -289,6 +292,7 @@ export default function App() {
 
   const {
     recs,
+    dropRecommendations,
     recsLoading,
     recsLoadingMore,
     recsHasMore,
@@ -301,6 +305,7 @@ export default function App() {
   );
   const {
     shortRecs,
+    dropShortRecommendations,
     shortRecsLoading,
     shortRecsLoadingMore,
     shortRecsHasMore,
@@ -308,6 +313,41 @@ export default function App() {
     shortRecsHasMoreRef,
     loadShortRecommendations,
   } = useShortRecommendations(hasSearchPlugin);
+
+  /** Not interested: leaves the video, or its channel, out of recommendations
+   * from now on, and takes it off the feeds at once. */
+  const notInterested = async (r: RemoteVideoItem, what: "video" | "channel") => {
+    const channel = (r.uploader ?? "").trim();
+    try {
+      if (what === "video") {
+        await hideRecommendation("video", r.plugin_id, r.webpage_url, r.title);
+      } else {
+        await hideRecommendation("channel", r.plugin_id, channel, channel);
+      }
+    } catch (e) {
+      showToast(String(e));
+      return;
+    }
+    const drop = (x: RemoteVideoItem) =>
+      what === "video"
+        ? x.webpage_url === r.webpage_url
+        : x.plugin_id === r.plugin_id && (x.uploader ?? "").trim().toLowerCase() === channel.toLowerCase();
+    dropRecommendations(drop);
+    dropShortRecommendations(drop);
+    showToast(what === "video" ? t("rec.hiddenVideo") : t("rec.hiddenChannel", { name: channel }));
+  };
+  const recMenu = (r: RemoteVideoItem): CardMenuItem[] => [
+    { label: t("rec.notInterested"), icon: <EyeOffIcon size={15} />, onClick: () => void notInterested(r, "video") },
+    ...(r.uploader?.trim()
+      ? [
+          {
+            label: t("rec.hideChannel", { name: r.uploader.trim() }),
+            icon: <EyeOffIcon size={15} />,
+            onClick: () => void notInterested(r, "channel"),
+          },
+        ]
+      : []),
+  ];
 
   useEffect(() => {
     if (view === "home" && hasSearchPlugin && recs.length === 0 && !recsLoading) {
@@ -1132,6 +1172,7 @@ export default function App() {
               onDownload={(url, title) => void downloadRemote(url, title)}
               onOpenExtensions={() => setView("extensions")}
               onSearchNow={focusSearch}
+              menuFor={recMenu}
             />
           ) : remoteSearching || remoteError || remoteResults.length > 0 ? (
             null
@@ -1316,6 +1357,7 @@ export default function App() {
                 onDownload={(url, title) => void downloadRemote(url, title)}
                 onOpenShort={(index) => setShortsFeed({ mode: "recs", index })}
                 onSearchNow={focusSearch}
+                menuFor={recMenu}
               />
             )}
         </main>

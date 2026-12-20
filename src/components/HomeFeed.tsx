@@ -4,7 +4,7 @@ import { useI18n } from "../i18n";
 import type { RemoteVideoItem } from "../types";
 import { CollectionShelf } from "./CollectionCard";
 import { RefreshIcon, SearchIcon, ShortsIcon } from "./Icons";
-import { RemoteCard } from "./RemoteCard";
+import { RemoteCard, type CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 
 /** Home's recommendations: channels and playlists, then videos with rows of
@@ -26,6 +26,7 @@ export function HomeFeed({
   onDownload,
   onOpenShort,
   onSearchNow,
+  menuFor,
 }: {
   items: RemoteVideoItem[];
   loading: boolean;
@@ -47,6 +48,8 @@ export function HomeFeed({
   /** Opens the Shorts player at this one of the Shorts in `items`. */
   onOpenShort: (index: number) => void;
   onSearchNow: () => void;
+  /** The menu of a recommended video (Not interested). */
+  menuFor: (r: RemoteVideoItem) => CardMenuItem[];
 }) {
   const { t } = useI18n();
   return loading || items.length > 0 ? (
@@ -112,6 +115,7 @@ export function HomeFeed({
                   canDownload
                   onPlay={() => onPlayUrl(r.webpage_url, r.title)}
                   onDownload={() => onDownload(r.webpage_url, r.title)}
+                  menu={menuFor(r)}
                 />
               )}
             />,
@@ -145,6 +149,7 @@ export function HomeFeed({
                       onOpenShort(baseIdx + i)
                     }
                     onDownload={() => onDownload(r.webpage_url, r.title)}
+                    menu={menuFor(r)}
                   />
                 )}
               />

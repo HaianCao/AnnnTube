@@ -2,7 +2,7 @@ import { useI18n } from "../i18n";
 import type { RemoteVideoItem, VideoItem } from "../types";
 import { PuzzleIcon, RefreshIcon, SearchIcon } from "./Icons";
 import { Card } from "./LibraryCard";
-import { RemoteCard } from "./RemoteCard";
+import { RemoteCard, type CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 
 /** The Shorts page: the library's short clips, then recommended Shorts. */
@@ -21,6 +21,7 @@ export function ShortsPage({
   onDownload,
   onOpenExtensions,
   onSearchNow,
+  menuFor,
 }: {
   localShorts: VideoItem[];
   /** Whether a source that can search is on. */
@@ -38,6 +39,8 @@ export function ShortsPage({
   onDownload: (url: string, title: string) => void;
   onOpenExtensions: () => void;
   onSearchNow: () => void;
+  /** The menu of a recommended Short (Not interested). */
+  menuFor: (r: RemoteVideoItem) => CardMenuItem[];
 }) {
   const { t } = useI18n();
   return (
@@ -129,6 +132,7 @@ export function ShortsPage({
                       canDownload
                       onPlay={() => onOpenShort(localShorts.length + idx)}
                       onDownload={() => onDownload(r.webpage_url, r.title)}
+                      menu={menuFor(r)}
                     />
                   )}
                 />

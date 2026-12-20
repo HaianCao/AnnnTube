@@ -16,6 +16,7 @@ import { THEMES, type ThemeId } from "../theme";
 import { useI18n, type I18nKey, type Lang } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import type { CompressPreset, EngineStatus, StorageStats, VideoItem } from "../types";
+import { HiddenRecsCard } from "./HiddenRecsCard";
 import {
   CheckIcon,
   FolderIcon,
@@ -558,6 +559,8 @@ export default function SettingsPanel({
         </div>
         )}
       </section>
+
+      <HiddenRecsCard />
 
       {/* 6. Dữ liệu ứng dụng */}
       <section className="settings-card">

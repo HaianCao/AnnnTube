@@ -98,8 +98,13 @@ export function useRecommendations(enabled: boolean, perPage: number, onRefresh:
     }
   };
 
+  /** Takes recommendations off the feed, keeping them seen so they do not come back. */
+  const dropRecommendations = (drop: (r: RemoteVideoItem) => boolean) =>
+    setRecs((prev) => prev.filter((r) => !drop(r)));
+
   return {
     recs,
+    dropRecommendations,
     recsLoading,
     recsLoadingMore,
     recsHasMore,
@@ -194,8 +199,13 @@ export function useShortRecommendations(enabled: boolean) {
     }
   };
 
+  /** Takes Shorts off the feed, keeping them seen so they do not come back. */
+  const dropShortRecommendations = (drop: (r: RemoteVideoItem) => boolean) =>
+    setShortRecs((prev) => prev.filter((r) => !drop(r)));
+
   return {
     shortRecs,
+    dropShortRecommendations,
     shortRecsLoading,
     shortRecsLoadingMore,
     shortRecsHasMore,

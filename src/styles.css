@@ -434,6 +434,18 @@ select option {
 }
 .ctx-menu button:hover { background: var(--panel-2); }
 
+/* A card's ⋮ button, beside its title. */
+.card-meta.has-menu { position: relative; padding-right: 26px; }
+.card-more {
+  position: absolute; top: 6px; right: -4px;
+  display: grid; place-items: center; width: 28px; height: 28px;
+  border: none; border-radius: 99px; background: transparent; color: var(--muted);
+  opacity: 0; transition: opacity 0.15s, background 0.15s;
+}
+.card:hover .card-more, .card-more:focus-visible, .card-more[aria-expanded="true"] { opacity: 1; }
+.card-more:hover { background: var(--panel-2); color: var(--text); }
+@media (hover: none) { .card-more { opacity: 1; } }
+
 /* ---------- Player ---------- */
 .player-wrap {
   display: flex; flex-direction: column;
