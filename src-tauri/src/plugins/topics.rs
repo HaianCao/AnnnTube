@@ -128,16 +128,25 @@ pub(super) struct Watched {
 
 const WEEK_MS: f64 = 7.0 * 86_400_000.0;
 
+/// After how many other videos watched since, the lasting half of a watch
+/// counts half (see `watch_score`).
+const LASTING_HALF_LIFE_VIDEOS: f64 = 40.0;
+
 /// How much a watch says about what the user likes:
 /// - how much of it they watched: one closed at once counts for little, one
 ///   watched to the end for the most; when that is not known (Shorts keep no
 ///   position), half;
-/// - how long ago: half as much with every week;
+/// - how long ago, on two clocks. Half of it is the mood of the moment and
+///   fades by the calendar, half as much each week. The other half is a
+///   lasting taste and fades only as other videos are watched (`later`), half
+///   as much after 40. So a break from the app forgets nothing, while a new
+///   taste still takes over from an old one;
 /// - how often: a video watched again counts more, less so each time.
-pub(super) fn watch_score(fraction: Option<f64>, age_ms: i64, plays: i64) -> f64 {
+pub(super) fn watch_score(fraction: Option<f64>, age_ms: i64, plays: i64, later: usize) -> f64 {
     let watched = fraction.map_or(0.5, |f| if f >= 0.9 { 1.0 } else { f.clamp(0.05, 1.0) });
-    let weeks = age_ms.max(0) as f64 / WEEK_MS;
-    watched * 0.5f64.powf(weeks).max(1e-6) * (1.0 + (plays.max(1) as f64).ln())
+    let recent = 0.5f64.powf(age_ms.max(0) as f64 / WEEK_MS);
+    let lasting = 0.5f64.powf(later as f64 / LASTING_HALF_LIFE_VIDEOS);
+    watched * (0.5 * recent + 0.5 * lasting).max(1e-6) * (1.0 + (plays.max(1) as f64).ln())
 }
 
 /// Files in the library not watched yet count as this much of a watch on the
@@ -182,7 +191,7 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
             .map(|rows| rows.flatten().collect())
         })
         .unwrap_or_default();
-    for (path, at, plays, pos, dur, title, details) in rows {
+    for (later, (path, at, plays, pos, dur, title, details)) in rows.into_iter().enumerate() {
         let Some(title) = title.or_else(|| local_video_title(&path)) else {
             continue;
         };
@@ -198,7 +207,7 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
         out.push(Watched {
             title,
             uploader,
-            score: watch_score(fraction, now - at, plays),
+            score: watch_score(fraction, now - at, plays, later),
         });
     }
     let files: Vec<(String, i64)> = conn
@@ -539,26 +548,34 @@ mod tests {
     #[test]
     fn a_watch_counts_by_how_much_how_lately_and_how_often() {
         const DAY: i64 = 86_400_000;
-        let full = watch_score(Some(1.0), 0, 1);
+        let full = watch_score(Some(1.0), 0, 1, 0);
         assert!((full - 1.0).abs() < 1e-9);
         assert!(
-            watch_score(Some(0.95), 0, 1) == full,
+            watch_score(Some(0.95), 0, 1, 0) == full,
             "near the end is the end"
         );
-        assert!(watch_score(Some(0.001), 0, 1) < 0.1, "closed at once");
+        assert!(watch_score(Some(0.001), 0, 1, 0) < 0.1, "closed at once");
         assert!(
-            watch_score(None, 0, 1) == 0.5,
+            watch_score(None, 0, 1, 0) == 0.5,
             "a Short, which keeps no position"
         );
         assert!(
-            (watch_score(Some(1.0), 7 * DAY, 1) - 0.5).abs() < 1e-9,
-            "a week ago"
+            (watch_score(Some(1.0), 7 * DAY, 1, 0) - 0.75).abs() < 1e-9,
+            "a week ago, nothing watched since: the mood half has halved"
         );
-        assert!(watch_score(Some(1.0), 0, 3) > watch_score(Some(1.0), 0, 2));
         assert!(
-            watch_score(Some(1.0), 3650 * DAY, 1) > 0.0,
-            "old watches still count a little"
+            watch_score(Some(1.0), 90 * DAY, 1, 0) > 0.5,
+            "a break from the app forgets no taste"
         );
+        assert!(
+            (watch_score(Some(1.0), 90 * DAY, 1, 40) - 0.25).abs() < 1e-3,
+            "forty videos since: the lasting half has halved"
+        );
+        assert!(
+            watch_score(Some(1.0), 30 * DAY, 1, 200) < 0.05,
+            "an old taste gives way to new ones"
+        );
+        assert!(watch_score(Some(1.0), 0, 3, 0) > watch_score(Some(1.0), 0, 2, 0));
     }
 
     fn watched(title: &str, uploader: Option<&str>, score: f64) -> Watched {
@@ -723,7 +740,9 @@ mod tests {
             [
                 // Two rows of an older history: watched twice.
                 ("Online one", Some("Chan"), 1.69),
-                ("Son Tung Lac Troi", None, 0.85),
+                // Two other videos were watched after it (one without a
+                // title): its lasting half has faded a little.
+                ("Son Tung Lac Troi", None, 0.83),
                 ("Cooking Pho Bo", None, NEW_FILE_SCORE),
             ]
         );
