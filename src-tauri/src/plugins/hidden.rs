@@ -15,6 +15,37 @@ pub(super) fn link_key(url: &str) -> String {
         .to_string()
 }
 
+/// How links are compared. A source may give several links to one video (a
+/// short link, a Shorts link, a link with a start time); its
+/// `canonical_url_rules` turn them into one before `link_key`.
+#[derive(Default, Clone)]
+pub(super) struct LinkKeys(Vec<(regex::Regex, String)>);
+
+impl LinkKeys {
+    /// The rules of these sources; a rule that does not compile is skipped
+    /// (extensions are checked when installed).
+    pub(super) fn of(infos: &[PluginInfo]) -> Self {
+        LinkKeys(
+            infos
+                .iter()
+                .flat_map(|i| &i.canonical_url_rules)
+                .filter_map(|r| Some((registry::compile_url_rule(&r.pattern)?, r.replace.clone())))
+                .collect(),
+        )
+    }
+
+    pub(super) fn key(&self, url: &str) -> String {
+        let url = url.trim();
+        let url = url.split('#').next().unwrap_or(url);
+        for (pattern, to) in &self.0 {
+            if pattern.is_match(url) {
+                return link_key(&pattern.replace(url, to.as_str()));
+            }
+        }
+        link_key(url)
+    }
+}
+
 /// What to leave out of recommendations, read from the database.
 #[derive(Default)]
 pub(super) struct Hidden {
@@ -27,11 +58,15 @@ pub(super) struct Hidden {
     channels: HashSet<(String, String)>,
     /// Videos watched or being watched, and Shorts already seen.
     seen: HashSet<String>,
+    keys: LinkKeys,
 }
 
 impl Hidden {
-    pub(super) fn read(conn: &rusqlite::Connection) -> Self {
-        let mut hidden = Hidden::default();
+    pub(super) fn read(conn: &rusqlite::Connection, keys: LinkKeys) -> Self {
+        let mut hidden = Hidden {
+            keys,
+            ..Hidden::default()
+        };
         let rows: Vec<(String, String, String, String)> = conn
             .prepare("SELECT kind, source_id, value, label FROM rec_hidden")
             .and_then(|mut stmt| {
@@ -42,7 +77,7 @@ impl Hidden {
         for (kind, source, value, label) in rows {
             match kind.as_str() {
                 "video" => {
-                    hidden.videos.insert(link_key(&value));
+                    hidden.videos.insert(hidden.keys.key(&value));
                     hidden.titles.push(label);
                 }
                 "channel" => {
@@ -69,13 +104,13 @@ impl Hidden {
                     .map(|rows| rows.flatten().collect())
             })
             .unwrap_or_default();
-        hidden.seen = seen.iter().map(|p| link_key(p)).collect();
+        hidden.seen = seen.iter().map(|p| hidden.keys.key(p)).collect();
         hidden
     }
 
     /// Whether a recommendation is left out.
     pub(super) fn leaves_out(&self, item: &RemoteVideoItem) -> bool {
-        let key = link_key(&item.webpage_url);
+        let key = self.keys.key(&item.webpage_url);
         self.videos.contains(&key)
             || self.seen.contains(&key)
             || item.uploader.as_ref().is_some_and(|u| {
@@ -190,7 +225,12 @@ mod tests {
              INSERT INTO history(path,watched_at,short) VALUES('https://site.com/v/7', 1, 1);",
         )
         .unwrap();
-        let hidden = Hidden::read(&conn);
+        // The source's short links are its watch links.
+        let keys = LinkKeys(vec![(
+            registry::compile_url_rule(r"^https?://sho\.rt/(\w+)(?:\?.*)?$").unwrap(),
+            "https://site.com/v/$1".into(),
+        )]);
+        let hidden = Hidden::read(&conn, keys);
         let item = |url: &str, uploader: &str, source: &str| RemoteVideoItem {
             id: url.into(),
             plugin_id: source.into(),
@@ -237,8 +277,12 @@ mod tests {
             "a Short seen before its details were kept"
         );
         assert!(
-            out("https://site.com/v/7", "Someone", "yt"),
-            "a Short marked as one"
+            out("https://sho.rt/7?t=3", "Someone", "yt"),
+            "a Short marked as one, by another link"
+        );
+        assert!(
+            out("https://site.com/v/2#t=5", "Someone", "yt"),
+            "a link with a fragment"
         );
         assert!(!out("https://site.com/v/5", "Someone", "yt"));
         assert_eq!(hidden.titles, ["Bad video"]);

@@ -149,11 +149,6 @@ pub async fn plugin_recommendations(
     let seed = seed.unwrap_or(0);
     let page_idx = start_offset / 6 + seed % 997;
     let (user_seeds, explore_seed) = build_seed_queries(&db, page_idx, seed);
-    // What the user hid, and videos they watched, stay out.
-    let hidden =
-        db.0.lock()
-            .map(|conn| Hidden::read(&conn))
-            .unwrap_or_default();
     if user_seeds.is_empty() {
         return Ok(Vec::new());
     }
@@ -167,6 +162,13 @@ pub async fn plugin_recommendations(
     if enabled_adapters.is_empty() {
         return Ok(Vec::new());
     }
+    // What the user hid, and videos they watched, stay out, by any of the
+    // links their sources give them.
+    let infos: Vec<PluginInfo> = enabled_adapters.iter().map(|s| s.adapter.info()).collect();
+    let hidden =
+        db.0.lock()
+            .map(|conn| Hidden::read(&conn, hidden::LinkKeys::of(&infos)))
+            .unwrap_or_default();
     if enabled_adapters.iter().any(|a| a.needs_engine) {
         ensure_engine(&app).await?;
     }

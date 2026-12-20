@@ -327,6 +327,7 @@ impl SourcePlugin for LocalPlugin {
             playlist_url_contains: vec![],
             series_url_contains: vec![],
             short_max_seconds: None,
+            canonical_url_rules: vec![],
             capabilities: PluginCapabilities {
                 search: true,
                 recommend: true,

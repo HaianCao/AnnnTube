@@ -116,6 +116,11 @@ pub struct PluginManifest {
     /// that check `Origin`, a cookie or a key (see `super::headers`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stream_headers: std::collections::BTreeMap<String, String>,
+    /// Rules that turn the site's other links to a video (a short link, a
+    /// Shorts link, a link with a start time) into its usual one, so the app
+    /// knows them for the same video: one it watched, hid or already shows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub canonical_url_rules: Vec<UrlRule>,
 }
 
 /// Site-specific yt-dlp settings declared by a source extension.
@@ -194,6 +199,39 @@ pub struct ThumbnailRule {
     /// Also rewrite thumbnails of Shorts (portrait images); off by default.
     #[serde(default)]
     pub shorts: bool,
+}
+
+/// Rewrites a link: `pattern` is a regular expression and `replace` may use
+/// `$1`... for its groups (see `PluginManifest::canonical_url_rules`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct UrlRule {
+    pub pattern: String,
+    pub replace: String,
+}
+
+/// An extension's link pattern, with a cap on how much it may cost.
+pub fn compile_url_rule(pattern: &str) -> Option<regex::Regex> {
+    regex::RegexBuilder::new(pattern)
+        .size_limit(1 << 20)
+        .dfa_size_limit(1 << 20)
+        .build()
+        .ok()
+}
+
+fn validate_url_rules(rules: &[UrlRule]) -> Result<(), String> {
+    if rules.len() > 8 {
+        return Err("At most 8 canonical_url_rules".into());
+    }
+    for r in rules {
+        if !is_short_token(&r.pattern, 300)
+            || !is_short_token(&r.replace, 200)
+            || !r.replace.starts_with("https://")
+            || compile_url_rule(&r.pattern).is_none()
+        {
+            return Err("Invalid canonical_url_rules".into());
+        }
+    }
+    Ok(())
 }
 
 /// yt-dlp options an extension may ask for on retries. Kept to options that
@@ -355,6 +393,7 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
         playlist_url_contains: m.playlist_url_contains.clone(),
         series_url_contains: m.series_url_contains.clone(),
         short_max_seconds: m.short_max_seconds,
+        canonical_url_rules: m.canonical_url_rules.clone(),
         capabilities: PluginCapabilities {
             search: m.kind == "source" && m.search_prefix.is_some(),
             recommend: m.kind == "source" && m.search_prefix.is_some(),
@@ -706,6 +745,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     validate_js_fields(m)?;
     validate_ytdlp_options(m)?;
     validate_thumbnail_rules(&m.card_thumbnail_rules)?;
+    validate_url_rules(&m.canonical_url_rules)?;
     validate_short_fields(m)?;
     if !m.stream_headers.is_empty() && m.kind != "source" {
         return Err("stream_headers is only for sources".into());
@@ -1307,6 +1347,7 @@ mod tests {
             series_url_contains: vec![],
             short_max_seconds: None,
             stream_headers: Default::default(),
+            canonical_url_rules: vec![],
         };
         assert!(registry::validate_manifest(&bad).is_err());
 
@@ -1349,6 +1390,7 @@ mod tests {
             series_url_contains: vec![],
             short_max_seconds: None,
             stream_headers: Default::default(),
+            canonical_url_rules: vec![],
         };
         assert!(registry::validate_manifest(&bad_prefix).is_err());
 
@@ -1392,6 +1434,7 @@ mod tests {
             series_url_contains: vec![],
             short_max_seconds: None,
             stream_headers: Default::default(),
+            canonical_url_rules: vec![],
         };
         registry::save_manifest_to(&dir, &good).unwrap();
         let loaded = registry::load_installed_manifests_from(&dir);
@@ -1698,6 +1741,32 @@ mod tests {
         let policy = registry::DynamicYtdlpAdapter { manifest: m }.resolve_policy();
         assert_eq!(policy.attempts, 5);
         assert_eq!(policy.retry_args, vec!["--no-js-runtimes".to_string()]);
+    }
+
+    #[test]
+    fn a_source_may_give_its_link_rules() {
+        let mut m = source_manifest(serde_json::json!({}));
+        m.canonical_url_rules = vec![registry::UrlRule {
+            pattern: r"^https?://ex\.am/(\w+)".into(),
+            replace: "https://example.com/v/$1".into(),
+        }];
+        assert!(registry::validate_manifest(&m).is_ok());
+        assert_eq!(
+            registry::manifest_info(&m).canonical_url_rules,
+            m.canonical_url_rules
+        );
+        for (pattern, replace) in [
+            ("(unclosed", "https://example.com/$1"),
+            (r"^https?://ex\.am/(\w+)", "javascript:alert(1)"),
+            (r"\w{1000}{1000}", "https://example.com/"),
+        ] {
+            let mut m = source_manifest(serde_json::json!({}));
+            m.canonical_url_rules = vec![registry::UrlRule {
+                pattern: pattern.into(),
+                replace: replace.into(),
+            }];
+            assert!(registry::validate_manifest(&m).is_err(), "{pattern}");
+        }
     }
 
     #[test]

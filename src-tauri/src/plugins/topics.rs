@@ -104,7 +104,12 @@ pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> (Vec
     let (watched, hidden) =
         db.0.lock()
             .ok()
-            .map(|conn| (watched_videos(&conn, now_ms()), hidden::Hidden::read(&conn)))
+            .map(|conn| {
+                (
+                    watched_videos(&conn, now_ms()),
+                    hidden::Hidden::read(&conn, hidden::LinkKeys::default()),
+                )
+            })
             .unwrap_or_default();
     let topics = explore_topics(&current_locale());
     pick_seed_queries(&history_topics(&watched, &hidden), &topics, page_idx, seed)

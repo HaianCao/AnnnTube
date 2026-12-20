@@ -193,6 +193,9 @@ pub struct PluginInfo {
     /// How long a Short may be on this source (see `short_max_seconds`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short_max_seconds: Option<u32>,
+    /// See `registry::PluginManifest::canonical_url_rules`.
+    #[serde(default)]
+    pub canonical_url_rules: Vec<registry::UrlRule>,
     pub capabilities: PluginCapabilities,
 }
 
@@ -637,6 +640,7 @@ mod tests {
                 series_url_contains: vec![],
                 short_max_seconds: None,
                 stream_headers: Default::default(),
+                canonical_url_rules: vec![],
             },
         };
         assert!(sample.matches_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
