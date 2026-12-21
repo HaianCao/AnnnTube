@@ -102,6 +102,25 @@ export const getSetting = (key: string) =>
 export const setSetting = (key: string, value: string) =>
   invoke("set_setting", { key, value });
 
+export const VOLUME_KEY = "annntube_volume";
+
+/** A saved volume (0–1) read back, or 0.8 when none was saved or it is not
+ * one (`Number(null)` is 0: a missing value must not mean silence). */
+export function parseVolume(raw: string | null | undefined): number {
+  if (raw == null || raw.trim() === "") return 0.8;
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.8;
+}
+
+/** The volume the user last chose. */
+export function storedVolume(): number {
+  try {
+    return parseVolume(localStorage.getItem(VOLUME_KEY));
+  } catch {
+    return 0.8;
+  }
+}
+
 export function setPref(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);

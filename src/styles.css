@@ -538,6 +538,8 @@ select option {
   z-index: 5; transition: opacity .2s ease;
 }
 .player-controls.hidden { opacity: 0; pointer-events: none; }
+/* A control reached from the keyboard shows the bar it sits in. */
+.player-controls.hidden:has(:focus-visible) { opacity: 1; pointer-events: auto; }
 
 .seek-preview {
   position: absolute; bottom: 64px;

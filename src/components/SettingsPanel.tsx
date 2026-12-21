@@ -10,7 +10,9 @@ import {
   getStorageStats,
   setPref,
   setRegistryUrl as saveRegistryUrl,
+  storedVolume,
   updateYtdlpEngine,
+  VOLUME_KEY,
 } from "../api";
 import { THEMES, type ThemeId } from "../theme";
 import { useI18n, type I18nKey, type Lang } from "../i18n";
@@ -43,7 +45,6 @@ interface Props {
 }
 
 const ENHANCE_KEY = "annntube_enhance";
-const VOLUME_KEY = "annntube_volume";
 const PRESET_KEY = "annntube_compress_preset";
 const COOKIES_KEY = "plugin.cookies_browser";
 const REGISTRY_KEY = "plugin.registry_url";
@@ -104,12 +105,7 @@ export default function SettingsPanel({
   const [enhance, setEnhance] = useState(() => {
     try { return localStorage.getItem(ENHANCE_KEY) || "off"; } catch { return "off"; }
   });
-  const [volume, setVolume] = useState(() => {
-    try {
-      const v = Number(localStorage.getItem(VOLUME_KEY));
-      return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.8;
-    } catch { return 0.8; }
-  });
+  const [volume, setVolume] = useState(storedVolume);
   const [preset, setPreset] = useState<CompressPreset>(() => {
     try {
       const p = localStorage.getItem(PRESET_KEY) as CompressPreset | null;

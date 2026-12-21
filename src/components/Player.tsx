@@ -11,9 +11,11 @@ import {
   openExternalUrl,
   saveProgress,
   setPref,
+  storedVolume,
   streamUrl,
   subtitleUrl,
   thumbUrl,
+  VOLUME_KEY,
 } from "../api";
 import type { MediaDetails, RemoteSubtitle } from "../types";
 import { fmtUploadDate, qualityLabel } from "../mediaFormat";
@@ -161,7 +163,6 @@ interface OsdState {
 }
 
 const ENHANCE_KEY = "annntube_enhance";
-const VOLUME_KEY = "annntube_volume";
 const MUTED_KEY = "annntube_muted";
 
 function loadEnhance(): EnhanceMode {
@@ -170,14 +171,6 @@ function loadEnhance(): EnhanceMode {
     if (v === "sharp" || v === "vivid" || v === "anime4k" || v === "off") return v;
   } catch { /* ignore */ }
   return "off";
-}
-
-function loadVolume(): number {
-  try {
-    const v = Number(localStorage.getItem(VOLUME_KEY));
-    if (Number.isFinite(v) && v >= 0 && v <= 1) return v;
-  } catch { /* ignore */ }
-  return 0.8;
 }
 
 function loadMuted(): boolean {
@@ -263,7 +256,7 @@ export default function Player({
   const [src, setSrc] = useState<string>("");
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(loadMuted);
-  const [volume, setVolume] = useState(loadVolume);
+  const [volume, setVolume] = useState(storedVolume);
   const [rate, setRate] = useState(1);
   const [cur, setCur] = useState(0);
   const [dur, setDur] = useState(0);

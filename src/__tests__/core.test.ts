@@ -11,7 +11,7 @@ import {
   isShortLength,
   setSourceNames,
 } from "../media/adapter";
-import { fmtDuration, fmtSize, type UpdateInfo } from "../api";
+import { fmtDuration, fmtSize, parseVolume, type UpdateInfo } from "../api";
 import { downloadAmount, formatBytes, pickNotes, progressPercent, usableCachedUpdate } from "../updates";
 import { chunkRows } from "../components/VirtualGrid";
 import { domainsOverlap, sharedDomains } from "../extensionDomains";
@@ -481,5 +481,23 @@ describe("elements that work as buttons", () => {
     expect(key("a")).toBe(false);
     expect(key("Enter", true)).toBe(false);
     expect(pressed).toBe(2);
+  });
+});
+
+describe("parseVolume", () => {
+  it("plays at 0.8 until a volume was saved", () => {
+    expect(parseVolume(null)).toBe(0.8);
+    expect(parseVolume(undefined)).toBe(0.8);
+    expect(parseVolume("")).toBe(0.8);
+  });
+  it("keeps a saved volume, silence included", () => {
+    expect(parseVolume("0.35")).toBe(0.35);
+    expect(parseVolume("0")).toBe(0);
+    expect(parseVolume("1")).toBe(1);
+  });
+  it("ignores what is not a volume", () => {
+    expect(parseVolume("loud")).toBe(0.8);
+    expect(parseVolume("1.5")).toBe(0.8);
+    expect(parseVolume("-0.1")).toBe(0.8);
   });
 });
