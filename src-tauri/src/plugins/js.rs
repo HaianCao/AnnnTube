@@ -18,11 +18,17 @@
 //! is the `annn` host object, and each part of it is gated by a permission the
 //! manifest declares:
 //!
-//! - `annn.http.request / get / getJson` — permission `network`, and only to
-//!   the plugin's `domains` + `hosts`.
+//! - `annn.http.request / get / getJson / requestAll` — permission `network`,
+//!   and only to the plugin's `domains` + `hosts`. `requestAll([...])` sends
+//!   up to 6 requests at a time and returns their responses in order (a
+//!   failed one as `{ status: 0, error }`). `bodyBase64` sends bytes, and
+//!   `responseType: "base64"` returns the body as base64.
 //! - `annn.storage.get / set / remove` — permission `storage`, a small
 //!   per-plugin key/value file.
 //! - `annn.log(...)` — always available.
+//! - `annn.base64.encode / decode` (UTF-8 text), `annn.crypto.sha256(text)`
+//!   and `annn.crypto.hmacSha256(key, text)` (hex), and the globals `URL`,
+//!   `URLSearchParams`, `atob` and `btoa` — always available (`jsutil`).
 
 use super::details::{self, MediaDetails};
 use super::registry::PluginManifest;
@@ -61,6 +67,8 @@ const PRELUDE: &str = r#"
 (() => {
   const host = globalThis.__annn_host;
   delete globalThis.__annn_host;
+  const web = globalThis.__annn_web(host);
+  delete globalThis.__annn_web;
   const fmt = (args) => args.map((a) => {
     if (typeof a === "string") return a;
     try { return JSON.stringify(a); } catch (_) { return String(a); }
@@ -72,6 +80,11 @@ const PRELUDE: &str = r#"
     },
     get(url, opts) {
       return http.request(Object.assign({}, opts || {}, { url, method: "GET" }));
+    },
+    requestAll(list) {
+      if (!Array.isArray(list)) throw new Error("requestAll() takes an array of requests");
+      const opts = list.map((o) => (typeof o === "string" ? { url: o } : o || {}));
+      return JSON.parse(host.httpAll(JSON.stringify(opts)));
     },
     getJson(url, opts) {
       const r = http.get(url, opts);
@@ -91,6 +104,8 @@ const PRELUDE: &str = r#"
     http: Object.freeze(http),
     storage: Object.freeze(storage),
     log: (...args) => host.log(fmt(args)),
+    base64: web.base64,
+    crypto: web.crypto,
     pluginId: host.pluginId,
   });
   Object.defineProperty(globalThis, "annn", { value: annn, writable: false, configurable: false });
@@ -157,6 +172,12 @@ struct HttpRequest {
     headers: HashMap<String, String>,
     #[serde(default)]
     body: Option<String>,
+    /// Bytes to send, as base64 (in place of `body`).
+    #[serde(default, rename = "bodyBase64")]
+    body_base64: Option<String>,
+    /// `"base64"` returns the body as base64, for binary responses.
+    #[serde(default, rename = "responseType")]
+    response_type: Option<String>,
     #[serde(default, rename = "timeoutMs")]
     timeout_ms: Option<u64>,
 }
@@ -168,6 +189,9 @@ struct HttpResponse {
     headers: HashMap<String, String>,
     body: String,
 }
+
+/// Requests of one `requestAll` sent at the same time.
+const PARALLEL_REQUESTS: usize = 6;
 
 pub fn host_matches(host: &str, domains: &[String]) -> bool {
     let host = host.trim().to_lowercase();
@@ -319,11 +343,48 @@ fn plugin_http_client(local_network: bool) -> &'static reqwest::blocking::Client
 
 impl HostEnv {
     fn http(&self, raw: &str) -> Result<String, String> {
+        let req: HttpRequest =
+            serde_json::from_str(raw).map_err(|e| format!("Invalid http options: {e}"))?;
+        serde_json::to_string(&self.send(req)?).map_err(|e| e.to_string())
+    }
+
+    /// `requestAll`: the requests of a JSON array, a few at a time on their
+    /// own threads, answered in order; one that fails is `{status: 0, error}`.
+    fn http_all(&self, raw: &str) -> Result<String, String> {
+        if self.allowed_hosts.is_none() {
+            return Err("The plugin has not declared the 'network' permission".into());
+        }
+        let reqs: Vec<HttpRequest> =
+            serde_json::from_str(raw).map_err(|e| format!("Invalid http options: {e}"))?;
+        let mut out = Vec::with_capacity(reqs.len());
+        let mut reqs = reqs.into_iter().peekable();
+        while reqs.peek().is_some() {
+            let batch: Vec<HttpRequest> = reqs.by_ref().take(PARALLEL_REQUESTS).collect();
+            let answers: Vec<Result<HttpResponse, String>> = std::thread::scope(|scope| {
+                let running: Vec<_> = batch
+                    .into_iter()
+                    .map(|req| scope.spawn(move || self.send(req)))
+                    .collect();
+                running
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .unwrap_or_else(|_| Err("The request failed".into()))
+                    })
+                    .collect()
+            });
+            out.extend(answers.into_iter().map(|a| match a {
+                Ok(resp) => serde_json::to_value(resp).unwrap_or_default(),
+                Err(error) => serde_json::json!({ "status": 0, "error": error }),
+            }));
+        }
+        serde_json::to_string(&out).map_err(|e| e.to_string())
+    }
+
+    fn send(&self, req: HttpRequest) -> Result<HttpResponse, String> {
         let Some(allowed) = &self.allowed_hosts else {
             return Err("The plugin has not declared the 'network' permission".into());
         };
-        let req: HttpRequest =
-            serde_json::from_str(raw).map_err(|e| format!("Invalid http options: {e}"))?;
         let url =
             reqwest::Url::parse(req.url.trim()).map_err(|_| format!("Invalid URL: {}", req.url))?;
         check_plugin_url(&url, allowed, self.local_network)?;
@@ -354,7 +415,10 @@ impl HostEnv {
         // including this machine and the local network.
         let mut url = url;
         let mut method = method;
-        let mut body = req.body;
+        let mut body: Option<Vec<u8>> = match &req.body_base64 {
+            Some(b64) => Some(super::jsutil::base64_decode(b64)?),
+            None => req.body.map(String::into_bytes),
+        };
         let mut hops = 0;
         let resp = loop {
             let mut builder = plugin_http_client(self.local_network)
@@ -419,13 +483,17 @@ impl HostEnv {
         resp.take(MAX_RESPONSE_BYTES)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("Reading the response failed: {e}"))?;
-        serde_json::to_string(&HttpResponse {
+        let body = if req.response_type.as_deref() == Some("base64") {
+            super::jsutil::base64_encode(&bytes)
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        Ok(HttpResponse {
             status,
             url: final_url,
             headers,
-            body: String::from_utf8_lossy(&bytes).into_owned(),
+            body,
         })
-        .map_err(|e| e.to_string())
     }
 
     fn storage_map(path: &Path) -> HashMap<String, String> {
@@ -504,6 +572,15 @@ fn install_host<'js>(ctx: &Ctx<'js>, env: Arc<HostEnv>) -> rquickjs::Result<()> 
     )?;
     let e = env.clone();
     host.set(
+        "httpAll",
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, raw: String| {
+            e.http_all(&raw)
+                .map_err(|m| Exception::throw_message(&ctx, &m))
+        })?,
+    )?;
+    install_web(ctx, &host)?;
+    let e = env.clone();
+    host.set(
         "storageGet",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>, key: String| {
             e.storage_get(&key)
@@ -529,6 +606,58 @@ fn install_host<'js>(ctx: &Ctx<'js>, env: Arc<HostEnv>) -> rquickjs::Result<()> 
         })?,
     )?;
     ctx.globals().set("__annn_host", host)?;
+    Ok(())
+}
+
+/// The host functions behind `URL`, `atob` and friends (see `jsutil`).
+fn install_web<'js>(ctx: &Ctx<'js>, host: &rquickjs::Object<'js>) -> rquickjs::Result<()> {
+    use super::jsutil;
+    fn thrown<'js, T>(ctx: &Ctx<'js>, r: Result<T, String>) -> rquickjs::Result<T> {
+        r.map_err(|m| Exception::throw_message(ctx, &m))
+    }
+    host.set(
+        "urlParse",
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, href: String, base: String| {
+            thrown(&ctx, jsutil::url_parse(&href, &base))
+        })?,
+    )?;
+    host.set(
+        "btoa",
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, s: String| {
+            thrown(&ctx, jsutil::btoa(&s))
+        })?,
+    )?;
+    host.set(
+        "atob",
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, s: String| {
+            thrown(&ctx, jsutil::atob(&s))
+        })?,
+    )?;
+    host.set(
+        "b64enc",
+        Function::new(ctx.clone(), |s: String| jsutil::base64_encode(s.as_bytes()))?,
+    )?;
+    host.set(
+        "b64dec",
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, s: String| {
+            let bytes = thrown(&ctx, jsutil::base64_decode(&s))?;
+            Ok::<_, rquickjs::Error>(String::from_utf8_lossy(&bytes).into_owned())
+        })?,
+    )?;
+    host.set(
+        "sha256",
+        Function::new(ctx.clone(), |s: String| jsutil::sha256_hex(&s))?,
+    )?;
+    host.set(
+        "hmac",
+        Function::new(ctx.clone(), |key: String, s: String| {
+            jsutil::hmac_sha256_hex(&key, &s)
+        })?,
+    )?;
+    ctx.globals().set(
+        "__annn_web",
+        ctx.eval::<rquickjs::Function, _>(jsutil::WEB_PRELUDE)?,
+    )?;
     Ok(())
 }
 
@@ -1532,6 +1661,119 @@ mod tests {
             .unwrap();
         server.join().unwrap();
         assert_eq!(out, serde_json::json!({"ok": true}));
+    }
+
+    #[test]
+    fn scripts_have_url_base64_and_hashes() {
+        let s = script(
+            r#"function search() {
+                const u = new URL("../b?q=a+b&x=1#top", "https://Ex.com/a/c");
+                u.searchParams.set("x", "2");
+                u.searchParams.append("s", "ă é");
+                return [
+                    u.href, u.hostname, u.searchParams.get("q"),
+                    new URLSearchParams({ a: "1 2", b: "&" }).toString(),
+                    URL.canParse("nope"),
+                    btoa("hi"), atob("aGk="),
+                    annn.base64.encode("ăn"), annn.base64.decode("xINu"),
+                    annn.crypto.sha256("abc").slice(0, 8),
+                    annn.crypto.hmacSha256("Jefe", "what do ya want for nothing?").slice(0, 8),
+                ];
+            }"#,
+            &[],
+        );
+        let out = s
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap();
+        assert_eq!(
+            out,
+            serde_json::json!([
+                "https://ex.com/b?q=a+b&x=2&s=%C4%83+%C3%A9#top",
+                "ex.com",
+                "a b",
+                "a=1+2&b=%26",
+                false,
+                "aGk=",
+                "hi",
+                "xINu",
+                "ăn",
+                "ba7816bf",
+                "5bdcc146",
+            ])
+        );
+    }
+
+    #[test]
+    fn request_all_answers_in_order_and_carries_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten().take(3) {
+                // The whole request: its head, then Content-Length bytes.
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                let complete = |got: &[u8]| {
+                    let text = String::from_utf8_lossy(got).to_lowercase();
+                    let Some(end) = text.find("\r\n\r\n") else {
+                        return false;
+                    };
+                    let len = text
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    got.len() >= end + 4 + len
+                };
+                while !complete(&got) {
+                    let n = s.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                }
+                let req = String::from_utf8_lossy(&got).to_string();
+                let path = req.split(' ').nth(1).unwrap_or("").to_string();
+                // The bytes 0xff 0x00 sent as bodyBase64 arrive as they are.
+                let body: Vec<u8> = if path == "/echo" {
+                    if got.ends_with(&[0xff, 0x00]) {
+                        vec![0xff, 0x00, 0x01]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    path.into_bytes()
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                s.write_all(head.as_bytes()).unwrap();
+                s.write_all(&body).unwrap();
+            }
+        });
+        let mut m = manifest(&[PERM_NETWORK, PERM_LOCAL_NETWORK]);
+        m.hosts = vec!["127.0.0.1".into()];
+        let s = JsScript::from_manifest(
+            &m,
+            format!(
+                r#"function search() {{
+                    const base = "http://127.0.0.1:{port}";
+                    const r = annn.http.requestAll([
+                        base + "/one",
+                        {{ url: base + "/echo", method: "POST", bodyBase64: "/wA=", responseType: "base64" }},
+                        base + "/two",
+                        "https://elsewhere.example/",
+                    ]);
+                    return r.map((x) => x.status === 0 ? "refused" : x.body);
+                }}"#
+            ),
+            std::env::temp_dir(),
+        );
+        let out = s
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(out, serde_json::json!(["/one", "/wAB", "/two", "refused"]));
     }
 
     #[test]
