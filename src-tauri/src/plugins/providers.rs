@@ -163,6 +163,7 @@ pub fn ytdlp_list(
 
     if failed(&out) {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        super::logs::error(plugin_id, &format!("yt-dlp {target}: {err}"));
         return Err(if err.is_empty() {
             err!("search.failedEngine", source = plugin_name)
         } else {

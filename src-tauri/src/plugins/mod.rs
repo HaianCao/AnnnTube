@@ -14,6 +14,7 @@ mod download;
 mod engine;
 mod feed;
 mod hidden;
+pub mod logs;
 mod manage;
 mod play;
 mod titles;

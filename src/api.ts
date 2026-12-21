@@ -206,6 +206,15 @@ export const pluginResolve = (url: string) =>
 export const pluginDownload = (url: string, destDir: string, title?: string) =>
   invoke<string>("plugin_download", { url, destDir, title });
 /** Stops the download `id`, running or still waiting its turn. */
+export interface PluginLogLine {
+  /** Milliseconds since 1970. */
+  at: number;
+  level: "log" | "error";
+  text: string;
+}
+/** What an extension logged and the errors it ran into since the app started. */
+export const pluginLogs = (id: string) => invoke<PluginLogLine[]>("plugin_logs", { id });
+export const clearPluginLogs = (id: string) => invoke<void>("clear_plugin_logs", { id });
 export const cancelDownload = (id: string) => invoke("cancel_download", { id });
 export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
 

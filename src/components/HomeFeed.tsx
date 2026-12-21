@@ -6,6 +6,7 @@ import { CollectionShelf } from "./CollectionCard";
 import { RefreshIcon, SearchIcon, ShortsIcon } from "./Icons";
 import { RemoteCard, type CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
+import { CardSkeletons } from "./CardSkeletons";
 
 /** Home's recommendations: channels and playlists, then videos with rows of
  * Shorts between them; or a card that invites a first search. */
@@ -76,6 +77,7 @@ export function HomeFeed({
           onOpen={onOpenCollection}
         />
       )}
+      {loading && items.length === 0 && <CardSkeletons cols={cols.video} />}
       {(() => {
         const visibleRecs = items;
         const recVideos = visibleRecs.filter((r) => r.media_kind !== "short");

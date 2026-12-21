@@ -525,8 +525,7 @@ fn install_host<'js>(ctx: &Ctx<'js>, env: Arc<HostEnv>) -> rquickjs::Result<()> 
     host.set(
         "log",
         Function::new(ctx.clone(), move |msg: String| {
-            let short: String = msg.chars().take(2000).collect();
-            eprintln!("[plugin:{id}] {short}");
+            super::logs::log(&id, &msg);
         })?,
     )?;
     ctx.globals().set("__annn_host", host)?;
@@ -601,6 +600,19 @@ impl JsScript {
         args: serde_json::Value,
         timeout: Duration,
     ) -> Result<serde_json::Value, String> {
+        let out = self.call_unlogged(name, args, timeout);
+        if let Err(e) = &out {
+            super::logs::error(&self.plugin_id, &format!("{name}(): {e}"));
+        }
+        out
+    }
+
+    fn call_unlogged(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, String> {
         let args_json = serde_json::to_string(&args).map_err(|e| e.to_string())?;
         let raw = self.with_context(timeout, |ctx| {
             let invoke: Function = ctx.eval(INVOKE).map_err(|e| js_error(ctx, e))?;
@@ -646,7 +658,7 @@ fn cached_exports(script: &JsScript) -> JsExports {
         return e;
     }
     let exports = script.exports().unwrap_or_else(|err| {
-        eprintln!("[plugin:{}] {err}", script.plugin_id);
+        super::logs::error(&script.plugin_id, &err);
         JsExports::default()
     });
     if let Ok(mut c) = exports_cache().lock() {

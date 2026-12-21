@@ -16,9 +16,12 @@ import { CheckIcon, CloseIcon, PauseSolidIcon, PlaySolidIcon, RefreshIcon } from
 export default function QueuePanel({
   videos,
   onChanged,
+  onError,
 }: {
   videos: VideoItem[];
   onChanged: () => void;
+  /** Shows a failure in the app's own message line. */
+  onError: (msg: string) => void;
 }) {
   const { t } = useI18n();
   const statusText: Record<string, string> = {
@@ -88,7 +91,7 @@ export default function QueuePanel({
     try {
       await startCompress(path, preset);
     } catch (e) {
-      alert(String(e));
+      onError(String(e));
     } finally {
       setBusy("");
       void refresh();
@@ -104,7 +107,7 @@ export default function QueuePanel({
     try {
       await pauseCompress(path);
     } catch (e) {
-      alert(String(e));
+      onError(String(e));
     }
     void refresh();
   };
@@ -113,7 +116,7 @@ export default function QueuePanel({
     try {
       await resumeCompress(path);
     } catch (e) {
-      alert(String(e));
+      onError(String(e));
     }
     void refresh();
   };

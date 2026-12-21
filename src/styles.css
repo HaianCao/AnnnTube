@@ -310,6 +310,18 @@ select option {
   content-visibility: auto; contain-intrinsic-size: 252px 210px;
 }
 .card:hover { transform: translateY(-2px); }
+/* Loading placeholders in the shape of cards (CardSkeletons). */
+.card.skeleton { cursor: default; }
+.card.skeleton:hover { transform: none; }
+.skeleton-block {
+  background: linear-gradient(90deg, var(--panel) 0%, var(--panel-2) 50%, var(--panel) 100%);
+  background-size: 200% 100%;
+  animation: skeleton-shine 1.4s ease-in-out infinite;
+}
+.skeleton-line { height: 12px; border-radius: 6px; margin-top: 6px; }
+.skeleton-line.short { width: 60%; }
+@keyframes skeleton-shine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton-block { animation: none; } }
 .thumb-wrap {
   position: relative; aspect-ratio: 16/9; border-radius: var(--radius);
   overflow: hidden; background: var(--panel);
@@ -1517,6 +1529,14 @@ select option {
 .md-table th { background: var(--panel); font-weight: 600; }
 .ext-detail-block h4 { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
 .ext-domain-list { display: flex; gap: 8px; flex-wrap: wrap; }
+.ext-logs-actions { display: flex; gap: 8px; margin-bottom: 12px; }
+.ext-logs-list {
+  list-style: none; margin: 0; padding: 10px 12px; max-height: 360px; overflow: auto;
+  font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.55;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  white-space: pre-wrap; word-break: break-word;
+}
+.ext-logs-list li.error { color: #e5484d; }
 .ext-shared-domains {
   margin: 10px 0 0; padding: 8px 12px; font-size: 12.5px; line-height: 1.5;
   background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 8px;

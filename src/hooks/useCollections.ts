@@ -41,13 +41,14 @@ export function useCollections(hasCollectionSearch: boolean) {
 
   const COLLECTION_PAGE = 24;
   /** Loads a page of a collection: a new one on its own ("replace"), one
-   * opened from inside the current one ("push"), or more of the current one. */
+   * opened from inside the current one ("push"), or more of the current one.
+   * Gives the page's entries (none when it failed or was overtaken). */
   const loadCollection = async (
     url: string,
     kind: CollectionKind | null,
     mode: "replace" | "push" | "append",
     title = "",
-  ) => {
+  ): Promise<RemoteVideoItem[]> => {
     const req = ++collectionReqRef.current;
     const blank = {
       url,
@@ -77,7 +78,7 @@ export function useCollections(hasCollectionSearch: boolean) {
       );
     try {
       const c = await pluginCollection(url, kind, COLLECTION_PAGE, offset);
-      if (req !== collectionReqRef.current) return;
+      if (req !== collectionReqRef.current) return [];
       updateTop((prev) => {
         const base = mode === "append" ? prev.items : [];
         const seen = new Set(base.map((i) => i.webpage_url));
@@ -96,9 +97,11 @@ export function useCollections(hasCollectionSearch: boolean) {
           nextOffset: offset + COLLECTION_PAGE,
         };
       });
+      return c.items;
     } catch (e) {
-      if (req !== collectionReqRef.current) return;
+      if (req !== collectionReqRef.current) return [];
       updateTop((prev) => ({ ...prev, loading: false, hasMore: false, error: String(e) }));
+      return [];
     }
   };
 

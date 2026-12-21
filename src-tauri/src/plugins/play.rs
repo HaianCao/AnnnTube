@@ -116,6 +116,8 @@ pub async fn plugin_resolve(
     let short_only = !info.media_types.is_empty() && info.media_types.iter().all(|m| m == "short");
     let markers = ShortMarkers::of(&info);
     let own_hosts: Vec<String> = info.domains.iter().chain(&info.hosts).cloned().collect();
+    // A JS source's failures are logged where its script is called.
+    let log_as = uses_engine(&info).then(|| (info.id.clone(), url.clone()));
 
     tauri::async_runtime::spawn_blocking(move || {
         let policy = adapter.resolve_policy();
@@ -166,7 +168,13 @@ pub async fn plugin_resolve(
         }
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+    .inspect_err(|e| {
+        if let Some((id, url)) = &log_as {
+            super::logs::error(id, &format!("resolve {url}: {e}"));
+        }
+    })
 }
 
 /// Whether the site refuses the resolved links. Some sites refuse part of the

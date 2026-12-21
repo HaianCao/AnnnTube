@@ -94,6 +94,8 @@ export default function App() {
   const [updateOpen, setUpdateOpen] = useState(false);
   const caps = useCapabilities();
   const { toast, showToast } = useToast();
+  /** A failure, shown long enough to read. */
+  const showError = (msg: string) => showToast(msg, 7000);
   useEffect(() => {
     if (localStorage.getItem(LANG_KEY)) return;
     getSetting(LANG_KEY).then((v) => {
@@ -894,7 +896,7 @@ export default function App() {
       setRefreshKey((k) => k + 1);
       showToast(t("app.toastDeleted", { name: item.name }));
     } catch (e) {
-      alert(String(e));
+      showError(String(e));
     }
   };
 
@@ -921,7 +923,7 @@ export default function App() {
       setRefreshKey((k) => k + 1);
       setPlaying(null);
     } catch (e) {
-      alert(t("app.resetFailed", { err: String(e) }));
+      showError(t("app.resetFailed", { err: String(e) }));
     }
   };
 
@@ -1032,9 +1034,10 @@ export default function App() {
               onRescan={() => setRefreshKey((k) => k + 1)}
               onDeleteVideo={(v) => void handleDeleteVideo(v)}
               onResetAll={() => void doReset()}
+              onError={showError}
             />
           ) : view === "queue" && !playing ? (
-            <QueuePanel videos={localWithMeta} onChanged={() => setRefreshKey((k) => k + 1)} />
+            <QueuePanel videos={localWithMeta} onChanged={() => setRefreshKey((k) => k + 1)} onError={showError} />
           ) : playing ? (
             <Player
               path={playing.path}
@@ -1091,6 +1094,19 @@ export default function App() {
                 if (next) {
                   const label = next.episode ? `${t("coll.episode", { n: next.episode })} · ${next.title}` : next.title;
                   return { onNext: () => void playRemoteUrl(next.webpage_url, next.title), nextTitle: label };
+                }
+                // The last entry loaded of a list that goes on: its next page.
+                if (at >= 0 && collection?.hasMore && !collection.loading) {
+                  const { url, kind } = collection;
+                  const loaded = new Set(inList.map((i) => i.webpage_url));
+                  return {
+                    onNext: () =>
+                      void loadCollection(url, kind, "append").then((page) => {
+                        const n = page.find((i) => i.media_kind !== "collection" && !loaded.has(i.webpage_url));
+                        if (n) void playRemoteUrl(n.webpage_url, n.title);
+                      }),
+                    nextTitle: t("coll.nextOnNextPage"),
+                  };
                 }
                 return { onNext: nextVideo ? () => setPlaying(nextVideo) : undefined, nextTitle: nextVideo?.name };
               })()}
@@ -1408,7 +1424,7 @@ export default function App() {
         />
       )}
 
-      {toast && <div className="app-toast">{toast}</div>}
+      {toast && <div className="app-toast" role="status" aria-live="polite">{toast}</div>}
       <ProgressDock />
       {update?.available && (update.required || updateOpen) && (
         <UpdateModal info={update} onClose={update.required ? undefined : () => setUpdateOpen(false)} />

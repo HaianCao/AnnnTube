@@ -15,6 +15,7 @@ import {
 } from "../api";
 import { applyCustomThemeVars, clearCustomThemeVars } from "../theme";
 import { MarkdownView } from "./MarkdownView";
+import { ExtensionLogs } from "./ExtensionLogs";
 import { sharedDomains } from "../extensionDomains";
 import type { ExtensionKind, MarketplaceItem, PluginInfo } from "../types";
 import {
@@ -123,7 +124,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const [busyId, setBusyId] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
   const [selectedId, setSelectedId] = useState<string>("local");
-  const [detailTab, setDetailTab] = useState<"details" | "features" | "changelog">("details");
+  const [detailTab, setDetailTab] = useState<"details" | "features" | "changelog" | "logs">("details");
   const [installedOpen, setInstalledOpen] = useState(true);
   const [marketOpen, setMarketOpen] = useState(true);
   const [extCookies, setExtCookies] = useState<string>("default");
@@ -645,6 +646,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                 >
                   {t("ext.tabChangelog")}
                 </button>
+                {isInst && kind === "source" && id !== "local" && (
+                  <button
+                    className={detailTab === "logs" ? "active" : ""}
+                    onClick={() => setDetailTab("logs")}
+                  >
+                    {t("ext.tabLogs")}
+                  </button>
+                )}
               </div>
 
               <div className="ext-detail-body">
@@ -789,6 +798,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                   </>
                 ) : detailTab === "changelog" ? (
                   <MarkdownView content={changelogText || `## v${version}`} />
+                ) : detailTab === "logs" ? (
+                  <ExtensionLogs id={id} />
                 ) : (
                   <ul className="ext-feat-list">
                     <li><CheckIcon size={14} /> <span>{t("ext.featStream")}</span></li>

@@ -703,6 +703,7 @@ pub async fn plugin_download(
 ) -> Result<String, String> {
     let adapter = find_enabled_adapter(&app, &db, &url).ok_or_else(|| err!("link.noSource"))?;
     let info = adapter.info();
+    let (log_as, log_url) = (info.id.clone(), url.clone());
     let cookies = get_plugin_cookies_browser(&db, &info.id);
     // A source with its own resolve() downloads with ffmpeg, without yt-dlp.
     if info.needs_engine {
@@ -763,11 +764,11 @@ pub async fn plugin_download(
         Err(e) => {
             // Its note leaves the corner (a job that started said so already).
             leave_queue(&id);
-            say(if e == err!("download.cancelled") {
-                "cancelled"
-            } else {
-                "error"
-            });
+            let cancelled = e == err!("download.cancelled");
+            if !cancelled {
+                super::logs::error(&log_as, &format!("download {log_url}: {e}"));
+            }
+            say(if cancelled { "cancelled" } else { "error" });
             Err(e)
         }
     }

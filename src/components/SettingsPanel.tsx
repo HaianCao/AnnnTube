@@ -38,6 +38,8 @@ interface Props {
   onRescan: () => void;
   onDeleteVideo: (item: VideoItem) => void;
   onResetAll: () => void;
+  /** Shows a failure in the app's own message line. */
+  onError: (msg: string) => void;
 }
 
 const ENHANCE_KEY = "annntube_enhance";
@@ -58,6 +60,7 @@ export default function SettingsPanel({
   onRescan,
   onDeleteVideo,
   onResetAll,
+  onError,
 }: Props) {
   const { lang, setLang, availableLangs, t } = useI18n();
   const caps = useCapabilities();
@@ -305,7 +308,7 @@ export default function SettingsPanel({
                         await clearWorkCache(root);
                         refreshStats();
                       } catch (e) {
-                        alert(String(e));
+                        onError(String(e));
                       }
                     }}
                   >

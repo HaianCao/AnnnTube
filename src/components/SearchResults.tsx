@@ -7,6 +7,7 @@ import { RefreshIcon, ShortsIcon } from "./Icons";
 import { Thumb } from "./LibraryCard";
 import { RemoteCard } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
+import { CardSkeletons } from "./CardSkeletons";
 
 /** Search results from the library and the sources turned on: videos with
  * rows of Shorts between them, or only one kind. */
@@ -83,7 +84,7 @@ export function SearchResults({
           onOpen={onOpenCollection}
         />
       )}
-      {searching && <div className="empty">...</div>}
+      {searching && <CardSkeletons cols={cols.video} />}
       {error && <div className="empty error">{error}</div>}
       {!searching && results.length > 0 && (
         <>
