@@ -1423,11 +1423,13 @@ select option {
 
 .ext-detail-tabs {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 0 20px;
   margin-top: 22px;
   border-bottom: 1px solid var(--border);
 }
 .ext-detail-tabs button {
+  white-space: nowrap;
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;

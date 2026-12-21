@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+import { moveMenuFocus } from "../a11y";
 import { clearProgress, markWatched, revealInFolder } from "../api";
 import { useI18n } from "../i18n";
 import type { VideoItem } from "../types";
@@ -25,10 +27,18 @@ export function VideoContextMenu({
   canTrash: boolean;
 }) {
   const { t } = useI18n();
+  const ref = useRef<HTMLDivElement>(null);
+  // Opened from the keyboard or not, the first entry takes the focus, so the
+  // arrows can go through the menu at once.
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
+  }, [menu]);
   return (
     <div
+      ref={ref}
       className="ctx-menu"
       role="menu"
+      onKeyDown={moveMenuFocus}
       style={{
         left: Math.min(menu.x, window.innerWidth - 220),
         top: Math.min(menu.y, window.innerHeight - 160),
@@ -36,7 +46,7 @@ export function VideoContextMenu({
       onClick={(e) => e.stopPropagation()}
     >
       <button
-          role="menuitem"
+        role="menuitem"
         onClick={async () => {
           const item = menu.item;
           const key = item.mediaKey ?? item.path;
@@ -82,7 +92,7 @@ export function VideoContextMenu({
       ) : (
         <>
           <button
-          role="menuitem"
+            role="menuitem"
             onClick={() => {
               const item = menu.item;
               onClose();
@@ -94,7 +104,7 @@ export function VideoContextMenu({
           </button>
           {canReveal && (
           <button
-          role="menuitem"
+            role="menuitem"
             onClick={() => {
               const path = menu.item.path;
               onClose();
@@ -107,7 +117,7 @@ export function VideoContextMenu({
           )}
           {canTrash && (
           <button
-          role="menuitem"
+            role="menuitem"
             className="ctx-danger"
             onClick={() => {
               const item = menu.item;
@@ -124,3 +134,4 @@ export function VideoContextMenu({
     </div>
   );
 }
+

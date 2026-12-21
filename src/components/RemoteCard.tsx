@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { pressable } from "../a11y";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { moveMenuFocus, pressable } from "../a11y";
 import { fmtDuration } from "../api";
 import { useI18n } from "../i18n";
 import type { MediaDetails } from "../types";
@@ -45,10 +45,16 @@ function CardMenu({ x, y, items, onClose }: { x: number; y: number; items: CardM
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
+  }, []);
   return (
     <div
+      ref={ref}
       className="ctx-menu"
       role="menu"
+      onKeyDown={moveMenuFocus}
       style={{ left: Math.min(x, window.innerWidth - 260), top: Math.min(y, window.innerHeight - 50 * items.length - 20) }}
       onClick={(e) => e.stopPropagation()}
     >
