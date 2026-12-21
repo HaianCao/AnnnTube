@@ -110,6 +110,8 @@ pub fn run() {
             plugins::cancel_download,
             plugins::logs::plugin_logs,
             plugins::logs::clear_plugin_logs,
+            plugins::settings::plugin_settings,
+            plugins::settings::set_plugin_settings,
             plugins::open_external_url,
         ])
         .run(tauri::generate_context!())

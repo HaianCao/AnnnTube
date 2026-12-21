@@ -106,6 +106,9 @@ pub struct PluginManifest {
     /// `desktop`, `mobile`; empty means every platform.
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// JS sources: what the user can set for the extension (see `settings`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<super::settings::SettingField>,
     /// How the app drives yt-dlp for this source. Everything a site needs that
     /// differs from plain yt-dlp lives here, so the app itself stays generic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -401,6 +404,7 @@ impl PluginManifest {
 pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
     PluginInfo {
         schema_version: m.schema_version,
+        settings: m.settings.clone(),
         min_app_version: m.min_app_version.clone(),
         id: m.id.clone(),
         name: m.name.clone(),
@@ -826,6 +830,12 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
         {
             return Err(format!("Invalid domain: '{d}'"));
         }
+    }
+    if !m.settings.is_empty() {
+        if !m.is_js() {
+            return Err("Only JS sources can declare settings".into());
+        }
+        super::settings::validate_fields(&m.settings)?;
     }
     if let Some(prefix) = &m.search_prefix {
         if prefix.len() < 2
@@ -1307,7 +1317,11 @@ pub fn load_adapter(dir: &Path, m: PluginManifest) -> Option<Box<dyn SourcePlugi
     }
     if m.is_js() {
         let source = std::fs::read_to_string(script_path(dir, &m.id)).ok()?;
-        let script = super::js::JsScript::from_manifest(&m, source, storage_path(dir, &m.id));
+        let mut script = super::js::JsScript::from_manifest(&m, source, storage_path(dir, &m.id));
+        script.settings = Some((
+            std::sync::Arc::new(m.settings.clone()),
+            super::settings::settings_path(dir, &m.id),
+        ));
         return Some(Box::new(super::js::JsSourcePlugin {
             manifest: m,
             script,
@@ -1420,6 +1434,7 @@ pub fn remove_manifest_from(dir: &Path, id: &str) -> Result<(), String> {
     }
     let _ = std::fs::remove_file(script_path(dir, trimmed));
     let _ = std::fs::remove_file(storage_path(dir, trimmed));
+    let _ = std::fs::remove_file(super::settings::settings_path(dir, trimmed));
     Ok(())
 }
 
@@ -1511,6 +1526,7 @@ mod tests {
             permissions: vec![],
             hosts: vec![],
             platforms: vec![],
+            settings: vec![],
             ytdlp: None,
             card_thumbnail_rules: vec![],
             short_search_suffix: None,
@@ -1554,6 +1570,7 @@ mod tests {
             permissions: vec![],
             hosts: vec![],
             platforms: vec![],
+            settings: vec![],
             ytdlp: None,
             card_thumbnail_rules: vec![],
             short_search_suffix: None,
@@ -1598,6 +1615,7 @@ mod tests {
             permissions: vec![],
             hosts: vec![],
             platforms: vec![],
+            settings: vec![],
             ytdlp: None,
             card_thumbnail_rules: vec![],
             short_search_suffix: None,

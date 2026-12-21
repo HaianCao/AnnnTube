@@ -26,6 +26,8 @@
 //! - `annn.storage.get / set / remove` — permission `storage`, a small
 //!   per-plugin key/value file.
 //! - `annn.log(...)` — always available.
+//! - `annn.settings.get(key)` / `.all()` — always available: what the user
+//!   set in the form the manifest's `settings` declare (see `settings`).
 //! - `annn.base64.encode / decode` (UTF-8 text), `annn.crypto.sha256(text)`
 //!   and `annn.crypto.hmacSha256(key, text)` (hex), and the globals `URL`,
 //!   `URLSearchParams`, `atob` and `btoa` — always available (`jsutil`).
@@ -100,7 +102,13 @@ const PRELUDE: &str = r#"
     set(key, value) { host.storageSet(String(key), JSON.stringify(value === undefined ? null : value)); },
     remove(key) { host.storageSet(String(key), ""); },
   };
+  const settingsValues = Object.freeze(JSON.parse(host.settings || "{}"));
+  const settings = Object.freeze({
+    get(key) { return settingsValues[String(key)]; },
+    all() { return Object.assign({}, settingsValues); },
+  });
   const annn = Object.freeze({
+    settings,
     http: Object.freeze(http),
     storage: Object.freeze(storage),
     log: (...args) => host.log(fmt(args)),
@@ -159,6 +167,8 @@ struct HostEnv {
     storage_path: Option<PathBuf>,
     /// The plugin has `local_network`: private and loopback addresses are allowed.
     local_network: bool,
+    /// The user's settings for the plugin, as JSON, read when the call starts.
+    settings_json: String,
     deadline: Instant,
     requests: Mutex<u32>,
 }
@@ -562,6 +572,7 @@ fn js_error(ctx: &Ctx<'_>, err: rquickjs::Error) -> String {
 fn install_host<'js>(ctx: &Ctx<'js>, env: Arc<HostEnv>) -> rquickjs::Result<()> {
     let host = rquickjs::Object::new(ctx.clone())?;
     host.set("pluginId", env.plugin_id.clone())?;
+    host.set("settings", env.settings_json.clone())?;
 
     let e = env.clone();
     host.set(
@@ -669,6 +680,8 @@ pub struct JsScript {
     pub allowed_hosts: Option<Vec<String>>,
     pub storage_path: Option<PathBuf>,
     pub local_network: bool,
+    /// The manifest's settings and the file their values are saved in.
+    pub settings: Option<(Arc<Vec<super::settings::SettingField>>, PathBuf)>,
 }
 
 impl JsScript {
@@ -683,6 +696,7 @@ impl JsScript {
             allowed_hosts: network.then_some(hosts),
             storage_path: storage.then_some(storage_path),
             local_network: m.permissions.iter().any(|p| p == PERM_LOCAL_NETWORK),
+            settings: None,
         }
     }
 
@@ -703,6 +717,12 @@ impl JsScript {
             allowed_hosts: self.allowed_hosts.clone(),
             storage_path: self.storage_path.clone(),
             local_network: self.local_network,
+            settings_json: match &self.settings {
+                Some((fields, path)) => {
+                    serde_json::Value::Object(super::settings::effective(fields, path)).to_string()
+                }
+                None => "{}".into(),
+            },
             deadline,
             requests: Mutex::new(0),
         });
@@ -1429,6 +1449,7 @@ mod tests {
             storage_path: None,
             // The test server is on this machine.
             local_network: true,
+            settings_json: "{}".into(),
             deadline: Instant::now() + Duration::from_secs(10),
             requests: Mutex::new(0),
         };
@@ -1514,6 +1535,7 @@ mod tests {
             allowed_hosts: Some(vec!["localhost".into()]),
             storage_path: None,
             local_network: false,
+            settings_json: "{}".into(),
             deadline: Instant::now() + Duration::from_secs(10),
             requests: Mutex::new(0),
         };
@@ -1699,6 +1721,37 @@ mod tests {
                 "ăn",
                 "ba7816bf",
                 "5bdcc146",
+            ])
+        );
+    }
+
+    #[test]
+    fn scripts_read_the_users_settings() {
+        let mut s = script(
+            "function search() { return [annn.settings.get('server'), annn.settings.get('token'), annn.settings.all()]; }",
+            &[],
+        );
+        let fields: Vec<crate::plugins::settings::SettingField> = serde_json::from_value(
+            serde_json::json!([
+                { "key": "server", "type": "text", "label": "Server", "default": "https://a.example" },
+                { "key": "token", "type": "secret", "label": "Token" }
+            ]),
+        )
+        .unwrap();
+        let path =
+            std::env::temp_dir().join(format!("annn_js_settings_{}.json", crate::utils::now_ms()));
+        std::fs::write(&path, r#"{"token":"abc","stale":1}"#).unwrap();
+        s.settings = Some((Arc::new(fields), path.clone()));
+        let out = s
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            out,
+            serde_json::json!([
+                "https://a.example",
+                "abc",
+                { "server": "https://a.example", "token": "abc" }
             ])
         );
     }

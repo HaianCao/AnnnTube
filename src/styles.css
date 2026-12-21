@@ -1536,6 +1536,12 @@ select option {
 .ext-detail-block h4 { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
 .ext-domain-list { display: flex; gap: 8px; flex-wrap: wrap; }
 .ext-logs-actions { display: flex; gap: 8px; margin-bottom: 12px; }
+.ext-settings { display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
+.ext-setting { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.ext-setting .field-input, .ext-setting .setting-select { width: 100%; }
+.ext-setting input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.ext-setting-forget { font-size: 12px; padding: 4px 10px; }
+.ext-settings-error { font-size: 12px; color: #ef4444; align-self: center; }
 .ext-logs-list {
   list-style: none; margin: 0; padding: 10px 12px; max-height: 360px; overflow: auto;
   font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.55;

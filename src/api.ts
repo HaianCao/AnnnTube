@@ -215,6 +215,35 @@ export interface PluginLogLine {
 /** What an extension logged and the errors it ran into since the app started. */
 export const pluginLogs = (id: string) => invoke<PluginLogLine[]>("plugin_logs", { id });
 export const clearPluginLogs = (id: string) => invoke<void>("clear_plugin_logs", { id });
+
+/** Text an extension shows: one string, or one per language code. */
+export type SettingText = string | Record<string, string>;
+
+/** One field of the settings form an extension's manifest declares. */
+export interface PluginSettingField {
+  key: string;
+  type: "text" | "secret" | "number" | "toggle" | "select";
+  label: SettingText;
+  description?: SettingText;
+  placeholder?: string;
+  default?: string | number | boolean;
+  options?: { value: string; label: SettingText }[];
+  min?: number;
+  max?: number;
+}
+
+export interface PluginSettings {
+  fields: PluginSettingField[];
+  /** Saved values and defaults; saved secrets are left out. */
+  values: Record<string, string | number | boolean>;
+  /** Secrets that have a saved value. */
+  secrets_set: string[];
+}
+
+export const pluginSettings = (id: string) => invoke<PluginSettings>("plugin_settings", { id });
+/** A secret sent as null keeps the saved one; null elsewhere resets to the default. */
+export const setPluginSettings = (id: string, values: Record<string, string | number | boolean | null>) =>
+  invoke<void>("set_plugin_settings", { id, values });
 export const cancelDownload = (id: string) => invoke("cancel_download", { id });
 export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
 

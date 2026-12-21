@@ -16,6 +16,7 @@ import {
 import { applyCustomThemeVars, clearCustomThemeVars } from "../theme";
 import { MarkdownView } from "./MarkdownView";
 import { ExtensionLogs } from "./ExtensionLogs";
+import { ExtensionSettings } from "./ExtensionSettings";
 import { sharedDomains } from "../extensionDomains";
 import type { ExtensionKind, MarketplaceItem, PluginInfo } from "../types";
 import {
@@ -124,7 +125,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const [busyId, setBusyId] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
   const [selectedId, setSelectedId] = useState<string>("local");
-  const [detailTab, setDetailTab] = useState<"details" | "features" | "changelog" | "logs">("details");
+  const [detailTab, setDetailTab] = useState<"details" | "features" | "changelog" | "logs" | "settings">("details");
   const [installedOpen, setInstalledOpen] = useState(true);
   const [marketOpen, setMarketOpen] = useState(true);
   const [extCookies, setExtCookies] = useState<string>("default");
@@ -646,6 +647,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                 >
                   {t("ext.tabChangelog")}
                 </button>
+                {isInst && (selected.plugin.settings?.length ?? 0) > 0 && (
+                  <button
+                    className={detailTab === "settings" ? "active" : ""}
+                    onClick={() => setDetailTab("settings")}
+                  >
+                    {t("ext.tabSettings")}
+                  </button>
+                )}
                 {isInst && kind === "source" && id !== "local" && (
                   <button
                     className={detailTab === "logs" ? "active" : ""}
@@ -800,6 +809,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                   <MarkdownView content={changelogText || `## v${version}`} />
                 ) : detailTab === "logs" ? (
                   <ExtensionLogs id={id} />
+                ) : detailTab === "settings" ? (
+                  <ExtensionSettings id={id} />
                 ) : (
                   <ul className="ext-feat-list">
                     <li><CheckIcon size={14} /> <span>{t("ext.featStream")}</span></li>

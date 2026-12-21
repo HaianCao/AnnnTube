@@ -4,6 +4,7 @@ pub mod headers;
 
 pub mod js;
 mod jsutil;
+pub mod settings;
 
 pub mod providers;
 
@@ -169,6 +170,9 @@ impl WantKind {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PluginInfo {
     pub schema_version: u32,
+    /// What the user can set for the extension (see `settings`).
+    #[serde(default)]
+    pub settings: Vec<settings::SettingField>,
     pub min_app_version: String,
     pub id: String,
     pub name: String,
@@ -692,6 +696,7 @@ mod tests {
                 permissions: vec![],
                 hosts: vec![],
                 platforms: vec![],
+                settings: vec![],
                 ytdlp: None,
                 card_thumbnail_rules: vec![],
                 short_search_suffix: None,

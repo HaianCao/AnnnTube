@@ -129,6 +129,8 @@ export type ExtensionKind = "source" | "theme" | "language";
 
 export interface PluginInfo {
   schema_version?: number;
+  /** The settings form the extension declares; empty when it has none. */
+  settings?: import("./api").PluginSettingField[];
   min_app_version?: string;
   id: string;
   name: string;

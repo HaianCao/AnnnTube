@@ -293,6 +293,7 @@ impl SourcePlugin for LocalPlugin {
     fn info(&self) -> PluginInfo {
         PluginInfo {
             schema_version: 1,
+            settings: Vec::new(),
             min_app_version: "0.1.0".into(),
             id: "local".into(),
             name: "Thư viện trong máy (Local)".into(),
