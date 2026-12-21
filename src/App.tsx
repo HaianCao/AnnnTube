@@ -316,6 +316,20 @@ export default function App() {
     loadShortRecommendations,
   } = useShortRecommendations(hasSearchPlugin);
 
+  // A source was turned on or off, installed or removed: the feeds came from
+  // the sources before, so they are made again, the page in view at once and
+  // the other when it is next opened.
+  const sourceKey = sourceOptions.map((p) => p.id).sort().join(",");
+  const lastSourceKey = useRef(sourceKey);
+  useEffect(() => {
+    if (lastSourceKey.current === sourceKey) return;
+    lastSourceKey.current = sourceKey;
+    if (view === "home") void loadRecommendations(false, true);
+    else dropRecommendations(() => true);
+    if (view === "shorts") void loadShortRecommendations(false, true);
+    else dropShortRecommendations(() => true);
+  }, [sourceKey]);
+
   /** Not interested: leaves the video, or its channel, out of recommendations
    * from now on, and takes it off the feeds at once. */
   const notInterested = async (r: RemoteVideoItem, what: "video" | "channel") => {
@@ -507,6 +521,8 @@ export default function App() {
       return;
     }
     if (!hasSearchPlugin) return;
+    // Results show on Home: from a page without them, go there.
+    if (view === "extensions" || view === "settings" || view === "queue") setView("home");
     await searchOnline(q);
   };
 
@@ -1210,7 +1226,9 @@ export default function App() {
                   ? t("lib.emptyContinue")
                   : view === "history"
                     ? t("lib.emptyHistory")
-                    : t("lib.emptyAll")}
+                    : view === "home" && !query.trim() && localShorts.length > 0
+                      ? t("lib.emptyHomeShorts")
+                      : t("lib.emptyAll")}
               </div>
             )
           ) : (
