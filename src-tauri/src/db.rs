@@ -169,6 +169,33 @@ fn set_schema_version(conn: &Connection, v: i64) -> Result<(), String> {
 /// Videos kept in the history; older ones are forgotten.
 const HISTORY_LIMIT: i64 = 2000;
 
+/// How long an online video's details stay after it was last played when
+/// nothing refers to it any more.
+const ONLINE_META_GRACE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Forgets the details (title, picture, description...) saved for online
+/// videos that are neither in the history nor half-watched, last played
+/// before `before` (ms). They are kept only to show and recommend what the
+/// user watched, so without that they would only pile up. Library files are
+/// left alone: the scan removes theirs with the file. Returns how many went.
+pub fn prune_online_meta(conn: &Connection, before: i64) -> Result<usize, String> {
+    conn.execute(
+        "DELETE FROM media_meta
+         WHERE source_id <> 'local'
+           AND (uri LIKE 'http://%' OR uri LIKE 'https://%')
+           AND updated_at < ?1
+           AND NOT EXISTS (SELECT 1 FROM history h WHERE h.path = media_meta.uri)
+           AND NOT EXISTS (SELECT 1 FROM progress p WHERE p.path = media_meta.uri)",
+        params![before],
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// `prune_online_meta` for what was last played over a month ago.
+pub fn prune_old_online_meta(conn: &Connection) -> Result<usize, String> {
+    prune_online_meta(conn, now_ms() - ONLINE_META_GRACE_MS)
+}
+
 #[derive(Serialize)]
 pub struct RemoteMediaMeta {
     pub uri: String,
@@ -428,10 +455,12 @@ pub fn clear_history(db: State<'_, DbState>) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM history", [])
         .map_err(|e| e.to_string())?;
-    // What the feed learned from the history goes with it.
+    // What the feed learned from the history goes with it, and what was
+    // saved of the online videos watched, unless one is still half-watched.
     for t in ["rec_arm", "rec_shown"] {
         let _ = conn.execute(&format!("DELETE FROM {t}"), []);
     }
+    prune_online_meta(&conn, i64::MAX)?;
     Ok(())
 }
 
@@ -815,6 +844,47 @@ mod tests {
             None
         );
         assert_eq!(valid_details(None), None);
+    }
+
+    #[test]
+    fn online_details_go_once_nothing_refers_to_them() {
+        let dir = std::env::temp_dir().join(format!("annntube_prune_{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let conn = init_db_at(&dir.join("test.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO media_meta(uri,source_id,title,updated_at) VALUES
+               ('https://s.example/old', 'yt', 'Old, forgotten', 100),
+               ('https://s.example/new', 'yt', 'Played lately', 900),
+               ('https://s.example/hist', 'yt', 'In the history', 100),
+               ('https://s.example/half', 'yt', 'Half-watched', 100),
+               ('D:\\v\\a.mp4', 'local', 'Library file', 100),
+               ('https://s.example/lib', 'local', 'Imported with a link', 100);
+             INSERT INTO history(path,watched_at) VALUES('https://s.example/hist', 100);
+             INSERT INTO progress(path,pos,dur,updated_at) VALUES('https://s.example/half', 30, 600, 100);",
+        )
+        .unwrap();
+        let left = |conn: &Connection| -> Vec<String> {
+            let mut st = conn
+                .prepare("SELECT uri FROM media_meta ORDER BY uri")
+                .unwrap();
+            st.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        assert_eq!(prune_online_meta(&conn, 500).unwrap(), 1);
+        assert!(!left(&conn).contains(&"https://s.example/old".to_string()));
+        assert_eq!(left(&conn).len(), 5);
+        // Clearing the history takes what it kept, whatever its age, except
+        // what is still half-watched.
+        conn.execute("DELETE FROM history", []).unwrap();
+        assert_eq!(prune_online_meta(&conn, i64::MAX).unwrap(), 2);
+        assert_eq!(
+            left(&conn),
+            vec![
+                "D:\\v\\a.mp4".to_string(),
+                "https://s.example/half".to_string(),
+                "https://s.example/lib".to_string(),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

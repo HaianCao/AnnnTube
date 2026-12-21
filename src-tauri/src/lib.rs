@@ -39,6 +39,10 @@ pub fn run() {
             ) {
                 plugins::set_ui_language(&v);
             }
+            // Details of online videos nothing refers to any more.
+            if let Err(e) = db::prune_old_online_meta(&conn) {
+                eprintln!("[db] pruning online video details failed: {e}");
+            }
             app.manage(db::DbState(Mutex::new(conn)));
             compress::reconcile_jobs(app.handle());
             Ok(())
