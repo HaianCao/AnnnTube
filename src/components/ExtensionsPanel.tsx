@@ -15,6 +15,7 @@ import {
 } from "../api";
 import { applyCustomThemeVars, clearCustomThemeVars } from "../theme";
 import { MarkdownView } from "./MarkdownView";
+import { sharedDomains } from "../extensionDomains";
 import type { ExtensionKind, MarketplaceItem, PluginInfo } from "../types";
 import {
   BrandLogo,
@@ -759,6 +760,30 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             <span key={d} className="ext-domain-chip">{d}</span>
                           ))}
                         </div>
+                        {(() => {
+                          const sources = plugins.filter((p) => (p.kind ?? "source") === "source");
+                          const shared = sharedDomains(
+                            {
+                              id,
+                              name,
+                              domains,
+                              // One not installed yet would be enabled once installed.
+                              enabled: isInst ? selected.plugin.enabled : true,
+                            },
+                            sources,
+                          );
+                          if (!shared || kind !== "source") return null;
+                          return (
+                            <p className="ext-shared-domains" role="note">
+                              {t("ext.sharedDomains", {
+                                others: shared.others
+                                  .map((o) => `${o.name} (${o.domains.join(", ")})`)
+                                  .join("; "),
+                                first: shared.pastedOpensWith ?? "—",
+                              })}
+                            </p>
+                          );
+                        })()}
                       </div>
                     )}
                   </>

@@ -14,6 +14,7 @@ import {
 import { fmtDuration, fmtSize, type UpdateInfo } from "../api";
 import { formatBytes, pickNotes, progressPercent, usableCachedUpdate } from "../updates";
 import { chunkRows } from "../components/VirtualGrid";
+import { domainsOverlap, sharedDomains } from "../extensionDomains";
 import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
 describe("i18n dictionary integrity", () => {
@@ -425,5 +426,33 @@ describe("messages from the core", () => {
     expect(isErrorCode(cancelled, "download.cancelled")).toBe(true);
     expect(isErrorCode(errorText(cancelled), "download.cancelled")).toBe(true);
     expect(isErrorCode("Download failed", "download.cancelled")).toBe(false);
+  });
+});
+
+describe("extensions sharing sites", () => {
+  const ext = (id: string, name: string, domains: string[], enabled = true) => ({ id, name, domains, enabled });
+
+  it("matches a domain and its subdomains, as links are matched", () => {
+    expect(domainsOverlap("youtube.com", "youtube.com")).toBe(true);
+    expect(domainsOverlap("m.youtube.com", "YouTube.com")).toBe(true);
+    expect(domainsOverlap("youtube.com", "notyoutube.com")).toBe(false);
+    expect(domainsOverlap("", "youtube.com")).toBe(false);
+  });
+
+  it("names the others and which one a pasted link opens with", () => {
+    const self = ext("z-tube", "Z Tube", ["youtube.com", "z.test"]);
+    const installed = [
+      self,
+      ext("youtube", "YouTube", ["youtube.com", "youtu.be"]),
+      ext("vimeo", "Vimeo", ["vimeo.com"]),
+    ];
+    expect(sharedDomains(self, installed)).toEqual({
+      others: [{ name: "YouTube", domains: ["youtube.com"] }],
+      pastedOpensWith: "YouTube",
+    });
+    // Turned off, it no longer takes pasted links.
+    const off = installed.map((p) => (p.id === "youtube" ? { ...p, enabled: false } : p));
+    expect(sharedDomains(self, off)?.pastedOpensWith).toBe("Z Tube");
+    expect(sharedDomains(ext("vimeo", "Vimeo", ["vimeo.com"]), installed)).toBeNull();
   });
 });

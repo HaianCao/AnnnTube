@@ -1,16 +1,104 @@
 //! Resolving a link to something the player can play.
 
 use super::*;
+use std::collections::HashMap;
 
+/// Which source each link the app was shown came from, so that a video
+/// opens, downloads and goes on with the source that found it even when
+/// another enabled extension claims the same domain.
+static SOURCE_OF: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+const SOURCES_KEPT: usize = 20_000;
+
+fn remember_link(map: &mut HashMap<String, String>, url: &str, source: &str) {
+    if !url.is_empty() && !source.is_empty() {
+        map.insert(url.to_string(), source.to_string());
+    }
+}
+
+/// Notes the source of every video, list and channel link in `items`.
+pub(super) fn remember_sources(items: &[RemoteVideoItem]) {
+    let Ok(mut guard) = SOURCE_OF.lock() else {
+        return;
+    };
+    let map = guard.get_or_insert_with(HashMap::new);
+    if map.len() + items.len() * 2 > SOURCES_KEPT {
+        map.clear();
+    }
+    for it in items {
+        remember_link(map, &it.webpage_url, &it.plugin_id);
+        if let Some(channel) = &it.details.channel_url {
+            remember_link(map, channel, &it.plugin_id);
+        }
+    }
+}
+
+fn remember_stream(info: &RemoteStreamInfo, opened: &str) {
+    if let Ok(mut guard) = SOURCE_OF.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        for url in [
+            Some(opened),
+            Some(info.webpage_url.as_str()),
+            info.details.channel_url.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            remember_link(map, url, &info.plugin_id);
+        }
+    }
+}
+
+/// The source `url` came from: one the app was shown it by in this run, or
+/// the one a video watched before was saved with.
+fn known_source(db: &DbState, url: &str) -> Option<String> {
+    let remembered = SOURCE_OF
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|m| m.get(url).cloned()));
+    remembered.or_else(|| {
+        let conn = db.0.lock().ok()?;
+        conn.query_row(
+            "SELECT source_id FROM media_meta WHERE uri=?1",
+            rusqlite::params![url],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    })
+}
+
+/// The enabled source that handles `url`: the one it came from when that is
+/// known and still enabled and claims it, otherwise the first one, by name,
+/// that claims it.
 pub(super) fn find_enabled_adapter(
     app: &AppHandle,
     db: &DbState,
     url: &str,
 ) -> Option<Box<dyn SourcePlugin>> {
-    all_adapters(app).into_iter().find(|a| {
-        let info = a.info();
-        get_plugin_enabled(db, &info.id, info.enabled) && a.matches_url(url)
-    })
+    let mut usable: Vec<Box<dyn SourcePlugin>> = all_adapters(app)
+        .into_iter()
+        .filter(|a| {
+            let info = a.info();
+            get_plugin_enabled(db, &info.id, info.enabled) && a.matches_url(url)
+        })
+        .collect();
+    let pick = pick_source(
+        &usable.iter().map(|a| a.info().id).collect::<Vec<_>>(),
+        known_source(db, url).as_deref(),
+    )?;
+    Some(usable.swap_remove(pick))
+}
+
+/// Of the sources that may handle a link (in name order), the one it came
+/// from if it is among them, otherwise the first.
+fn pick_source(candidates: &[String], came_from: Option<&str>) -> Option<usize> {
+    if candidates.is_empty() {
+        return None;
+    }
+    Some(
+        came_from
+            .and_then(|id| candidates.iter().position(|c| c == id))
+            .unwrap_or(0),
+    )
 }
 
 #[tauri::command]
@@ -67,7 +155,9 @@ pub async fn plugin_resolve(
             };
             let info = adapter.resolve(&ctx, &url)?;
             if policy.attempts <= 1 || !stream_is_forbidden(&info) {
-                return Ok(kind_of(info));
+                let info = kind_of(info);
+                remember_stream(&info, &url);
+                return Ok(info);
             }
             if attempt >= policy.attempts {
                 return Err(err!("stream.forbidden"));
@@ -132,4 +222,59 @@ pub(super) fn stream_is_forbidden(info: &RemoteStreamInfo) -> bool {
                 _ => false,
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_goes_to_the_source_it_came_from() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let both = ids(&["a-tube", "b-tube"]);
+        assert_eq!(pick_source(&both, Some("b-tube")), Some(1));
+        assert_eq!(
+            pick_source(&both, None),
+            Some(0),
+            "a pasted link: the first by name"
+        );
+        // Its source was turned off or no longer claims the link.
+        assert_eq!(pick_source(&both, Some("gone")), Some(0));
+        assert_eq!(pick_source(&[], Some("b-tube")), None);
+    }
+
+    #[test]
+    fn the_sources_of_shown_links_are_remembered() {
+        let mut item = RemoteVideoItem {
+            id: "1".into(),
+            plugin_id: "b-tube".into(),
+            plugin_name: "B".into(),
+            title: "t".into(),
+            webpage_url: "https://tube.test/remember-me".into(),
+            thumbnail: None,
+            duration: 60.0,
+            uploader: None,
+            media_kind: "video".into(),
+            tags: vec![],
+            score: 0.0,
+            collection_kind: None,
+            item_count: None,
+            episode: None,
+            origin: None,
+            details: Default::default(),
+        };
+        item.details.channel_url = Some("https://tube.test/@remember-me".into());
+        remember_sources(&[item]);
+        let map = SOURCE_OF.lock().unwrap();
+        let map = map.as_ref().unwrap();
+        assert_eq!(
+            map.get("https://tube.test/remember-me").map(String::as_str),
+            Some("b-tube")
+        );
+        assert_eq!(
+            map.get("https://tube.test/@remember-me")
+                .map(String::as_str),
+            Some("b-tube")
+        );
+    }
 }

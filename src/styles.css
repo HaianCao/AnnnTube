@@ -1517,6 +1517,10 @@ select option {
 .md-table th { background: var(--panel); font-weight: 600; }
 .ext-detail-block h4 { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
 .ext-domain-list { display: flex; gap: 8px; flex-wrap: wrap; }
+.ext-shared-domains {
+  margin: 10px 0 0; padding: 8px 12px; font-size: 12.5px; line-height: 1.5;
+  background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 8px;
+}
 .ext-domain-chip {
   font-family: ui-monospace, monospace;
   font-size: 12px;

@@ -48,6 +48,18 @@ pub async fn plugin_search(
     limit: Option<u32>,
     offset: Option<u32>,
 ) -> Result<Vec<RemoteVideoItem>, String> {
+    let items = search_found(app, db, query, limit, offset).await?;
+    remember_sources(&items);
+    Ok(items)
+}
+
+async fn search_found(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    query: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
     let q = query.trim().to_string();
     if q.is_empty() {
         return Ok(Vec::new());
@@ -203,6 +215,19 @@ fn with_ranks(items: Vec<RemoteVideoItem>) -> Vec<(RemoteVideoItem, usize)> {
 /// (see `bandit`). Videos the user hid or watched are left out throughout.
 #[tauri::command]
 pub async fn plugin_recommendations(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    limit: Option<u32>,
+    kind: Option<String>,
+    offset: Option<u32>,
+    seed: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let items = recommendations_found(app, db, limit, kind, offset, seed).await?;
+    remember_sources(&items);
+    Ok(items)
+}
+
+async fn recommendations_found(
     app: AppHandle,
     db: State<'_, DbState>,
     limit: Option<u32>,
@@ -546,6 +571,18 @@ pub(super) fn uses_engine(info: &PluginInfo) -> bool {
 /// Videos to watch after `url`, from the source that plays it.
 #[tauri::command]
 pub async fn plugin_related(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    url: String,
+    title: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let items = related_found(app, db, url, title, limit).await?;
+    remember_sources(&items);
+    Ok(items)
+}
+
+async fn related_found(
     app: AppHandle,
     db: State<'_, DbState>,
     url: String,

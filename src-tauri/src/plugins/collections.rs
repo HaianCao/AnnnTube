@@ -100,6 +100,7 @@ pub async fn plugin_collection(
         c.kind = kind.as_str().into();
         c.url = url.clone();
         c.title = c.title.chars().take(200).collect();
+        remember_sources(&c.items);
         Ok(c)
     })
     .await
@@ -111,6 +112,19 @@ pub async fn plugin_collection(
 /// `query` is empty.
 #[tauri::command]
 pub async fn plugin_search_collections(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    query: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+    seed: Option<u32>,
+) -> Result<Vec<RemoteVideoItem>, String> {
+    let items = collections_found(app, db, query, limit, offset, seed).await?;
+    remember_sources(&items);
+    Ok(items)
+}
+
+async fn collections_found(
     app: AppHandle,
     db: State<'_, DbState>,
     query: Option<String>,
