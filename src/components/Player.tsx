@@ -1,3 +1,4 @@
+import { pressable } from "../a11y";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
@@ -732,6 +733,14 @@ export default function Player({
       ) {
         return;
       }
+      // Space and Enter on a focused button press that button, not the player.
+      if (
+        (e.key === " " || e.key === "Enter") &&
+        e.target instanceof HTMLElement &&
+        e.target.closest("button, [role='button']")
+      ) {
+        return;
+      }
       const v = getActiveMedia();
       if (!v) return;
       const k = e.key.toLowerCase();
@@ -1045,14 +1054,14 @@ export default function Player({
               <button
                 className="player-win-btn"
                 onClick={() => void getCurrentWindow().minimize()}
-                title="Minimize"
+                title={t("win.minimize")}
               >
                 <WinMinIcon size={13} />
               </button>
               <button
                 className="player-win-btn close"
                 onClick={() => void getCurrentWindow().close()}
-                title="Close"
+                title={t("win.close")}
               >
                 <WinCloseIcon size={13} />
               </button>
@@ -1185,7 +1194,7 @@ export default function Player({
           style={{ position: "fixed", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
         />
         {effectiveAudioOnly && (
-          <div className="audio-cover-stage" onClick={togglePlay}>
+          <div className="audio-cover-stage" {...pressable(togglePlay, playing ? t("player.pause") : t("player.play"))}>
             {coverUrl ? (
               <img src={coverUrl} alt="" className="audio-cover-img" referrerPolicy="no-referrer" />
             ) : (
@@ -1300,6 +1309,12 @@ export default function Player({
             onMouseMove={(e) => handleSeekHover(e.clientX)}
             onMouseLeave={() => setHoverSeek(null)}
             onClick={(e) => seekTo(e.clientX)}
+            role="slider"
+            aria-label={t("player.seek")}
+            aria-valuemin={0}
+            aria-valuemax={Math.round(dur)}
+            aria-valuenow={Math.round(cur)}
+            aria-valuetext={`${fmtDuration(cur) || "0:00"} / ${fmtDuration(dur)}`}
             onMouseDown={() => {
               const move = (ev: MouseEvent) => seekTo(ev.clientX);
               const up = () => {
@@ -1315,7 +1330,11 @@ export default function Player({
             <div className="seekbar-knob" style={{ left: `${pct}%` }} />
           </div>
           <div className="controls-row">
-            <button className="ctl-btn" onClick={togglePlay} title="Space / K">
+            <button
+              className="ctl-btn"
+              onClick={togglePlay}
+              title={`${playing ? t("player.pause") : t("player.play")} (Space / K)`}
+            >
               {playing ? <PauseSolidIcon size={18} /> : <PlaySolidIcon size={18} />}
             </button>
             <button
@@ -1325,7 +1344,7 @@ export default function Player({
                 if (m) m.currentTime = Math.max(0, m.currentTime - 10);
                 flashOsd("rewind", "−10s");
               }}
-              title="−10s (J)"
+              title={`${t("player.back10")} (J)`}
             >
               <Rewind10Icon size={18} />
             </button>
@@ -1336,7 +1355,7 @@ export default function Player({
                 if (m) m.currentTime = Math.min(m.duration || 0, m.currentTime + 10);
                 flashOsd("forward", "+10s");
               }}
-              title="+10s (L)"
+              title={`${t("player.forward10")} (L)`}
             >
               <Forward10Icon size={18} />
             </button>
@@ -1353,12 +1372,13 @@ export default function Player({
                 setPref(MUTED_KEY, m.muted ? "1" : "0");
                 flashOsd(m.muted ? "mute" : "vol", m.muted ? t("player.muted") : t("player.unmuted"));
               }}
-              title="M"
+              title={`${muted ? t("player.unmute") : t("player.mute")} (M)`}
             >
               <VolumeIcon size={18} muted={muted || volume === 0} />
             </button>
             <input
               type="range"
+              aria-label={t("player.volume")}
               min={0}
               max={1}
               step={0.05}

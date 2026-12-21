@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { pressable } from "../a11y";
 import { useI18n } from "../i18n";
 import type { CollectionKind, RemoteVideoItem } from "../types";
 import { CollectionCard, collectionKindLabel } from "./CollectionCard";
@@ -56,7 +57,11 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
           </span>
           <h3 className="section-title">{view.title || (view.loading ? "…" : kindLabel)}</h3>
           {view.description && (
-            <p className={`collection-desc${descOpen ? " open" : ""}`} onClick={() => setDescOpen((o) => !o)}>
+            <p
+              className={`collection-desc${descOpen ? " open" : ""}`}
+              {...pressable(() => setDescOpen((o) => !o))}
+              aria-expanded={descOpen}
+            >
               {view.description}
             </p>
           )}

@@ -15,6 +15,7 @@ import { fmtDuration, fmtSize, type UpdateInfo } from "../api";
 import { downloadAmount, formatBytes, pickNotes, progressPercent, usableCachedUpdate } from "../updates";
 import { chunkRows } from "../components/VirtualGrid";
 import { domainsOverlap, sharedDomains } from "../extensionDomains";
+import { pressable } from "../a11y";
 import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
 describe("i18n dictionary integrity", () => {
@@ -461,5 +462,24 @@ describe("extensions sharing sites", () => {
     const off = installed.map((p) => (p.id === "youtube" ? { ...p, enabled: false } : p));
     expect(sharedDomains(self, off)?.pastedOpensWith).toBe("Z Tube");
     expect(sharedDomains(ext("vimeo", "Vimeo", ["vimeo.com"]), installed)).toBeNull();
+  });
+});
+
+describe("elements that work as buttons", () => {
+  it("are reached with Tab and pressed with Enter or Space, not from inside", () => {
+    let pressed = 0;
+    const p = pressable(() => pressed++, "Play x");
+    expect(p).toMatchObject({ role: "button", tabIndex: 0, "aria-label": "Play x" });
+    const key = (key: string, inside = false) => {
+      const el = {};
+      let prevented = false;
+      p.onKeyDown({ key, target: inside ? {} : el, currentTarget: el, preventDefault: () => (prevented = true) } as never);
+      return prevented;
+    };
+    expect(key("Enter")).toBe(true);
+    expect(key(" ")).toBe(true);
+    expect(key("a")).toBe(false);
+    expect(key("Enter", true)).toBe(false);
+    expect(pressed).toBe(2);
   });
 });

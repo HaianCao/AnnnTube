@@ -28,6 +28,7 @@ export function VideoContextMenu({
   return (
     <div
       className="ctx-menu"
+      role="menu"
       style={{
         left: Math.min(menu.x, window.innerWidth - 220),
         top: Math.min(menu.y, window.innerHeight - 160),
@@ -35,6 +36,7 @@ export function VideoContextMenu({
       onClick={(e) => e.stopPropagation()}
     >
       <button
+          role="menuitem"
         onClick={async () => {
           const item = menu.item;
           const key = item.mediaKey ?? item.path;
@@ -52,6 +54,7 @@ export function VideoContextMenu({
       </button>
       {menu.item.progress > 0 && !menu.item.watched && (
         <button
+          role="menuitem"
           onClick={async () => {
             const item = menu.item;
             const key = item.mediaKey ?? item.path;
@@ -66,6 +69,7 @@ export function VideoContextMenu({
       )}
       {menu.item.sourceId && menu.item.sourceId !== "local" ? (
         <button
+          role="menuitem"
           onClick={() => {
             const item = menu.item;
             onClose();
@@ -78,6 +82,7 @@ export function VideoContextMenu({
       ) : (
         <>
           <button
+          role="menuitem"
             onClick={() => {
               const item = menu.item;
               onClose();
@@ -89,6 +94,7 @@ export function VideoContextMenu({
           </button>
           {canReveal && (
           <button
+          role="menuitem"
             onClick={() => {
               const path = menu.item.path;
               onClose();
@@ -101,6 +107,7 @@ export function VideoContextMenu({
           )}
           {canTrash && (
           <button
+          role="menuitem"
             className="ctx-danger"
             onClick={() => {
               const item = menu.item;

@@ -109,6 +109,12 @@
 }
 
 * { box-sizing: border-box; }
+/* Where the keyboard is, for anyone moving with Tab (not shown for mouse clicks). */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.thumb-wrap:focus-visible, .card:focus-visible { outline-offset: 3px; }
+.toolbar-controls select:focus-visible, .setting-select:focus-visible, .preset-label select:focus-visible {
+  border-color: var(--accent);
+}
 
 html, body, #root { height: 100%; margin: 0; }
 

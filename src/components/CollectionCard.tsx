@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { pressable } from "../a11y";
 import { useI18n, type I18nKey } from "../i18n";
 import type { CollectionKind, RemoteVideoItem } from "../types";
 import { cardThumbnail } from "../mediaFormat";
@@ -22,7 +23,7 @@ export function CollectionCard({ item, onOpen }: { item: RemoteVideoItem; onOpen
   const label = t(collectionKindLabel(kind));
   return (
     <div className={`card collection-card kind-${kind}`}>
-      <div className="thumb-wrap collection-thumb" onClick={onOpen}>
+      <div className="thumb-wrap collection-thumb" {...pressable(onOpen, t("coll.openNamed", { title: item.title }))}>
         {item.thumbnail ? (
           <img className="thumb-img" src={cardThumbnail(item.thumbnail, false) ?? undefined} alt="" loading="lazy" referrerPolicy="no-referrer" />
         ) : (

@@ -200,6 +200,14 @@ export function ShortsPlayer({
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      // Space and Enter on a focused button press that button.
+      if (
+        (e.code === "Space" || e.key === "Enter") &&
+        e.target instanceof HTMLElement &&
+        e.target.closest("button, [role='button']")
+      ) {
+        return;
+      }
       if (e.key === "ArrowDown" || e.key === "j") {
         e.preventDefault();
         go(1);

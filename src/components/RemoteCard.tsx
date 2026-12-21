@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { pressable } from "../a11y";
 import { fmtDuration } from "../api";
 import { useI18n } from "../i18n";
 import type { MediaDetails } from "../types";
@@ -103,7 +104,7 @@ export function RemoteCard({
     >
       <div
         className={`thumb-wrap${isShort ? " short-thumb" : ""}`}
-        onClick={onPlay}
+        {...pressable(onPlay, t("card.playNamed", { title }))}
       >
         {customThumb ??
           (thumbnail ? (

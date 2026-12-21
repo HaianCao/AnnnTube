@@ -173,7 +173,7 @@ export function ImportModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" role="dialog" aria-modal="true" aria-label={isEdit ? t("import.editTitle") : t("import.addTitle")} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>{isEdit ? t("import.editTitle") : t("import.addTitle")}</h3>
           <button className="ghost-btn icon-only" onClick={onClose} title={t("import.cancel")}>

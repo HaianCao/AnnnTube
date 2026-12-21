@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { pressable } from "../a11y";
 import { CardTitle } from "./CardTitle";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 import { CheckIcon, FilmIcon, PlaySolidIcon } from "./Icons";
@@ -57,7 +58,7 @@ export function Card({
   return (
     <div
       className="card"
-      onClick={onPlay}
+      {...pressable(onPlay, t("card.playNamed", { title: item.name }))}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.clientX, e.clientY);

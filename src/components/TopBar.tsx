@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { pressable } from "../a11y";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
 import {
@@ -67,7 +68,7 @@ export function TopBar({
         >
           <MenuIcon size={17} />
         </button>
-        <div className="logo" onClick={onHome}>
+        <div className="logo" {...pressable(onHome, t("nav.home"))}>
           <BrandLogo size={30} />
           <span className="logo-text">
             Annn<span className="logo-accent">Tube</span>
