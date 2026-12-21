@@ -298,7 +298,8 @@ export interface Capabilities {
 export interface DownloadEvent {
   id: string;
   title: string;
-  status: "running" | "done" | "error" | "cancelled";
+  /** "queued": waiting for the downloads before it to end. */
+  status: "queued" | "running" | "done" | "error" | "cancelled";
   progress: number;
   path?: string;
 }

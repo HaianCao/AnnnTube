@@ -205,7 +205,8 @@ export const pluginResolve = (url: string) =>
   invoke<RemoteStreamInfo>("plugin_resolve", { url });
 export const pluginDownload = (url: string, destDir: string, title?: string) =>
   invoke<string>("plugin_download", { url, destDir, title });
-export const cancelDownload = () => invoke("cancel_download");
+/** Stops the download `id`, running or still waiting its turn. */
+export const cancelDownload = (id: string) => invoke("cancel_download", { id });
 export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
 
 export function fmtDuration(sec: number): string {

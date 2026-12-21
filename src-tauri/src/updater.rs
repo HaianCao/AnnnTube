@@ -332,7 +332,7 @@ pub async fn install_app_update(app: AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())??;
 
     crate::compress::kill_active_ffmpeg_on_exit();
-    let _ = crate::plugins::cancel_download();
+    let _ = crate::plugins::cancel_download(None);
     // Let this command answer the page before the app exits.
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(400));

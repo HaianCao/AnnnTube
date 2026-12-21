@@ -46,7 +46,7 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { .. } => {
                 compress::kill_active_ffmpeg_on_exit();
-                let _ = plugins::cancel_download();
+                let _ = plugins::cancel_download(None);
             }
             tauri::WindowEvent::Resized(_) => platform::webview_memory::on_window_resized(window),
             _ => {}

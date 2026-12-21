@@ -1,6 +1,64 @@
-//! Downloading a video into the library, one at a time.
+//! Downloading a video into the library: one at a time, the others waiting
+//! their turn in the order they were asked for.
 
 use super::*;
+use std::collections::VecDeque;
+
+/// Downloads waiting for their turn, by id, oldest first.
+static DOWNLOAD_QUEUE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+/// Taken by the download whose turn it is, from leaving the queue until it ends.
+static DOWNLOAD_TURN: AtomicBool = AtomicBool::new(false);
+/// The id of the download that has the turn, for the job it starts.
+static DOWNLOAD_CURRENT: Mutex<Option<String>> = Mutex::new(None);
+
+struct TurnGuard;
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        if let Ok(mut g) = DOWNLOAD_CURRENT.lock() {
+            *g = None;
+        }
+        DOWNLOAD_TURN.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Puts the download `id` at the end of the queue.
+fn join_queue(id: &str) {
+    if let Ok(mut q) = DOWNLOAD_QUEUE.lock() {
+        q.push_back(id.to_string());
+    }
+}
+
+/// Where the download `id` stands: `Some(true)` when it is first in line and
+/// no download has the turn (it then has it), `Some(false)` while it waits,
+/// `None` once it left the queue (cancelled).
+fn take_turn(id: &str) -> Option<bool> {
+    let mut q = DOWNLOAD_QUEUE.lock().ok()?;
+    if !q.iter().any(|x| x == id) {
+        return None;
+    }
+    if q.front().map(String::as_str) == Some(id)
+        && DOWNLOAD_TURN
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    {
+        q.pop_front();
+        return Some(true);
+    }
+    Some(false)
+}
+
+/// Takes the download `id` out of the queue; whether it was waiting there.
+fn leave_queue(id: &str) -> bool {
+    DOWNLOAD_QUEUE
+        .lock()
+        .map(|mut q| {
+            let before = q.len();
+            q.retain(|x| x != id);
+            q.len() != before
+        })
+        .unwrap_or(false)
+}
 
 pub(super) static DOWNLOAD_PID: Mutex<Option<u32>> = Mutex::new(None);
 
@@ -195,7 +253,11 @@ impl<'a> DownloadJob<'a> {
                 }
             }
         }
-        let id = format!("dl-{}", now_ms());
+        let id = DOWNLOAD_CURRENT
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(|| format!("dl-{}", now_ms()));
         let work_dir = dest_dir.join(format!(".annntube-tmp-{id}"));
         std::fs::create_dir_all(&work_dir).map_err(|e| err!("download.tempDir", e = e))?;
         DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
@@ -421,7 +483,27 @@ pub(super) fn plain_file_name(title: &str) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn cancel_download() -> Result<(), String> {
+pub fn cancel_download(id: Option<String>) -> Result<(), String> {
+    match &id {
+        // A download still waiting just leaves the queue.
+        Some(id) if leave_queue(id) => return Ok(()),
+        // Another than the one running: nothing to stop.
+        Some(id)
+            if DOWNLOAD_CURRENT
+                .lock()
+                .map(|g| g.as_deref() != Some(id.as_str()))
+                .unwrap_or(true) =>
+        {
+            return Ok(());
+        }
+        Some(_) => {}
+        // All of them (the app is closing).
+        None => {
+            if let Ok(mut q) = DOWNLOAD_QUEUE.lock() {
+                q.clear();
+            }
+        }
+    }
     DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
     let pid = DOWNLOAD_PID.lock().ok().and_then(|mut g| g.take());
     if let Some(pid) = pid {
@@ -457,8 +539,39 @@ pub async fn plugin_download(
         ensure_engine(&app).await?;
     }
 
+    // Waits its turn, shown in the corner meanwhile.
+    let id = format!(
+        "dl-{}-{}",
+        now_ms(),
+        NEXT_DOWNLOAD.fetch_add(1, Ordering::SeqCst)
+    );
+    let label = title
+        .clone()
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| url.clone());
+    let emitter = app.clone();
+    let say = |status: &str| {
+        let _ = emitter.emit(
+            "download://update",
+            serde_json::json!({ "id": id, "title": label, "status": status, "progress": 0.0 }),
+        );
+    };
+    join_queue(&id);
+    say("queued");
     let app_handle = app.clone();
+    let turn_id = id.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
+        loop {
+            match take_turn(&turn_id) {
+                Some(true) => break,
+                Some(false) => std::thread::sleep(std::time::Duration::from_millis(250)),
+                None => return Err(err!("download.cancelled")),
+            }
+        }
+        let _turn = TurnGuard;
+        if let Ok(mut g) = DOWNLOAD_CURRENT.lock() {
+            *g = Some(turn_id.clone());
+        }
         let ctx = PluginContext {
             app: &app,
             ytdlp_bin: ytdlp_path(&app),
@@ -470,14 +583,49 @@ pub async fn plugin_download(
         adapter.download(&ctx, &url, Path::new(&dest_dir), title.as_deref())
     })
     .await
-    .map_err(|e| e.to_string())??;
-    crate::db::record_managed_file(&app_handle, &res);
-    Ok(res)
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match res {
+        Ok(path) => {
+            crate::db::record_managed_file(&app_handle, &path);
+            Ok(path)
+        }
+        Err(e) => {
+            // Its note leaves the corner (a job that started said so already).
+            leave_queue(&id);
+            say(if e == err!("download.cancelled") {
+                "cancelled"
+            } else {
+                "error"
+            });
+            Err(e)
+        }
+    }
 }
+
+static NEXT_DOWNLOAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn downloads_take_turns_in_order_and_may_leave_while_waiting() {
+        // Test ids of their own; other tests do not touch the queue.
+        let (a, b, c) = ("q-test-a", "q-test-b", "q-test-c");
+        join_queue(a);
+        join_queue(b);
+        join_queue(c);
+        assert_eq!(take_turn(b), Some(false), "not first in line");
+        assert_eq!(take_turn(a), Some(true));
+        assert_eq!(take_turn(b), Some(false), "a still has the turn");
+        assert!(leave_queue(b), "b leaves while waiting");
+        assert_eq!(take_turn(b), None);
+        assert!(!leave_queue(b));
+        drop(TurnGuard);
+        assert_eq!(take_turn(c), Some(true), "c is next once a is done");
+        drop(TurnGuard);
+    }
+
     #[test]
     fn finished_download_skips_parts_and_fragments() {
         let dir = std::env::temp_dir().join(format!("annntube-dl-test-{}", now_ms()));

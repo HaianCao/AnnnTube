@@ -141,18 +141,27 @@ export function ProgressDock() {
         put(null, key, false);
         return;
       }
-      const phase = d.status === "running" ? "progress" : d.status === "cancelled" ? "cancelled" : "done";
+      const active = d.status === "running" || d.status === "queued";
+      const phase = active ? "progress" : d.status === "cancelled" ? "cancelled" : "done";
       put(
         {
           key,
           phase,
-          title: tr(d.status === "running" ? "progress.video" : d.status === "done" ? "progress.videoDone" : "progress.videoCancelled"),
+          title: tr(
+            d.status === "queued"
+              ? "progress.videoQueued"
+              : d.status === "running"
+                ? "progress.video"
+                : d.status === "done"
+                  ? "progress.videoDone"
+                  : "progress.videoCancelled",
+          ),
           sub: d.title,
           percent: d.status === "cancelled" ? null : d.status === "done" ? 100 : Math.max(0, Math.min(100, d.progress)),
-          onCancel: d.status === "running" ? () => void cancelDownload() : undefined,
+          onCancel: active ? () => void cancelDownload(d.id) : undefined,
         },
         key,
-        d.status !== "running",
+        !active,
       );
     });
 
