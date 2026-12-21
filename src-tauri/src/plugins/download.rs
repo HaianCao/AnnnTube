@@ -383,6 +383,10 @@ pub(super) struct DownloadJob<'a> {
 
 impl<'a> DownloadJob<'a> {
     fn start(app: &'a AppHandle, dest_dir: &Path, label: &str) -> Result<Self, String> {
+        // Cancelled while the source was still finding the video.
+        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+            return Err(err!("download.cancelled"));
+        }
         if DOWNLOAD_RUNNING.swap(true, Ordering::SeqCst) {
             return Err(err!("download.busy"));
         }
@@ -411,7 +415,6 @@ impl<'a> DownloadJob<'a> {
             .unwrap_or_else(|| format!("dl-{}", now_ms()));
         let work_dir = dest_dir.join(format!(".annntube-tmp-{id}"));
         std::fs::create_dir_all(&work_dir).map_err(|e| err!("download.tempDir", e = e))?;
-        DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
         if let Ok(mut g) = STOPPED_FOR.lock() {
             *g = None;
         }
@@ -731,6 +734,7 @@ pub async fn plugin_download(
     say("queued");
     let app_handle = app.clone();
     let turn_id = id.clone();
+    let turn_label = label.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
         loop {
             match take_turn(&turn_id) {
@@ -740,9 +744,18 @@ pub async fn plugin_download(
             }
         }
         let _turn = TurnGuard;
+        // A cancel from now on is this download's: cleared before it can be
+        // asked for, and kept until the job starts (see `DownloadJob::start`).
+        DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
         if let Ok(mut g) = DOWNLOAD_CURRENT.lock() {
             *g = Some(turn_id.clone());
         }
+        // Its turn: the source may take a while to say where the video is
+        // (an extension's resolve()) before the download itself starts.
+        let _ = app.emit(
+            "download://update",
+            serde_json::json!({ "id": turn_id, "title": turn_label, "status": "preparing", "progress": 0.0 }),
+        );
         let ctx = PluginContext {
             app: &app,
             ytdlp_bin: ytdlp_path(&app),

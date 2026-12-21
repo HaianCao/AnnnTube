@@ -301,7 +301,7 @@ export interface DownloadEvent {
   id: string;
   title: string;
   /** "queued": waiting for the downloads before it to end. */
-  status: "queued" | "running" | "done" | "error" | "cancelled";
+  status: "queued" | "preparing" | "running" | "done" | "error" | "cancelled";
   progress: number;
   path?: string;
   /** Bytes written so far, over every file of the download. */
