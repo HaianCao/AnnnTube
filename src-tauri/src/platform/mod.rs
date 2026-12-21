@@ -191,6 +191,48 @@ pub fn system_locale() -> &'static Locale {
 extern "system" {
     fn GetUserDefaultLocaleName(name: *mut u16, len: i32) -> i32;
     fn GetUserDefaultGeoName(name: *mut u16, len: i32) -> i32;
+    fn GetDiskFreeSpaceExW(
+        directory: *const u16,
+        free_to_caller: *mut u64,
+        total: *mut u64,
+        total_free: *mut u64,
+    ) -> i32;
+}
+
+/// Bytes the user may still write on the disk holding `path` (an existing
+/// folder); `None` when the system cannot tell.
+#[cfg(windows)]
+pub fn free_space(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0u64;
+    // SAFETY: `wide` is NUL-terminated and outlives the call; the call writes
+    // one u64 through the pointer it is given and ignores the null ones.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}
+
+/// Bytes the user may still write on the disk holding `path` (an existing
+/// folder); `None` when the system cannot tell.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_cast)] // the field types differ between systems
+pub fn free_space(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs is plain data, so zeroes are a valid value; the call
+    // reads the NUL-terminated path and fills the struct it is given.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut stat) } != 0 {
+        return None;
+    }
+    Some(stat.f_bavail as u64 * stat.f_frsize as u64)
 }
 
 /// Calls a Windows function that writes a NUL-terminated name into a buffer
@@ -360,6 +402,13 @@ pub fn walk_media_files(root: &Path) -> Vec<MediaFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_free_space_of_a_disk_is_read() {
+        let free = free_space(&std::env::temp_dir()).expect("free space of the temp folder");
+        assert!(free > 0);
+        assert_eq!(free_space(Path::new("/no/such/folder/annntube")), None);
+    }
 
     #[test]
     fn reads_locale_tags() {

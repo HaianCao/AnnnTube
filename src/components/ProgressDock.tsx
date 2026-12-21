@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { cancelDownload, type DownloadProgress } from "../api";
 import { errorText, useI18n, type I18nKey } from "../i18n";
 import type { DownloadEvent } from "../types";
-import { formatBytes, progressPercent } from "../updates";
+import { downloadAmount, formatBytes, progressPercent } from "../updates";
 import { CheckIcon, CloseIcon, DownloadIcon } from "./Icons";
 
 /** Downloads reported as bytes by the backend (`DownloadProgress`). */
@@ -158,6 +158,7 @@ export function ProgressDock() {
           ),
           sub: d.title,
           percent: d.status === "cancelled" ? null : d.status === "done" ? 100 : Math.max(0, Math.min(100, d.progress)),
+          amount: d.status === "running" ? downloadAmount(d, (eta) => tr("progress.eta", { eta })) || undefined : undefined,
           onCancel: active ? () => void cancelDownload(d.id) : undefined,
         },
         key,

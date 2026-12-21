@@ -9,6 +9,7 @@ pub mod providers;
 pub mod registry;
 
 mod collections;
+mod dlsize;
 mod download;
 mod engine;
 mod feed;

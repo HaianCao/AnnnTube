@@ -4,6 +4,133 @@
 use super::*;
 use std::collections::VecDeque;
 
+/// What a download leaves free on the disk it writes to, for the system and
+/// other apps: none starts below it, and one running stops when it gets there.
+pub const DISK_RESERVE: u64 = 1 << 30;
+/// How often a running download checks the disk.
+const DISK_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// Why the running download was stopped for lack of room, as its error.
+static STOPPED_FOR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Whether a disk with `free` bytes has room for a download to go on (one the
+/// system cannot measure is let through).
+pub fn has_room(free: Option<u64>) -> bool {
+    match free {
+        Some(free) => free > DISK_RESERVE,
+        None => true,
+    }
+}
+
+fn gigabytes(bytes: Option<u64>) -> String {
+    format!("{:.1} GB", bytes.unwrap_or(0) as f64 / (1u64 << 30) as f64)
+}
+
+fn disk_full(free: Option<u64>) -> String {
+    err!(
+        "download.diskFull",
+        free = gigabytes(free),
+        reserve = gigabytes(Some(DISK_RESERVE))
+    )
+}
+
+fn too_big(needed: u64, free: Option<u64>) -> String {
+    err!(
+        "download.tooBig",
+        need = gigabytes(Some(needed)),
+        free = gigabytes(free),
+        reserve = gigabytes(Some(DISK_RESERVE))
+    )
+}
+
+/// Stops the running download because the disk has no room for it.
+fn stop_for(reason: String) {
+    if let Ok(mut g) = STOPPED_FOR.lock() {
+        g.get_or_insert(reason);
+    }
+    stop_running();
+}
+
+/// Checks, at most once a second, whether the disk holding `dir` still has
+/// room for a download that wrote `written` of the `needed` bytes it takes,
+/// and stops the download when not.
+struct RoomCheck {
+    dir: PathBuf,
+    last: Option<std::time::Instant>,
+    stopped: bool,
+}
+
+impl RoomCheck {
+    fn new(dir: &Path) -> Self {
+        RoomCheck {
+            dir: dir.to_path_buf(),
+            last: None,
+            stopped: false,
+        }
+    }
+
+    fn check(&mut self, written: u64, needed: u64, now: bool) {
+        if self.stopped
+            || (!now
+                && self
+                    .last
+                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)))
+        {
+            return;
+        }
+        self.last = Some(std::time::Instant::now());
+        let free = crate::platform::free_space(&self.dir);
+        if !dlsize::has_room_for(free, written, needed) {
+            self.stopped = true;
+            // What the disk had before this download wrote to it.
+            stop_for(too_big(needed, free.map(|f| f + written)));
+        }
+    }
+}
+
+/// Stops the running download's process.
+fn stop_running() {
+    DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
+    let pid = DOWNLOAD_PID.lock().ok().and_then(|mut g| g.take());
+    if let Some(pid) = pid {
+        #[cfg(windows)]
+        let _ = silent_cmd("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        #[cfg(unix)]
+        let _ = silent_cmd("kill")
+            .args(["-9", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// Watches the disk while the download `id` runs: when it is about to fill
+/// up, stops that download and drops the ones waiting, which would fail too.
+fn watch_disk(id: String, dir: PathBuf) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(DISK_CHECK_EVERY);
+        let still_running = DOWNLOAD_RUNNING.load(Ordering::SeqCst)
+            && DOWNLOAD_CURRENT
+                .lock()
+                .map(|g| g.as_deref() == Some(id.as_str()))
+                .unwrap_or(false);
+        if !still_running {
+            return;
+        }
+        let free = crate::platform::free_space(&dir);
+        if !has_room(free) {
+            if let Ok(mut q) = DOWNLOAD_QUEUE.lock() {
+                q.clear();
+            }
+            stop_for(disk_full(free));
+            return;
+        }
+    });
+}
+
 /// Downloads waiting for their turn, by id, oldest first.
 static DOWNLOAD_QUEUE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 /// Taken by the download whose turn it is, from leaving the queue until it ends.
@@ -75,13 +202,6 @@ impl Drop for DownloadRunningGuard {
             *g = None;
         }
     }
-}
-
-pub(super) fn parse_percent_line(line: &str) -> Option<f64> {
-    let idx = line.find('%')?;
-    let prefix = line[..idx].trim();
-    let token = prefix.split_whitespace().last()?;
-    token.parse::<f64>().ok().map(|p| p.clamp(0.0, 100.0))
 }
 
 /// File name for a download: the cleaned title when we have one (yt-dlp's raw title
@@ -175,6 +295,11 @@ pub fn default_ytdlp_download(
         &output_tpl,
         "--print",
         "after_move:filepath",
+        // How big each file is going to be, before any is written.
+        "--print",
+        dlsize::PRINT_SIZES[0],
+        "--print",
+        dlsize::PRINT_SIZES[1],
     ]);
     apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
     apply_extra_args(&mut cmd, ctx);
@@ -195,6 +320,9 @@ pub fn default_ytdlp_download(
     let err_lines = collect_stderr(&mut child);
 
     let mut final_path: Option<PathBuf> = None;
+    let mut size_line: Option<String> = None;
+    let mut tracker = dlsize::Tracker::new(None);
+    let mut room = RoomCheck::new(dest_dir);
     if let Some(stdout) = child.stdout.take() {
         let mut reader = BufReader::new(stdout);
         let mut buf = Vec::new();
@@ -203,8 +331,27 @@ pub fn default_ytdlp_download(
             let line = String::from_utf8_lossy(&buf).into_owned();
             buf.clear();
             let t = line.trim();
-            if let Some(pct) = parse_percent_line(t) {
-                emit("running", pct, serde_json::json!({}));
+            if let Some(size) = t.strip_prefix(dlsize::SIZE_LINE) {
+                size_line = Some(size.to_string());
+            } else if let Some(parts) = t.strip_prefix(dlsize::PARTS_LINE) {
+                // Both sizes are printed before anything is downloaded.
+                let plan = size_line
+                    .as_deref()
+                    .and_then(|s| dlsize::plan_from(s, Some(parts)));
+                if let Some(p) = &plan {
+                    room.check(0, p.needed(), true);
+                }
+                tracker = dlsize::Tracker::new(plan);
+            } else if let Some(p) = dlsize::parse_progress(t) {
+                let snap = tracker.update(&p);
+                emit("running", snap.percent, snap.json());
+                let needed = match &tracker.plan {
+                    Some(plan) => Some(plan.needed()),
+                    None => snap.total.map(|t| dlsize::needed(t, tracker.merged())),
+                };
+                if let Some(needed) = needed {
+                    room.check(snap.written, needed, false);
+                }
             } else if !t.is_empty() && Path::new(t).is_file() {
                 final_path = Some(PathBuf::from(t));
             }
@@ -240,6 +387,10 @@ impl<'a> DownloadJob<'a> {
             return Err(err!("download.busy"));
         }
         let guard = DownloadRunningGuard;
+        let free = crate::platform::free_space(dest_dir);
+        if !has_room(free) {
+            return Err(disk_full(free));
+        }
         // Only one download runs at a time, so any other temp folder is a
         // leftover from a download interrupted by closing the app.
         if let Ok(entries) = std::fs::read_dir(dest_dir) {
@@ -261,6 +412,10 @@ impl<'a> DownloadJob<'a> {
         let work_dir = dest_dir.join(format!(".annntube-tmp-{id}"));
         std::fs::create_dir_all(&work_dir).map_err(|e| err!("download.tempDir", e = e))?;
         DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+        if let Ok(mut g) = STOPPED_FOR.lock() {
+            *g = None;
+        }
+        watch_disk(id.clone(), dest_dir.to_path_buf());
         let job = DownloadJob {
             app,
             id,
@@ -287,6 +442,10 @@ impl<'a> DownloadJob<'a> {
         }
         if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
             remove_dir_with_retry(&self.work_dir);
+            if let Some(e) = STOPPED_FOR.lock().ok().and_then(|mut g| g.take()) {
+                self.emit("error", 0.0, serde_json::json!({ "error": e }));
+                return Err(e);
+            }
             self.emit("cancelled", 0.0, serde_json::json!({}));
             return Err(err!("download.cancelled"));
         }
@@ -424,11 +583,37 @@ pub fn download_resolved(
         let err_lines = collect_stderr(&mut child);
         if let Some(stdout) = child.stdout.take() {
             let mut last = -1.0;
+            let mut written = 0u64;
+            let started = std::time::Instant::now();
+            let mut room = RoomCheck::new(dest_dir);
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some(pct) = ffmpeg_progress(&line, info.duration) {
+                if let Some(n) = line
+                    .strip_prefix("total_size=")
+                    .and_then(|n| n.trim().parse().ok())
+                {
+                    written = n;
+                } else if let Some(pct) = ffmpeg_progress(&line, info.duration) {
+                    // The whole file, from what is written for the part of
+                    // the video copied so far.
+                    let (total, upper) = dlsize::ffmpeg_estimate(written, pct);
+                    if let Some(upper) = upper {
+                        room.check(written, dlsize::needed(upper, false), false);
+                    }
                     if pct - last >= 0.5 {
                         last = pct;
-                        job.emit("running", pct, serde_json::json!({}));
+                        let secs = started.elapsed().as_secs_f64();
+                        let speed = (secs >= 1.0).then(|| (written as f64 / secs) as u64);
+                        let snap = dlsize::Snapshot {
+                            percent: pct,
+                            written,
+                            total,
+                            speed,
+                            eta: match (total, speed) {
+                                (Some(t), Some(s)) if s > 0 => Some(t.saturating_sub(written) / s),
+                                _ => None,
+                            },
+                        };
+                        job.emit("running", pct, snap.json());
                     }
                 }
             }
@@ -504,22 +689,7 @@ pub fn cancel_download(id: Option<String>) -> Result<(), String> {
             }
         }
     }
-    DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
-    let pid = DOWNLOAD_PID.lock().ok().and_then(|mut g| g.take());
-    if let Some(pid) = pid {
-        #[cfg(windows)]
-        let _ = silent_cmd("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        #[cfg(unix)]
-        let _ = silent_cmd("kill")
-            .args(["-9", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
+    stop_running();
     Ok(())
 }
 
@@ -609,6 +779,15 @@ static NEXT_DOWNLOAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 mod tests {
     use super::*;
     #[test]
+    fn a_download_needs_room_left_on_the_disk() {
+        assert!(has_room(Some(5 << 30)));
+        assert!(!has_room(Some(DISK_RESERVE)));
+        assert!(!has_room(Some(200 << 20)));
+        assert!(has_room(None), "a disk the system cannot measure");
+        assert_eq!(gigabytes(Some(3 << 29)), "1.5 GB");
+    }
+
+    #[test]
     fn downloads_take_turns_in_order_and_may_leave_while_waiting() {
         // Test ids of their own; other tests do not touch the queue.
         let (a, b, c) = ("q-test-a", "q-test-b", "q-test-c");
@@ -658,19 +837,6 @@ mod tests {
         );
         let long = "a".repeat(300);
         assert!(download_name_template(Some(&long)).starts_with(&"a".repeat(100)));
-    }
-
-    #[test]
-    fn parse_percent_line_extracts_ytdlp_progress() {
-        assert_eq!(
-            parse_percent_line("[download]  42.5% of   12.34MiB at  2.10MiB/s ETA 00:03"),
-            Some(42.5)
-        );
-        assert_eq!(
-            parse_percent_line("[download] 100% of 10.00MiB"),
-            Some(100.0)
-        );
-        assert_eq!(parse_percent_line("random output"), None);
     }
 
     #[test]

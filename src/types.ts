@@ -302,6 +302,14 @@ export interface DownloadEvent {
   status: "queued" | "running" | "done" | "error" | "cancelled";
   progress: number;
   path?: string;
+  /** Bytes written so far, over every file of the download. */
+  downloaded?: number;
+  /** Bytes the whole download is estimated to take, when known. */
+  total?: number | null;
+  /** Bytes per second. */
+  speed?: number | null;
+  /** Seconds left. */
+  eta?: number | null;
 }
 
 /** One page of a channel's or playlist's videos (Rust `RemoteCollection`). */

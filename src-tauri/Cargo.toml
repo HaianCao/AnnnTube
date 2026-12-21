@@ -44,6 +44,10 @@ strip = true
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 trash = "5"
 
+# Free space on a disk (platform::free_space); Windows uses kernel32 directly.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Used to ask WebView2 to give memory back while the window is minimized.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

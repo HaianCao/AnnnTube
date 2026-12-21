@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { checkAppUpdate, type UpdateInfo } from "./api";
+import { checkAppUpdate, fmtDuration, type UpdateInfo } from "./api";
 
 const CACHE_KEY = "annntube_update";
 /** How often a running app looks for a new release. */
@@ -21,7 +21,22 @@ export function pickNotes(notes: Record<string, string[]> | undefined, lang: str
 export function formatBytes(n: number | null | undefined): string {
   if (!n || n <= 0) return "";
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/** A video download's progress line: "312.0 MB / 812.0 MB · 2.1 MB/s · 3:58 left",
+ * with only the parts the download reported. */
+export function downloadAmount(
+  d: { downloaded?: number | null; total?: number | null; speed?: number | null; eta?: number | null },
+  etaText: (clock: string) => string,
+): string {
+  const done = formatBytes(d.downloaded);
+  const total = formatBytes(d.total);
+  const size = done && total ? `${done} / ${total}` : done || (total ? `~ ${total}` : "");
+  const speed = d.speed ? `${formatBytes(d.speed)}/s` : "";
+  const eta = d.eta != null && d.eta > 0 ? etaText(fmtDuration(d.eta)) : "";
+  return [size, speed, eta].filter(Boolean).join(" · ");
 }
 
 export function progressPercent(received: number, total: number | null | undefined): number | null {

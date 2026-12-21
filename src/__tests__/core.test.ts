@@ -12,7 +12,7 @@ import {
   setSourceNames,
 } from "../media/adapter";
 import { fmtDuration, fmtSize, type UpdateInfo } from "../api";
-import { formatBytes, pickNotes, progressPercent, usableCachedUpdate } from "../updates";
+import { downloadAmount, formatBytes, pickNotes, progressPercent, usableCachedUpdate } from "../updates";
 import { chunkRows } from "../components/VirtualGrid";
 import { domainsOverlap, sharedDomains } from "../extensionDomains";
 import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
@@ -355,6 +355,13 @@ describe("app updates", () => {
     expect(progressPercent(300, 200)).toBe(100);
     expect(formatBytes(23_676_803)).toBe("22.6 MB");
     expect(formatBytes(0)).toBe("");
+    expect(formatBytes(3 * 1024 ** 3)).toBe("3.00 GB");
+    const left = (c: string) => `${c} left`;
+    expect(downloadAmount({ downloaded: 50 * 1024 ** 2, total: 200 * 1024 ** 2, speed: 2 * 1024 ** 2, eta: 75 }, left)).toBe(
+      "50.0 MB / 200.0 MB · 2.0 MB/s · 1:15 left",
+    );
+    expect(downloadAmount({ downloaded: 5 * 1024 ** 2, total: null, speed: null, eta: null }, left)).toBe("5.0 MB");
+    expect(downloadAmount({}, left)).toBe("");
   });
 });
 
