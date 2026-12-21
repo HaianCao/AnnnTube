@@ -2141,8 +2141,13 @@ mod tests {
         );
     }
 
-    /// Live smoke test for a plugin package on disk (needs network):
+    /// Live check of a plugin package on disk against its real site (needs
+    /// network): runs every hook the script has, as the app would, and prints
+    /// what each gave.
+    ///
     /// `ANNN_PLUGIN_DIR=../../annntube-extensions/extensions/internet-archive ANNN_PLUGIN_QUERY=nasa cargo test live_plugin -- --ignored --nocapture`
+    ///
+    /// `ANNN_PLUGIN_SETTINGS='{"instance":"tilvids.com"}'` tries other settings.
     #[test]
     #[ignore]
     fn live_plugin_smoke() {
@@ -2154,41 +2159,153 @@ mod tests {
         let raw = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
         let mut m: PluginManifest = serde_json::from_str(&raw).unwrap();
         m.main_url = Some("http://127.0.0.1/main.js".into());
+        m.main_sha256 = Some("0".repeat(64));
+        crate::plugins::registry::validate_manifest(&m).expect("manifest");
         let source = std::fs::read_to_string(dir.join("main.js")).unwrap();
+        let tmp = std::env::temp_dir().join(format!("annn_live_{}", crate::utils::now_ms()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let settings_file = tmp.join("live.settings.json");
+        if let Ok(values) = std::env::var("ANNN_PLUGIN_SETTINGS") {
+            std::fs::write(&settings_file, values).unwrap();
+        }
+        let mut script = JsScript::from_manifest(&m, source, tmp.join("live.storage.json"));
+        script.settings = Some((Arc::new(m.settings.clone()), settings_file));
         let plugin = JsSourcePlugin {
-            script: JsScript::from_manifest(
-                &m,
-                source,
-                std::env::temp_dir().join("live.storage.json"),
-            ),
+            script,
             manifest: m,
         };
+        let ex = plugin.exports();
+        println!("hooks: {ex:?}");
+        let call = |name: &str, args: serde_json::Value| {
+            plugin
+                .script
+                .call(name, args, SEARCH_TIMEOUT)
+                .unwrap_or_else(|e| panic!("{name}(): {e}"))
+        };
+        let show = |what: &str, items: &[RemoteVideoItem]| {
+            println!("\n{what}: {} items", items.len());
+            for it in items.iter().take(5) {
+                println!(
+                    "  [{}] {} | {} | {:.0}s | {:?} | {:?} | views {:?} | channel {:?}",
+                    it.collection_kind.as_deref().unwrap_or(&it.media_kind),
+                    it.title,
+                    it.webpage_url,
+                    it.duration,
+                    it.uploader,
+                    it.details.upload_date,
+                    it.details.view_count,
+                    it.details.channel_url,
+                );
+            }
+        };
+        let opts = serde_json::json!({ "limit": 6, "offset": 0, "kind": "all", "lang": "en", "region": "" });
+
         let items = plugin
-            .to_items(
-                plugin
-                    .script
-                    .call(
-                        "search",
-                        serde_json::json!([query, {"limit": 5, "offset": 0}]),
-                        SEARCH_TIMEOUT,
-                    )
-                    .unwrap(),
-                5,
-            )
+            .to_items(call("search", serde_json::json!([query, opts])), 6)
             .unwrap();
+        show("search", &items);
         assert!(!items.is_empty(), "search returned nothing");
-        for it in &items {
-            println!(
-                "{} | {} | {:.0}s | {:?} | {:?} | {:?}",
-                it.title,
-                it.webpage_url,
-                it.duration,
-                it.uploader,
-                it.details.upload_date,
-                it.details.view_count
-            );
+
+        if ex.feed {
+            let page = plugin
+                .to_feed_page(
+                    call(
+                        "feed",
+                        serde_json::json!([{ "limit": 6, "cursor": null, "kind": "all" }]),
+                    ),
+                    6,
+                )
+                .unwrap();
+            show("feed", &page.items);
+            println!("  next cursor: {:?}", page.cursor);
+            if let Some(cursor) = page.cursor {
+                let next = plugin
+                    .to_feed_page(
+                        call(
+                            "feed",
+                            serde_json::json!([{ "limit": 6, "cursor": cursor, "kind": "all" }]),
+                        ),
+                        6,
+                    )
+                    .unwrap();
+                show("feed, page 2", &next.items);
+                assert!(
+                    next.items
+                        .iter()
+                        .all(|n| page.items.iter().all(|p| p.webpage_url != n.webpage_url)),
+                    "page 2 repeats page 1"
+                );
+            }
         }
-        if plugin.exports().resolve {
+        if ex.related {
+            let rel = plugin
+                .to_items(call("related", serde_json::json!([items[0].webpage_url, { "limit": 6, "title": items[0].title }])), 6)
+                .unwrap();
+            show("related", &rel);
+        }
+        let mut lists = Vec::new();
+        if ex.search_collections {
+            lists = plugin
+                .to_collection_items(
+                    call("searchCollections", serde_json::json!([query, opts])),
+                    6,
+                )
+                .unwrap();
+            show("searchCollections", &lists);
+        }
+        if ex.collection {
+            // A list found above, and the channel of the first video.
+            let mut urls: Vec<(String, String)> = lists
+                .iter()
+                .take(2)
+                .map(|l| {
+                    (
+                        l.webpage_url.clone(),
+                        l.collection_kind.clone().unwrap_or_default(),
+                    )
+                })
+                .collect();
+            if let Some(ch) = items.iter().find_map(|i| i.details.channel_url.clone()) {
+                urls.push((ch, "channel".into()));
+            }
+            for (url, kind) in urls {
+                let page = plugin
+                    .to_collection(
+                        call(
+                            "collection",
+                            serde_json::json!([url, { "kind": kind, "limit": 6, "offset": 0 }]),
+                        ),
+                        6,
+                    )
+                    .unwrap();
+                show(
+                    &format!(
+                        "collection {url} \"{}\" ({:?} entries)",
+                        page.title, page.item_count
+                    ),
+                    &page.items,
+                );
+                if page.items.len() == 6 {
+                    let next = plugin
+                        .to_collection(
+                            call(
+                                "collection",
+                                serde_json::json!([url, { "kind": kind, "limit": 6, "offset": 6 }]),
+                            ),
+                            6,
+                        )
+                        .unwrap();
+                    show("  next page", &next.items);
+                    assert!(
+                        next.items
+                            .iter()
+                            .all(|n| page.items.iter().all(|p| p.webpage_url != n.webpage_url)),
+                        "page 2 repeats page 1"
+                    );
+                }
+            }
+        }
+        if ex.resolve {
             let out = plugin
                 .script
                 .call(
@@ -2197,9 +2314,13 @@ mod tests {
                     RESOLVE_TIMEOUT,
                 )
                 .unwrap();
-            println!("resolve -> {}", out["streamUrl"]);
-            println!("subtitles -> {}", out["subtitles"]);
+            println!("\nresolve -> {}", out["streamUrl"]);
+            println!(
+                "  title {} | {}x{} | subtitles {}",
+                out["title"], out["width"], out["height"], out["subtitles"]
+            );
             assert!(out["streamUrl"].as_str().unwrap().starts_with("https://"));
         }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
