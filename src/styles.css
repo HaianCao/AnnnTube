@@ -592,7 +592,7 @@ select option {
 .keys-hint { color: var(--subtle); font-size: 12px; margin: 10px 0 0; text-align: center; flex-shrink: 0; }
 
 /* ---------- Empty States ---------- */
-.empty { padding: 64px 20px; text-align: center; color: var(--muted); font-size: 14.5px; line-height: 1.7; max-width: 540px; margin: 0 auto; }
+.empty { padding: 64px 20px; text-align: center; color: var(--muted); font-size: 14.5px; line-height: 1.7; max-width: 540px; margin: 0 auto; overflow-wrap: anywhere; }
 .empty.error { color: #ef4444; }
 .empty.slim { padding: 28px 12px; }
 

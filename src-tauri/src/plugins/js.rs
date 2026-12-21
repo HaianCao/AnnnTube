@@ -90,7 +90,13 @@ const PRELUDE: &str = r#"
     },
     getJson(url, opts) {
       const r = http.get(url, opts);
-      if (r.status < 200 || r.status >= 300) throw new Error("HTTP " + r.status + " for " + url);
+      if (r.status < 200 || r.status >= 300) {
+        // A coded message the app translates, naming the server but not the
+        // whole address (its query can be long and carry the search).
+        const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i.exec(String(url));
+        const err = r.status >= 500 ? "plugin.httpBusy" : "plugin.httpStatus";
+        throw new Error(JSON.stringify({ err, p: { host: m ? m[1] : String(url), status: String(r.status) } }));
+      }
       return JSON.parse(r.body);
     },
   };
@@ -1686,6 +1692,39 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_json_request_names_the_server_not_the_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf).unwrap();
+            s.write_all(
+                b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        });
+        let mut m = manifest(&[PERM_NETWORK, PERM_LOCAL_NETWORK]);
+        m.hosts = vec!["127.0.0.1".into()];
+        let s = JsScript::from_manifest(
+            &m,
+            format!(
+                "function search() {{ return annn.http.getJson('http://127.0.0.1:{port}/find?q=a%20long%20query&rows=16'); }}"
+            ),
+            std::env::temp_dir(),
+        );
+        let err = s
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap_err();
+        server.join().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&err).expect("a coded message");
+        assert_eq!(v["err"], "plugin.httpBusy");
+        assert_eq!(v["p"]["host"], format!("127.0.0.1:{port}"));
+        assert_eq!(v["p"]["status"], "502");
+        assert!(!err.contains("long"), "the query stays out: {err}");
+    }
+
+    #[test]
     fn scripts_have_url_base64_and_hashes() {
         let s = script(
             r#"function search() {
@@ -2177,10 +2216,13 @@ mod tests {
         let ex = plugin.exports();
         println!("hooks: {ex:?}");
         let call = |name: &str, args: serde_json::Value| {
-            plugin
+            let started = std::time::Instant::now();
+            let out = plugin
                 .script
                 .call(name, args, SEARCH_TIMEOUT)
-                .unwrap_or_else(|e| panic!("{name}(): {e}"))
+                .unwrap_or_else(|e| panic!("{name}(): {e}"));
+            println!("{name}() took {:.2}s", started.elapsed().as_secs_f64());
+            out
         };
         let show = |what: &str, items: &[RemoteVideoItem]| {
             println!("\n{what}: {} items", items.len());
