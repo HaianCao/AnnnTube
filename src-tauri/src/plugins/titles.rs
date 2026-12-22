@@ -38,8 +38,6 @@ const NOISE: &[&str] = &[
     "engsub",
     "sub",
     "subs",
-    "tiktok",
-    "youtube",
     "new",
     "best",
     "top",
@@ -166,8 +164,31 @@ const NOISE: &[&str] = &[
     "tiếp",
 ];
 
+/// The names of the installed sources, lowercase: titles often name the site
+/// ("... on Tube"), which says nothing of what the video is about.
+static SOURCES: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Tells which sources are installed. Only a name of one word counts: the words
+/// of a longer one ("Internet Archive") can well be what a video is about.
+pub(super) fn know_sources<'a>(names: impl Iterator<Item = &'a str>) {
+    let mut words: Vec<String> = names
+        .filter_map(|n| title_words(n).try_into().ok())
+        .map(|[word]: [String; 1]| word)
+        .collect();
+    words.sort();
+    if SOURCES.read().is_ok_and(|known| *known == words) {
+        return;
+    }
+    if let Ok(mut known) = SOURCES.write() {
+        *known = words;
+    }
+}
+
 pub(super) fn is_noise(word: &str) -> bool {
     NOISE.contains(&word)
+        || SOURCES
+            .read()
+            .is_ok_and(|known| known.iter().any(|w| w == word))
 }
 
 /// The parts of a title, each as its words, lowercase and in order: a title
@@ -336,6 +357,15 @@ mod tests {
             ["lofi", "hip", "hop", "mix", "study"]
         );
         assert!(topic_words("【MAD】 (live) #1").is_empty());
+    }
+
+    #[test]
+    fn the_name_of_an_installed_source_is_no_topic() {
+        let title = "Zorbtube chess openings internet";
+        assert!(topic_words(title).contains(&"zorbtube".to_string()));
+        know_sources(["ZorbTube", "Internet Zorb"].into_iter());
+        assert_eq!(topic_words(title), ["chess", "openings", "internet"]);
+        know_sources(std::iter::empty());
     }
 
     #[test]

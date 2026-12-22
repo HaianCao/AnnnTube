@@ -672,7 +672,14 @@ pub trait SourcePlugin: Send + Sync {
 fn all_adapters(app: &AppHandle) -> Vec<Box<dyn SourcePlugin>> {
     let mut list = providers::builtin_adapters();
     let dir = registry::plugins_dir(app);
-    for manifest in registry::load_installed_manifests_from(&dir) {
+    let installed = registry::load_installed_manifests_from(&dir);
+    titles::know_sources(
+        installed
+            .iter()
+            .filter(|m| m.kind == "source")
+            .map(|m| m.name.as_str()),
+    );
+    for manifest in installed {
         list.extend(registry::load_adapter(&dir, manifest));
     }
     list
