@@ -1,0 +1,205 @@
+//! Running, watching, pausing and killing the ffmpeg processes of a job.
+
+use crate::utils::silent_cmd;
+use std::process::Stdio;
+use std::time::Duration;
+
+pub(super) enum PumpOutcome {
+    Finished,
+    Cancelled,
+    Stalled,
+}
+
+/// Feeds each stdout line of `child` to `on_line` until the process closes its
+/// output, the job is cancelled, or nothing arrives for `stall` (time spent paused
+/// does not count). A stalled process is killed.
+pub(super) fn pump_progress(
+    child: &mut std::process::Child,
+    stall: Duration,
+    cancelled: &dyn Fn() -> bool,
+    paused: &dyn Fn() -> bool,
+    mut on_line: impl FnMut(&str),
+) -> PumpOutcome {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let Some(stdout) = child.stdout.take() else {
+        return PumpOutcome::Finished;
+    };
+    let (tx, rx) = channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut last = std::time::Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(line) => {
+                last = std::time::Instant::now();
+                on_line(&line);
+            }
+            Err(RecvTimeoutError::Disconnected) => return PumpOutcome::Finished,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if cancelled() {
+            return PumpOutcome::Cancelled;
+        }
+        if paused() {
+            last = std::time::Instant::now();
+            continue;
+        }
+        if last.elapsed() > stall {
+            let _ = child.kill();
+            return PumpOutcome::Stalled;
+        }
+    }
+}
+
+pub(super) fn parse_time_to_secs(t: &str) -> Option<f64> {
+    let mut parts = t.split(':');
+    let h: f64 = parts.next()?.parse().ok()?;
+    let m: f64 = parts.next()?.parse().ok()?;
+    let s: f64 = parts.next()?.parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+pub(super) fn suspend_proc(suspend: bool, pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        let verb = if suspend { "Suspend" } else { "Resume" };
+        let script = format!(
+            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class N32 {{ [DllImport(\"ntdll.dll\")] public static extern int Nt{verb}Process(IntPtr h); }}'; \
+             $p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             if ($p) {{ $r = [N32]::Nt{verb}Process($p.Handle); if ($r -eq 0) {{ exit 0 }} else {{ exit 2 }} }} else {{ exit 1 }}"
+        );
+        silent_cmd("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    #[cfg(unix)]
+    {
+        let sig = if suspend { "-STOP" } else { "-CONT" };
+        silent_cmd("kill")
+            .args([sig, &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
+pub(super) fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    let _ = silent_cmd("taskkill")
+        .args(["/PID", &pid.to_string(), "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    #[cfg(unix)]
+    let _ = silent_cmd("kill")
+        .args(["-9", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+pub(super) fn is_ffmpeg_pid_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(out) = silent_cmd("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("(Get-Process -Id {pid} -ErrorAction SilentlyContinue).ProcessName"),
+            ])
+            .output()
+        else {
+            return false;
+        };
+        String::from_utf8_lossy(&out.stdout).trim().to_lowercase() == "ffmpeg"
+    }
+    #[cfg(unix)]
+    {
+        let Ok(out) = silent_cmd("ps")
+            .args(["-p", &pid.to_string(), "-o", "comm="])
+            .output()
+        else {
+            return false;
+        };
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .to_lowercase()
+            .contains("ffmpeg")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_time_handles_ffmpeg_format() {
+        assert_eq!(parse_time_to_secs("00:01:30.50"), Some(90.5));
+        assert_eq!(parse_time_to_secs("01:00:00.00"), Some(3600.0));
+        assert_eq!(parse_time_to_secs("invalid"), None);
+    }
+
+    #[cfg(windows)]
+    fn silent_child(secs: u32, print: bool) -> std::process::Child {
+        let script = if print {
+            format!("1..{secs} | % {{ Write-Output \"out_time=00:00:0$_.0\"; Start-Sleep -Milliseconds 200 }}")
+        } else {
+            format!("Start-Sleep -Seconds {secs}")
+        };
+        silent_cmd("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_silent_process_is_killed_as_stalled() {
+        let mut child = silent_child(30, false);
+        let t = std::time::Instant::now();
+        let out = pump_progress(
+            &mut child,
+            Duration::from_secs(2),
+            &|| false,
+            &|| false,
+            |_| {},
+        );
+        assert!(matches!(out, PumpOutcome::Stalled));
+        assert!(t.elapsed() < Duration::from_secs(10));
+        assert!(child.wait().is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn progress_lines_reach_the_callback_and_finish() {
+        let mut child = silent_child(5, true);
+        let mut seen = Vec::new();
+        // Generous: a cold PowerShell on a busy CI runner can take several
+        // seconds before its first line, which is not what is tested here.
+        let out = pump_progress(
+            &mut child,
+            Duration::from_secs(60),
+            &|| false,
+            &|| false,
+            |l| seen.extend(l.strip_prefix("out_time=").and_then(parse_time_to_secs)),
+        );
+        let _ = child.wait();
+        assert!(matches!(out, PumpOutcome::Finished));
+        assert_eq!(seen, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+}
