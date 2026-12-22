@@ -158,6 +158,21 @@ fn keep_feed_cursor(key: CursorKey, cursor: String) {
     }
 }
 
+/// Runs a search the app makes on its own, first without the user's account,
+/// so that it does not enter the search history the site keeps of them. With
+/// it only when the site refuses otherwise.
+pub(super) fn search_apart<T>(
+    ctx: &PluginContext<'_>,
+    search: impl Fn(&PluginContext<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    if !ctx.cookies.any() {
+        return search(ctx);
+    }
+    let mut apart = ctx.clone();
+    apart.cookies = Cookies::None;
+    search(&apart).or_else(|_| search(ctx))
+}
+
 /// Whether a source's own recommendations can be had: it has some, and they
 /// need no sign-in or the user signed in (see `Cookies`).
 pub(super) fn own_feed_ready(caps: &PluginCapabilities, cookies: &Cookies) -> bool {
@@ -437,9 +452,9 @@ pub fn default_recommend<P: SourcePlugin + ?Sized>(
                 } else {
                     RecOrigin::Topic(q.text.clone())
                 };
-                let found = plugin
-                    .search(ctx, &q.text, per_query, q.offset)
-                    .unwrap_or_default();
+                let found =
+                    search_apart(ctx, |ctx| plugin.search(ctx, &q.text, per_query, q.offset))
+                        .unwrap_or_default();
                 tagged(found, origin)
             }));
         }
@@ -527,8 +542,10 @@ pub fn default_related<P: SourcePlugin + ?Sized>(
         return Ok(Vec::new());
     }
     let same_title = |t: &str| t.trim().to_lowercase() == title.trim().to_lowercase();
-    Ok(plugin
-        .search(ctx, &q, limit.saturating_add(2), 0)?
+    let found = search_apart(ctx, |ctx| {
+        plugin.search(ctx, &q, limit.saturating_add(2), 0)
+    })?;
+    Ok(found
         .into_iter()
         // A copy under the same title is the same video to the viewer.
         .filter(|i| !same_link(&i.webpage_url, url) && !same_title(&i.title))

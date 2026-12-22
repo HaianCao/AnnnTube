@@ -127,6 +127,7 @@ async fn collections_found(
 ) -> Result<Vec<RemoteVideoItem>, String> {
     let count = limit.unwrap_or(12).clamp(1, 30);
     let offset = offset.unwrap_or(0).min(400);
+    let own_idea = query.as_deref().is_none_or(|q| q.trim().is_empty());
     let queries: Vec<String> = match query.map(|q| q.trim().to_string()) {
         Some(q) if !q.is_empty() => vec![q],
         _ => {
@@ -159,9 +160,15 @@ async fn collections_found(
                     let adapter = &src.adapter;
                     handles.push(s.spawn(move || {
                         let info = adapter.info();
-                        let mut items = adapter
-                            .search_collections(&ctx, q, per, offset)
-                            .unwrap_or_default();
+                        let search = |ctx: &PluginContext<'_>| {
+                            adapter.search_collections(ctx, q, per, offset)
+                        };
+                        let mut items = if own_idea {
+                            search_apart(&ctx, search)
+                        } else {
+                            search(&ctx)
+                        }
+                        .unwrap_or_default();
                         for it in items.iter_mut() {
                             it.plugin_id = info.id.clone();
                             it.plugin_name = info.name.clone();
