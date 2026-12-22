@@ -173,3 +173,15 @@ export function cardThumbnail(url: string | null | undefined, isShort = false): 
   }
   return url;
 }
+
+/** The day of a moment (milliseconds since 1970), as people of `lang` write it. */
+export function fmtDate(ms: number, lang: string): string {
+  if (!ms) return "";
+  const opts: Intl.DateTimeFormatOptions = { day: "2-digit", month: "2-digit", year: "numeric" };
+  try {
+    return new Date(ms).toLocaleDateString(locale(lang), opts);
+  } catch {
+    // An extension's language code the system does not know.
+    return new Date(ms).toLocaleDateString(undefined, opts);
+  }
+}

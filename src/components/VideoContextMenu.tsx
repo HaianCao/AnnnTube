@@ -10,6 +10,7 @@ export function VideoContextMenu({
   menu,
   onClose,
   onChanged,
+  onError,
   onDownload,
   onEdit,
   onDelete,
@@ -20,6 +21,7 @@ export function VideoContextMenu({
   onClose: () => void;
   /** After the video's progress changed. */
   onChanged: () => void;
+  onError: (message: string) => void;
   onDownload: (item: VideoItem) => void;
   onEdit: (item: VideoItem) => void;
   onDelete: (item: VideoItem) => void;
@@ -33,6 +35,14 @@ export function VideoContextMenu({
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
   }, [menu]);
+  const act = async (change: () => Promise<unknown>) => {
+    try {
+      await change();
+      onChanged();
+    } catch (e) {
+      onError(String(e));
+    }
+  };
   return (
     <div
       ref={ref}
@@ -51,12 +61,7 @@ export function VideoContextMenu({
           const item = menu.item;
           const key = item.mediaKey ?? item.path;
           onClose();
-          if (item.watched) {
-            await clearProgress(key);
-          } else {
-            await markWatched(key, item.duration);
-          }
-          onChanged();
+          await act(() => (item.watched ? clearProgress(key) : markWatched(key, item.duration)));
         }}
       >
         {menu.item.watched ? <RotateCcwIcon size={15} /> : <CheckIcon size={15} />}
@@ -69,8 +74,7 @@ export function VideoContextMenu({
             const item = menu.item;
             const key = item.mediaKey ?? item.path;
             onClose();
-            await clearProgress(key);
-            onChanged();
+            await act(() => clearProgress(key));
           }}
         >
           <TrashIcon size={15} />
@@ -108,7 +112,7 @@ export function VideoContextMenu({
             onClick={() => {
               const path = menu.item.path;
               onClose();
-              void revealInFolder(path);
+              void revealInFolder(path).catch((e) => onError(String(e)));
             }}
           >
             <FolderIcon size={15} />

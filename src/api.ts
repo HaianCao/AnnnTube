@@ -199,7 +199,6 @@ export const pluginResolve = (url: string) =>
   invoke<RemoteStreamInfo>("plugin_resolve", { url });
 export const pluginDownload = (url: string, destDir: string, title?: string) =>
   invoke<string>("plugin_download", { url, destDir, title });
-/** Stops the download `id`, running or still waiting its turn. */
 export interface PluginLogLine {
   /** Milliseconds since 1970. */
   at: number;
@@ -238,6 +237,7 @@ export const pluginSettings = (id: string) => invoke<PluginSettings>("plugin_set
 /** A secret sent as null keeps the saved one; null elsewhere resets to the default. */
 export const setPluginSettings = (id: string, values: Record<string, string | number | boolean | null>) =>
   invoke<void>("set_plugin_settings", { id, values });
+/** Stops the download `id`, running or still waiting its turn. */
 export const cancelDownload = (id: string) => invoke("cancel_download", { id });
 export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
 
@@ -262,14 +262,4 @@ export function fmtSize(bytes: number): string {
     i++;
   }
   return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
-}
-
-export function fmtDate(ms: number): string {
-  if (!ms) return "";
-  const d = new Date(ms);
-  return d.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
 }

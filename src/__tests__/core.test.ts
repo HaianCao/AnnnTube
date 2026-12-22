@@ -17,6 +17,7 @@ import { downloadAmount, formatBytes, pickNotes, progressPercent, usableCachedUp
 import { chunkRows } from "../components/VirtualGrid";
 import { domainsOverlap, sharedDomains } from "../extensionDomains";
 import { pressable } from "../a11y";
+import { isInsideLibrary } from "../paths";
 import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
 describe("i18n dictionary integrity", () => {
@@ -500,5 +501,15 @@ describe("parseVolume", () => {
     expect(parseVolume("loud")).toBe(0.8);
     expect(parseVolume("1.5")).toBe(0.8);
     expect(parseVolume("-0.1")).toBe(0.8);
+  });
+});
+
+describe("isInsideLibrary on each system", () => {
+  it("ignores case and slashes only on Windows paths", () => {
+    expect(isInsideLibrary("d:/videos/Anime", "D:\\Videos")).toBe(true);
+    expect(isInsideLibrary("D:\\Videos2", "D:\\Videos")).toBe(false);
+    expect(isInsideLibrary("/home/me/videos/a", "/home/me/videos/")).toBe(true);
+    expect(isInsideLibrary("/home/me/Videos", "/home/me/videos")).toBe(false);
+    expect(isInsideLibrary("/home/me/videos2", "/home/me/videos")).toBe(false);
   });
 });

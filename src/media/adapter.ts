@@ -69,7 +69,7 @@ export function sourceLabel(sourceId: string): string {
 }
 
 export function fromLocalVideo(v: VideoItem): UnifiedMediaItem {
-  const mediaKind: MediaKind = v.duration > 0 && v.duration <= 62 ? "short" : "video";
+  const mediaKind: MediaKind = isShortLength("local", v.duration) ? "short" : "video";
   return {
     key: v.path,
     sourceId: "local",

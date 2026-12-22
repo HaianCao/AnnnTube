@@ -156,16 +156,7 @@ export function MarkdownView({ content }: { content: string }) {
 
     // Standalone bare https:// video URL
     if (trimmed.startsWith("https://") && VIDEO_EXT_RE.test(trimmed) && !/\s/.test(trimmed)) {
-      blocks.push(
-        <video
-          key={`vid-${i}`}
-          className="md-video"
-          src={trimmed}
-          controls
-          playsInline
-          preload="metadata"
-        />,
-      );
+      blocks.push(<MarkdownMedia key={`vid-${i}`} url={trimmed} alt="" />);
       i++;
       continue;
     }
@@ -256,8 +247,11 @@ export function MarkdownView({ content }: { content: string }) {
       continue;
     }
 
-    // Paragraph
-    const pLines: string[] = [];
+    // Paragraph. The first line is always taken: one that only looks like
+    // another block (`#tag`, a lone `|`) must not be left for the next round,
+    // which would never end.
+    const pLines: string[] = [trimmed];
+    i++;
     while (
       i < lines.length &&
       lines[i].trim() &&

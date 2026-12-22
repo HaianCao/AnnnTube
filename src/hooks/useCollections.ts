@@ -3,11 +3,21 @@ import { pluginCollection, pluginSearchCollections } from "../api";
 import type { CollectionView } from "../components/CollectionPage";
 import type { CollectionKind, RemoteVideoItem } from "../types";
 
+type StackEntry = CollectionView & { nextOffset: number };
+
+const COLLECTION_PAGE = 24;
+
 /** Channels, playlists and series: the ones opened, one inside another, and
  * the shelves of them on Home and in search results. */
 export function useCollections(hasCollectionSearch: boolean) {
   // Opened collections, outermost first (a series, then one of its seasons).
-  const [collStack, setCollStack] = useState<(CollectionView & { nextOffset: number })[]>([]);
+  const [collStack, showCollStack] = useState<StackEntry[]>([]);
+  // The same, readable at once after a change (the state only is once rendered).
+  const stackRef = useRef<StackEntry[]>([]);
+  const setCollStack = (change: StackEntry[] | ((stack: StackEntry[]) => StackEntry[])) => {
+    stackRef.current = typeof change === "function" ? change(stackRef.current) : change;
+    showCollStack(stackRef.current);
+  };
   const collection = collStack.length > 0 ? collStack[collStack.length - 1] : null;
   const collectionReqRef = useRef(0);
   // Channels, playlists and series on Home, from the feed's topics.
@@ -39,7 +49,6 @@ export function useCollections(hasCollectionSearch: boolean) {
     else setSearchColls({ q: query, items, loading: false });
   };
 
-  const COLLECTION_PAGE = 24;
   /** Loads a page of a collection: a new one on its own ("replace"), one
    * opened from inside the current one ("push"), or more of the current one.
    * Gives the page's entries (none when it failed or was overtaken). */
@@ -61,18 +70,16 @@ export function useCollections(hasCollectionSearch: boolean) {
       nextOffset: 0,
     };
     // A level left while loading keeps what it had, and may load more later.
-    const settle = (v: (typeof collStack)[number]) => (v.loading ? { ...v, loading: false, hasMore: true } : v);
-    let offset = 0;
+    const settle = (v: StackEntry) => (v.loading ? { ...v, loading: false, hasMore: true } : v);
+    const offset = mode === "append" ? (stackRef.current[stackRef.current.length - 1]?.nextOffset ?? 0) : 0;
     setCollStack((stack) => {
       if (mode === "append" && stack.length > 0) {
         const top = stack[stack.length - 1];
-        offset = top.nextOffset;
         return [...stack.slice(0, -1), { ...top, loading: true, error: undefined }];
       }
       return mode === "push" ? [...stack.map(settle), blank] : [blank];
     });
-    // setCollStack runs its updater at once, so `offset` is set by now.
-    const updateTop = (f: (v: (typeof collStack)[number]) => (typeof collStack)[number]) =>
+    const updateTop = (f: (v: StackEntry) => StackEntry) =>
       setCollStack((stack) =>
         stack.length > 0 && stack[stack.length - 1].url === url ? [...stack.slice(0, -1), f(stack[stack.length - 1])] : stack,
       );

@@ -2,14 +2,15 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { moveMenuFocus, pressable } from "../a11y";
 import { fmtDuration } from "../api";
 import { useI18n } from "../i18n";
+import { cardThumbnail } from "../mediaFormat";
 import type { MediaDetails } from "../types";
+import { CardTitle } from "./CardTitle";
 import { DownloadIcon, FilmIcon, MoreIcon, PlaySolidIcon } from "./Icons";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 
 interface Props {
   title: string;
   subtitle: string;
-  /** Why it is recommended, shown under the subtitle. */
   thumbnail: string | null;
   duration: number;
   isShort?: boolean;
@@ -74,9 +75,6 @@ function CardMenu({ x, y, items, onClose }: { x: number; y: number; items: CardM
     </div>
   );
 }
-
-import { CardTitle } from "./CardTitle";
-import { cardThumbnail } from "../mediaFormat";
 
 export function RemoteCard({
   title,

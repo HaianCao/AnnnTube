@@ -86,6 +86,7 @@ export function SearchResults({
       )}
       {searching && <CardSkeletons cols={cols.video} />}
       {error && <div className="empty error">{error}</div>}
+      {!searching && !error && results.length === 0 && <div className="empty">{t("lib.searchEmpty")}</div>}
       {!searching && results.length > 0 && (
         <>
           {(() => {

@@ -89,8 +89,12 @@ import { PagedRow } from "./components/PagedRow";
 type SortBy = "recent" | "name" | "duration";
 type FilterBy = "all" | "unwatched" | "compressed";
 
+/** Names in the system's order, "Ep 2" before "Ep 10". */
+const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const byName = (a: { name: string }, b: { name: string }) => nameOrder.compare(a.name, b.name);
+
 export default function App() {
-  const { setLang, t } = useI18n();
+  const { setLang, t, availableLangs, registerLocale } = useI18n();
   const update = useAppUpdate();
   const [updateOpen, setUpdateOpen] = useState(false);
   const caps = useCapabilities();
@@ -106,6 +110,7 @@ export default function App() {
   const [root, setRoot] = useState<string>("");
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const scannedRoot = useRef("");
   const [error, setError] = useState<string>("");
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>("home");
@@ -161,6 +166,19 @@ export default function App() {
   useMemo(() => {
     setCardThumbnailRules(plugins.flatMap((p) => p.card_thumbnail_rules ?? []));
     setSourceNames(plugins);
+  }, [plugins]);
+
+  // An updated language pack: the language keeps a copy of its texts, made when
+  // it was applied.
+  useEffect(() => {
+    for (const p of plugins) {
+      const known = availableLangs.some((l) => l.code === p.locale_code);
+      if (known && p.locale_code && p.locale_name && p.locale_dict) {
+        registerLocale(p.locale_code, p.locale_name, p.locale_dict);
+      }
+    }
+    // Only when the installed extensions change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plugins]);
 
   const reloadPlugins = () => {
@@ -226,6 +244,7 @@ export default function App() {
     remoteLoadingMore,
     remoteHasMore,
     remoteError,
+    remoteAnswered,
     remoteQueryRef,
     remoteBusyRef,
     remoteHasMoreRef,
@@ -329,6 +348,8 @@ export default function App() {
     else dropRecommendations(() => true);
     if (view === "shorts") void loadShortRecommendations(false, true);
     else dropShortRecommendations(() => true);
+    // Only when the sources change; a page opened later loads its own feed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceKey]);
 
   /** Not interested: leaves the video, or its channel, out of recommendations
@@ -373,6 +394,8 @@ export default function App() {
     if (view === "shorts" && hasSearchPlugin && shortRecs.length === 0 && !shortRecsLoading) {
       void loadShortRecommendations();
     }
+    // Only on opening the page: an empty answer must not be asked again at once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, hasSearchPlugin]);
 
   const openCollection = (url: string, kind: CollectionKind | null, title = "", inside = false) => {
@@ -385,12 +408,13 @@ export default function App() {
 
   const playRemoteUrl = async (url: string, fallbackTitle?: string) => {
     // A channel or playlist link opens as a list, when its extension says so.
+    const reqId = ++resolveReqRef.current;
     const linkKind = await pluginLinkKind(url).catch(() => null);
+    if (reqId !== resolveReqRef.current) return;
     if (linkKind) {
       openCollection(url, linkKind);
       return;
     }
-    const reqId = ++resolveReqRef.current;
     setResolvingUrl(url);
     showToast(t("app.toastResolving"));
     try {
@@ -560,8 +584,9 @@ export default function App() {
         const saved = await getSetting("library_root");
         const paths = await getAppPaths();
         setRoot(saved || paths.default_root);
-      } catch {
-        setRoot("");
+      } catch (e) {
+        setError(String(e));
+        setLoading(false);
       }
     })();
   }, []);
@@ -589,7 +614,12 @@ export default function App() {
     if (!root) return;
     let alive = true;
     (async () => {
-      setLoading(true);
+      // Looking through the same folder again keeps its videos on screen.
+      if (scannedRoot.current !== root) {
+        scannedRoot.current = root;
+        setVideos([]);
+        setLoading(true);
+      }
       setError("");
       try {
         const list = await scanVideos(root);
@@ -671,7 +701,7 @@ export default function App() {
     });
     const sorted = [...list];
     if (sortBy === "name") {
-      sorted.sort((a, b) => a.name.localeCompare(b.name, "vi", { numeric: true, sensitivity: "base" }));
+      sorted.sort((a, b) => byName(a, b));
     } else if (sortBy === "duration") {
       sorted.sort((a, b) => b.duration - a.duration);
     } else {
@@ -681,11 +711,11 @@ export default function App() {
   }, [localWithMeta, query, sortBy, filterBy]);
 
   const localShorts = useMemo(
-    () => filtered.filter((v) => v.duration > 0 && v.duration <= 62),
+    () => filtered.filter((v) => isShortLength("local", v.duration)),
     [filtered],
   );
   const localLongVideos = useMemo(
-    () => filtered.filter((v) => !(v.duration > 0 && v.duration <= 62)),
+    () => filtered.filter((v) => !isShortLength("local", v.duration)),
     [filtered],
   );
   const recShortsUnified = useMemo<UnifiedMediaItem[]>(
@@ -724,7 +754,7 @@ export default function App() {
   const nextVideo = useMemo(() => {
     if (!playing || (playing.sourceId && playing.sourceId !== "local")) return null;
     const ordered = [...localLongVideos].sort((a, b) =>
-      a.name.localeCompare(b.name, "vi", { numeric: true, sensitivity: "base" }),
+      byName(a, b),
     );
     const idx = ordered.findIndex((v) => v.path === playing.path);
     return idx >= 0 && idx + 1 < ordered.length ? ordered[idx + 1] : null;
@@ -883,6 +913,9 @@ export default function App() {
 
   /** Opens one of the sidebar's pages, closing what plays and what is open. */
   const navigate = (v: View) => {
+    // A video still being looked up must not open over the page chosen since.
+    resolveReqRef.current += 1;
+    setResolvingUrl("");
     setView(v);
     setPlaying(null);
     setShortsFeed(null);
@@ -941,7 +974,7 @@ export default function App() {
       <TopBar
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((o) => !o)}
-        onHome={() => { setPlaying(null); setView("home"); }}
+        onHome={() => navigate("home")}
         query={query}
         onQueryChange={setQuery}
         onClearResults={clearRemoteSearch}
@@ -1246,8 +1279,13 @@ export default function App() {
                   <button
                     className="ghost-btn danger-btn-top"
                     onClick={async () => {
-                      await clearHistory();
-                      setHistory([]);
+                      if (!(await askConfirm(t("app.confirmClearHistory"), { kind: "warning" }))) return;
+                      try {
+                        await clearHistory();
+                        setHistory([]);
+                      } catch (e) {
+                        showError(String(e));
+                      }
                     }}
                   >
                     <TrashIcon size={14} />
@@ -1313,7 +1351,7 @@ export default function App() {
             view !== "extensions" &&
             view !== "settings" &&
             view !== "queue" &&
-            (remoteSearching || remoteError || remoteResults.length > 0) && (
+            (remoteSearching || remoteError || remoteAnswered) && (
               <SearchResults
                 kindFilter={kindFilter}
                 onKindFilter={setKindFilter}
@@ -1394,6 +1432,7 @@ export default function App() {
           menu={ctxMenu}
           onClose={() => setCtxMenu(null)}
           onChanged={() => setRefreshKey((k) => k + 1)}
+          onError={showError}
           onDownload={(item) => void downloadRemote(item.mediaKey ?? item.path, item.name)}
           onEdit={(item) => setImportModal({ editItem: item })}
           onDelete={(item) => void handleDeleteVideo(item)}

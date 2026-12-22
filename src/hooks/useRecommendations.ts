@@ -3,214 +3,155 @@ import { newFeedSeed, pluginRecommendations } from "../api";
 import type { RecBlock } from "../homeLayout";
 import type { RemoteVideoItem } from "../types";
 
-/** Home's recommended videos (Shorts among them), page by page.
- * `perPage`: how many to ask for at a time; `onRefresh` runs with the feed's
- * seed each time the feed starts again. */
-export function useRecommendations(enabled: boolean, perPage: number, onRefresh: (seed: number) => void) {
-  const [recs, setRecs] = useState<RemoteVideoItem[]>([]);
-  const [recsLoading, setRecsLoading] = useState(false);
-  const [recsLoadingMore, setRecsLoadingMore] = useState(false);
-  const [recsHasMore, setRecsHasMore] = useState(false);
-  const recsOffsetRef = useRef(0);
-  const recsBusyRef = useRef(false);
-  const recsHasMoreRef = useRef(false);
-  const recsUrlsRef = useRef<Set<string>>(new Set());
-  const recsEmptyStreak = useRef(0);
+/** How far the feed moves on with each page (`RECS_PAGE_STEP` in the backend). */
+const PAGE_STEP = 6;
+/** Pages in a row without anything new after which the feed counts as ended. */
+const MAX_EMPTY_PAGES = 3;
+
+interface FeedOptions {
+  enabled: boolean;
+  /** How many to ask for at a time. */
+  perPage: number;
+  kind: "all" | "short";
+  /** Whether a page's new items make the page on screen longer. */
+  grows: (fresh: RemoteVideoItem[]) => boolean;
+  /** Runs with the feed's seed each time the feed starts again. */
+  onRefresh?: (seed: number) => void;
+  /** Runs when a new first page takes the place of what was there. */
+  onReplaced?: () => void;
+}
+
+/** A feed of recommendations, page by page, each video once. */
+function useFeed({ enabled, perPage, kind, grows, onRefresh, onReplaced }: FeedOptions) {
+  const [items, setItems] = useState<RemoteVideoItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const offsetRef = useRef(0);
+  const busyRef = useRef(false);
+  const hasMoreRef = useRef(false);
+  const urlsRef = useRef<Set<string>>(new Set());
+  const emptyStreak = useRef(0);
   // Each feed keeps one seed while it grows; Refresh draws a new one, so it
   // really brings other videos instead of the same first page again.
-  const recsSeedRef = useRef(newFeedSeed());
-  const recsGenRef = useRef(0);
-  // The Home layout already on screen, which loading more only extends below.
-  const recLayoutRef = useRef<{ key: string; blocks: RecBlock[] } | null>(null);
+  const seedRef = useRef(newFeedSeed());
+  const genRef = useRef(0);
 
-  const loadRecommendations = async (append = false, reseed = false) => {
+  const setMore = (more: boolean) => {
+    hasMoreRef.current = more;
+    setHasMore(more);
+  };
+  const countEmptyPage = () => {
+    emptyStreak.current += 1;
+    if (emptyStreak.current >= MAX_EMPTY_PAGES) setMore(false);
+  };
+
+  const load = async (append = false, reseed = false) => {
     if (!enabled) {
       if (!append) {
-        setRecs([]);
-        recsUrlsRef.current.clear();
-        recsHasMoreRef.current = false;
-        setRecsHasMore(false);
+        // An answer still on its way is for a feed turned off since.
+        genRef.current += 1;
+        busyRef.current = false;
+        setLoading(false);
+        setLoadingMore(false);
+        setItems([]);
+        urlsRef.current.clear();
+        setMore(false);
       }
       return;
     }
     // A refresh always goes ahead; a load-more still running is then dropped.
-    if (append && (recsBusyRef.current || !recsHasMoreRef.current)) return;
-    if (!append && recsBusyRef.current && !reseed) return;
-    const gen = ++recsGenRef.current;
-    recsBusyRef.current = true;
+    if (append && (busyRef.current || !hasMoreRef.current)) return;
+    if (!append && busyRef.current && !reseed) return;
+    const gen = ++genRef.current;
+    busyRef.current = true;
     if (append) {
-      setRecsLoadingMore(true);
+      setLoadingMore(true);
     } else {
-      setRecsLoading(true);
-      if (reseed) recsSeedRef.current = newFeedSeed();
-      onRefresh(recsSeedRef.current);
-      recsOffsetRef.current = 0;
-      recsUrlsRef.current.clear();
-      recsHasMoreRef.current = false;
-      setRecsHasMore(false);
-      recsEmptyStreak.current = 0;
+      setLoading(true);
+      if (reseed) seedRef.current = newFeedSeed();
+      onRefresh?.(seedRef.current);
+      offsetRef.current = 0;
+      urlsRef.current.clear();
+      setMore(false);
+      emptyStreak.current = 0;
     }
+    const offset = offsetRef.current;
     try {
-      const nextOff = append ? recsOffsetRef.current : 0;
-      const list = await pluginRecommendations(perPage, "all", nextOff, recsSeedRef.current);
-      if (gen !== recsGenRef.current) return;
+      const list = await pluginRecommendations(perPage, kind, offset, seedRef.current);
+      if (gen !== genRef.current) return;
+      const fresh = list.filter((x) => !urlsRef.current.has(x.webpage_url));
+      for (const item of fresh) urlsRef.current.add(item.webpage_url);
+      offsetRef.current = offset + PAGE_STEP;
       if (append) {
-        const fresh = list.filter((x) => !recsUrlsRef.current.has(x.webpage_url));
-        for (const item of fresh) recsUrlsRef.current.add(item.webpage_url);
-        if (fresh.length > 0) setRecs((prev) => [...prev, ...fresh]);
-        // Shorts only wait for videos to be placed between them (see planRecBlocks),
-        // so a page that brings no new video does not make Home longer and the
-        // bottom stays in view. Count it like an empty page so loading stops.
-        if (fresh.some((x) => x.media_kind !== "short")) {
-          recsEmptyStreak.current = 0;
-        } else {
-          recsEmptyStreak.current += 1;
-          if (recsEmptyStreak.current >= 3) {
-            recsHasMoreRef.current = false;
-            setRecsHasMore(false);
-          }
-        }
-        recsOffsetRef.current = nextOff + 6;
+        if (fresh.length > 0) setItems((prev) => [...prev, ...fresh]);
+        if (grows(fresh)) emptyStreak.current = 0;
+        else countEmptyPage();
       } else {
-        recsUrlsRef.current = new Set(list.map((x) => x.webpage_url));
-        recLayoutRef.current = null;
-        setRecs(list);
-        recsOffsetRef.current = 6;
-        const more = list.length > 0;
-        recsHasMoreRef.current = more;
-        setRecsHasMore(more);
+        onReplaced?.();
+        setItems(list);
+        setMore(list.length > 0);
       }
     } catch {
-      if (gen !== recsGenRef.current) return;
-      if (append) {
-        recsEmptyStreak.current += 1;
-        if (recsEmptyStreak.current >= 3) {
-          recsHasMoreRef.current = false;
-          setRecsHasMore(false);
-        }
-      }
+      if (gen === genRef.current && append) countEmptyPage();
     } finally {
-      if (gen === recsGenRef.current) {
-        recsBusyRef.current = false;
-        setRecsLoadingMore(false);
-        setRecsLoading(false);
+      if (gen === genRef.current) {
+        busyRef.current = false;
+        setLoadingMore(false);
+        setLoading(false);
       }
     }
   };
 
-  /** Takes recommendations off the feed, keeping them seen so they do not come back. */
-  const dropRecommendations = (drop: (r: RemoteVideoItem) => boolean) =>
-    setRecs((prev) => prev.filter((r) => !drop(r)));
+  /** Takes items off the feed, keeping them seen so they do not come back. */
+  const drop = (gone: (r: RemoteVideoItem) => boolean) => setItems((prev) => prev.filter((r) => !gone(r)));
 
+  return { items, loading, loadingMore, hasMore, busyRef, hasMoreRef, load, drop };
+}
+
+/** Home's recommended videos (Shorts among them), page by page.
+ * `perPage`: how many to ask for at a time; `onRefresh` runs with the feed's
+ * seed each time the feed starts again. */
+export function useRecommendations(enabled: boolean, perPage: number, onRefresh: (seed: number) => void) {
+  // The Home layout already on screen, which loading more only extends below.
+  const recLayoutRef = useRef<{ key: string; blocks: RecBlock[] } | null>(null);
+  const feed = useFeed({
+    enabled,
+    perPage,
+    kind: "all",
+    // Shorts only wait for videos to be placed between them (see planRecBlocks),
+    // so a page that brings no new video does not make Home longer and the
+    // bottom stays in view. Count it like an empty page so loading stops.
+    grows: (fresh) => fresh.some((x) => x.media_kind !== "short"),
+    onRefresh,
+    onReplaced: () => {
+      recLayoutRef.current = null;
+    },
+  });
   return {
-    recs,
-    dropRecommendations,
-    recsLoading,
-    recsLoadingMore,
-    recsHasMore,
-    recsBusyRef,
-    recsHasMoreRef,
+    recs: feed.items,
+    dropRecommendations: feed.drop,
+    recsLoading: feed.loading,
+    recsLoadingMore: feed.loadingMore,
+    recsHasMore: feed.hasMore,
+    recsBusyRef: feed.busyRef,
+    recsHasMoreRef: feed.hasMoreRef,
     recLayoutRef,
-    loadRecommendations,
+    loadRecommendations: feed.load,
   };
 }
 
 /** The Shorts page's recommended Shorts, page by page. */
 export function useShortRecommendations(enabled: boolean) {
-  const [shortRecs, setShortRecs] = useState<RemoteVideoItem[]>([]);
-  const [shortRecsLoading, setShortRecsLoading] = useState(false);
-  const [shortRecsLoadingMore, setShortRecsLoadingMore] = useState(false);
-  const [shortRecsHasMore, setShortRecsHasMore] = useState(false);
-  const shortRecsOffsetRef = useRef(0);
-  const shortRecsBusyRef = useRef(false);
-  const shortRecsHasMoreRef = useRef(false);
-  const shortRecsUrlsRef = useRef<Set<string>>(new Set());
-  const shortRecsEmptyStreak = useRef(0);
-  const shortRecsGenRef = useRef(0);
-  const shortRecsSeedRef = useRef(newFeedSeed());
-
-  const loadShortRecommendations = async (append = false, reseed = false) => {
-    if (!enabled) {
-      if (!append) {
-        setShortRecs([]);
-        shortRecsUrlsRef.current.clear();
-        shortRecsHasMoreRef.current = false;
-        setShortRecsHasMore(false);
-      }
-      return;
-    }
-    // A refresh always goes ahead; a load-more still running is then dropped.
-    if (append && (shortRecsBusyRef.current || !shortRecsHasMoreRef.current)) return;
-    if (!append && shortRecsBusyRef.current && !reseed) return;
-    const gen = ++shortRecsGenRef.current;
-    shortRecsBusyRef.current = true;
-    if (append) {
-      setShortRecsLoadingMore(true);
-    } else {
-      setShortRecsLoading(true);
-      if (reseed) shortRecsSeedRef.current = newFeedSeed();
-      shortRecsOffsetRef.current = 0;
-      shortRecsUrlsRef.current.clear();
-      shortRecsHasMoreRef.current = false;
-      setShortRecsHasMore(false);
-      shortRecsEmptyStreak.current = 0;
-    }
-    try {
-      const nextOff = append ? shortRecsOffsetRef.current : 0;
-      const list = await pluginRecommendations(15, "short", nextOff, shortRecsSeedRef.current);
-      if (gen !== shortRecsGenRef.current) return;
-      if (append) {
-        const fresh = list.filter((x) => !shortRecsUrlsRef.current.has(x.webpage_url));
-        for (const item of fresh) shortRecsUrlsRef.current.add(item.webpage_url);
-        if (fresh.length > 0) {
-          setShortRecs((prev) => [...prev, ...fresh]);
-          shortRecsEmptyStreak.current = 0;
-        } else {
-          shortRecsEmptyStreak.current += 1;
-          if (shortRecsEmptyStreak.current >= 3) {
-            shortRecsHasMoreRef.current = false;
-            setShortRecsHasMore(false);
-          }
-        }
-        shortRecsOffsetRef.current = nextOff + 6;
-      } else {
-        shortRecsUrlsRef.current = new Set(list.map((x) => x.webpage_url));
-        setShortRecs(list);
-        shortRecsOffsetRef.current = 6;
-        const more = list.length > 0;
-        shortRecsHasMoreRef.current = more;
-        setShortRecsHasMore(more);
-      }
-    } catch {
-      if (gen !== shortRecsGenRef.current) return;
-      if (append) {
-        shortRecsEmptyStreak.current += 1;
-        if (shortRecsEmptyStreak.current >= 3) {
-          shortRecsHasMoreRef.current = false;
-          setShortRecsHasMore(false);
-        }
-      }
-    } finally {
-      if (gen === shortRecsGenRef.current) {
-        shortRecsBusyRef.current = false;
-        setShortRecsLoadingMore(false);
-        setShortRecsLoading(false);
-      }
-    }
-  };
-
-  /** Takes Shorts off the feed, keeping them seen so they do not come back. */
-  const dropShortRecommendations = (drop: (r: RemoteVideoItem) => boolean) =>
-    setShortRecs((prev) => prev.filter((r) => !drop(r)));
-
+  const feed = useFeed({ enabled, perPage: 15, kind: "short", grows: (fresh) => fresh.length > 0 });
   return {
-    shortRecs,
-    dropShortRecommendations,
-    shortRecsLoading,
-    shortRecsLoadingMore,
-    shortRecsHasMore,
-    shortRecsBusyRef,
-    shortRecsHasMoreRef,
-    loadShortRecommendations,
+    shortRecs: feed.items,
+    dropShortRecommendations: feed.drop,
+    shortRecsLoading: feed.loading,
+    shortRecsLoadingMore: feed.loadingMore,
+    shortRecsHasMore: feed.hasMore,
+    shortRecsBusyRef: feed.busyRef,
+    shortRecsHasMoreRef: feed.hasMoreRef,
+    loadShortRecommendations: feed.load,
   };
 }

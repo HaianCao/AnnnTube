@@ -3,8 +3,8 @@ import { pressable } from "../a11y";
 import { CardTitle } from "./CardTitle";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 import { CheckIcon, FilmIcon, PlaySolidIcon } from "./Icons";
-import { fmtDate, fmtDuration, fmtSize, thumbUrl } from "../api";
-import { cardThumbnail } from "../mediaFormat";
+import { fmtDuration, fmtSize, thumbUrl } from "../api";
+import { cardThumbnail, fmtDate } from "../mediaFormat";
 import { sourceLabel } from "../media/adapter";
 import { useI18n } from "../i18n";
 import type { VideoItem } from "../types";
@@ -50,7 +50,7 @@ export function Card({
   onPlay: () => void;
   onMenu: (x: number, y: number) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const pct = Math.round(item.progress * 100);
   const isRemote = !!item.sourceId && item.sourceId !== "local";
   const details = isRemote ? item.details : { width: item.width, height: item.height };
@@ -94,13 +94,13 @@ export function Card({
             </div>
             <StatsLine details={details} />
             <div className="card-sub">
-              {t("card.lastWatched", { date: fmtDate(item.modified) })}
+              {t("card.lastWatched", { date: fmtDate(item.modified, lang) })}
               {watchedPct}
             </div>
           </>
         ) : (
           <div className="card-sub">
-            {`${item.ext.toUpperCase()} · ${fmtSize(item.size)} · ${fmtDate(item.modified)}`}
+            {`${item.ext.toUpperCase()} · ${fmtSize(item.size)} · ${fmtDate(item.modified, lang)}`}
             {watchedPct}
           </div>
         )}

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { confirm as askConfirm } from "@tauri-apps/plugin-dialog";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import {
@@ -185,6 +186,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
 
   useEffect(() => {
     void loadAll();
+    // Once, on opening the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function ensureEngineForSource() {
@@ -196,9 +199,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   }
 
   async function togglePlugin(id: string, next: boolean) {
-    await setPluginEnabled(id, next);
-    setPlugins((prev) => prev.map((p) => (p.id === id ? { ...p, enabled: next } : p)));
-    onPluginsChanged();
+    setStatusMsg("");
+    try {
+      await setPluginEnabled(id, next);
+      setPlugins((prev) => prev.map((p) => (p.id === id ? { ...p, enabled: next } : p)));
+      onPluginsChanged();
+    } catch (e) {
+      setStatusMsg(String(e));
+    }
   }
 
   async function handleInstallExt(item: MarketplaceItem) {
@@ -235,6 +243,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   }
 
   async function handleUninstallExt(id: string) {
+    const name = plugins.find((p) => p.id === id)?.name ?? id;
+    if (!(await askConfirm(t("ext.confirmUninstall", { name }), { kind: "warning" }))) return;
     setBusyId(id);
     setStatusMsg("");
     try {
@@ -251,19 +261,15 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const marketById = useMemo(() => new Map(market.map((m) => [m.id, m])), [market]);
   const installedIds = useMemo(() => new Set(plugins.map((p) => p.id)), [plugins]);
 
-  const matchQuery = (
-    name: string,
-    desc: string,
-    domains: string[],
-    author: string,
-    kind: ExtensionKind,
-    tags: string[] = [],
-  ) => {
-    if (kindFilter !== "all" && kind !== kindFilter) return false;
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return `${name} ${desc} ${author} ${domains.join(" ")} ${tags.join(" ")}`.toLowerCase().includes(q);
-  };
+  const matchQuery = useCallback(
+    (name: string, desc: string, domains: string[], author: string, kind: ExtensionKind, tags: string[] = []) => {
+      if (kindFilter !== "all" && kind !== kindFilter) return false;
+      const q = query.trim().toLowerCase();
+      if (!q) return true;
+      return `${name} ${desc} ${author} ${domains.join(" ")} ${tags.join(" ")}`.toLowerCase().includes(q);
+    },
+    [query, kindFilter],
+  );
 
   const filteredInstalled = useMemo(
     () =>
@@ -272,7 +278,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
         const displayDesc = p.id === "local" ? t("ext.localDesc") : p.description;
         return matchQuery(displayName, displayDesc, p.domains, p.author, p.kind ?? "source", p.tags ?? []);
       }),
-    [plugins, query, kindFilter, t],
+    [plugins, matchQuery, t],
   );
 
   const filteredMarketplace = useMemo(
@@ -282,7 +288,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           !installedIds.has(m.id) &&
           matchQuery(m.name, m.description, m.domains, m.author, m.kind ?? "source", m.tags ?? []),
       ),
-    [market, installedIds, query, kindFilter],
+    [market, installedIds, matchQuery],
   );
 
   const selected: SelectedItem | null = useMemo(() => {
@@ -468,8 +474,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
             ? (selected.plugin.color_scheme ?? selected.market?.color_scheme ?? null)
             : (selected.market.color_scheme ?? null);
           const license = isInst
-            ? (selected.plugin.license ?? selected.market?.license ?? null)
-            : (selected.market.license ?? null);
+            ? (selected.plugin.license || selected.market?.license || null)
+            : (selected.market.license || null);
           const iconSvg = isInst
             ? (selected.plugin.icon_svg ?? selected.market?.icon_svg ?? null)
             : (selected.market.icon_svg ?? null);

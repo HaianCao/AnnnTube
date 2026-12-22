@@ -11,6 +11,8 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
   const [remoteLoadingMore, setRemoteLoadingMore] = useState(false);
   const [remoteHasMore, setRemoteHasMore] = useState(false);
   const [remoteError, setRemoteError] = useState("");
+  // The search was answered, so having no results means nothing was found.
+  const [remoteAnswered, setRemoteAnswered] = useState(false);
   const remoteQueryRef = useRef("");
   const remoteOffsetRef = useRef(0);
   const remoteBusyRef = useRef(false);
@@ -30,12 +32,14 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
     setRemoteLoadingMore(false);
     setRemoteHasMore(false);
     setRemoteError("");
+    setRemoteAnswered(false);
     onSearch(q);
     try {
       const res = await pluginSearch(q, 16, 0);
       if (reqId !== searchReqRef.current) return;
       remoteUrlsRef.current = new Set(res.map((x) => x.webpage_url));
       setRemoteResults(res);
+      setRemoteAnswered(true);
       remoteOffsetRef.current = 16;
       const more = res.length >= 4;
       remoteHasMoreRef.current = more;
@@ -81,6 +85,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
       }
       remoteOffsetRef.current = nextOff + 12;
     } catch {
+      if (reqId !== searchReqRef.current) return;
       remoteEmptyStreak.current += 1;
       if (remoteEmptyStreak.current >= 2) {
         remoteHasMoreRef.current = false;
@@ -107,6 +112,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
     setRemoteSearching(false);
     setRemoteLoadingMore(false);
     setRemoteError("");
+    setRemoteAnswered(false);
   };
 
   return {
@@ -115,6 +121,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
     remoteLoadingMore,
     remoteHasMore,
     remoteError,
+    remoteAnswered,
     remoteQueryRef,
     remoteBusyRef,
     remoteHasMoreRef,

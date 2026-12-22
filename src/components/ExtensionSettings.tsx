@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { pluginSettings, setPluginSettings, type PluginSettingField, type SettingText } from "../api";
 import { errorText, useI18n } from "../i18n";
 
@@ -26,21 +26,23 @@ export function ExtensionSettings({ id }: { id: string }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  const shownId = useRef(id);
 
-  const load = () =>
-    pluginSettings(id)
-      .then((s) => {
-        setFields(s.fields);
-        setValues(s.values as Record<string, Value>);
-        setSecretsSet(s.secrets_set);
-        setSecrets({});
-        setDirty(false);
-      })
-      .catch((e) => setError(errorText(String(e))));
-  useEffect(() => {
-    setError("");
-    void load();
+  const load = useCallback(async () => {
+    const s = await pluginSettings(id);
+    // Another extension may have been opened meanwhile.
+    if (shownId.current !== id) return;
+    setFields(s.fields);
+    setValues(s.values as Record<string, Value>);
+    setSecretsSet(s.secrets_set);
+    setSecrets({});
+    setDirty(false);
   }, [id]);
+  useEffect(() => {
+    shownId.current = id;
+    setError("");
+    load().catch((e) => setError(errorText(String(e))));
+  }, [id, load]);
 
   const change = (key: string, v: Value) => {
     setValues((old) => ({ ...old, [key]: v }));

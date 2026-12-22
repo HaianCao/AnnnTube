@@ -23,6 +23,7 @@ function openMenu() {
     <VideoContextMenu
       menu={{ x: 10, y: 10, item: video }}
       onClose={vi.fn()}
+      onError={vi.fn()}
       onChanged={vi.fn()}
       onDownload={vi.fn()}
       onEdit={vi.fn()}

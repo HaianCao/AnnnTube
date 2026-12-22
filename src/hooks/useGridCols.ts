@@ -21,6 +21,6 @@ export function useGridCols(ref: RefObject<HTMLElement | null>) {
     const ro = new ResizeObserver(calc);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [ref]);
   return gridCols;
 }
