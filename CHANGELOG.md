@@ -37,6 +37,7 @@ What users notice in each version. Versions follow
 - The window's buttons stay in reach at the smallest window size.
 - Updating never offers to delete your videos.
 - Sources whose streams need cookies or are encrypted, such as Niconico, play.
+- A browser whose cookies cannot be read no longer stops public videos from playing, and Settings says why it cannot.
 
 ## 0.2.0 (beta) - 2026-12-20
 

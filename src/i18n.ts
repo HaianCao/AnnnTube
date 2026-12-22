@@ -360,6 +360,12 @@ const VI = {
   "ext.notLinked": "Chưa liên kết",
   "ext.disconnect": "Ngắt liên kết",
   "ext.justInstalledAuth": "Đã cài đặt! Nếu nguồn này yêu cầu đăng nhập, bạn có thể bấm Đăng nhập và chọn trình duyệt bên dưới.",
+  "cookies.checking": "Đang kiểm tra {browser}…",
+  "cookies.ok": "Đọc được cookies của {browser}. Chọn \"Không dùng cookies\" chỉ làm app ngừng đọc, không đăng xuất khỏi trình duyệt.",
+  "cookies.locked": "{browser} đang mở nên app chưa đọc được cookies. Đóng hẳn trình duyệt đó rồi chọn lại. Trong lúc đó, video công khai vẫn xem được.",
+  "cookies.encrypted": "{browser} mã hoá cookies nên app không đọc được. Hãy dùng Firefox. Video công khai vẫn xem được.",
+  "cookies.missing": "Không tìm thấy {browser} trên máy này.",
+  "cookies.unknown": "Chưa kiểm tra được cookies của {browser}.",
 
   // Queue
   "queue.title": "Chờ xử lý — file chưa nén",
@@ -908,6 +914,12 @@ const EN: Record<I18nKey, string> = {
   "ext.notLinked": "Not linked",
   "ext.disconnect": "Disconnect",
   "ext.justInstalledAuth": "Installed! If this source requires sign-in, click Sign In and select your browser below.",
+  "cookies.checking": "Checking {browser}…",
+  "cookies.ok": "The cookies of {browser} can be read. Choosing \"No cookies\" only stops the app from reading them; it does not sign you out of the browser.",
+  "cookies.locked": "{browser} is open, so its cookies cannot be read. Close it completely, then pick it again. Public videos play meanwhile.",
+  "cookies.encrypted": "{browser} encrypts its cookies, so the app cannot read them. Use Firefox instead. Public videos still play.",
+  "cookies.missing": "{browser} was not found on this computer.",
+  "cookies.unknown": "The cookies of {browser} could not be checked.",
 
   "queue.title": "Queue — Uncompressed Files",
   "queue.preset": "Preset:",

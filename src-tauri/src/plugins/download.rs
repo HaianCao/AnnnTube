@@ -258,11 +258,30 @@ pub fn default_ytdlp_download(
     title: Option<&str>,
 ) -> Result<String, String> {
     let job = DownloadJob::start(ctx.app, dest_dir, title.unwrap_or(url))?;
-    let work_dir = job.work_dir.clone();
-    let output_tpl = work_dir
+    let output_tpl = job
+        .work_dir
         .join(download_name_template(title))
         .to_string_lossy()
         .to_string();
+    let mut cookies_failed = false;
+    let mut result = run_ytdlp(ctx, &job, dest_dir, url, &output_tpl, &mut cookies_failed);
+    if cookies_failed && !DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+        // A public video downloads without them.
+        result = run_ytdlp(ctx, &job, dest_dir, url, &output_tpl, &mut cookies_failed);
+    }
+    job.finish(dest_dir, result)
+}
+
+/// One run of yt-dlp for `job`: the finished file, still in the work folder.
+/// `cookies_failed` tells that the browser's cookies could not be read.
+fn run_ytdlp(
+    ctx: &PluginContext<'_>,
+    job: &DownloadJob<'_>,
+    dest_dir: &Path,
+    url: &str,
+    output_tpl: &str,
+    cookies_failed: &mut bool,
+) -> Result<PathBuf, String> {
     let emit =
         |status: &str, progress: f64, extra: serde_json::Value| job.emit(status, progress, extra);
 
@@ -285,7 +304,7 @@ pub fn default_ytdlp_download(
         "--encoding",
         "utf-8",
         "-o",
-        &output_tpl,
+        output_tpl,
         "--print",
         "after_move:filepath",
         // How big each file is going to be, before any is written.
@@ -294,7 +313,7 @@ pub fn default_ytdlp_download(
         "--print",
         dlsize::PRINT_SIZES[1],
     ]);
-    apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+    ctx.cookies.apply(&mut cmd);
     apply_extra_args(&mut cmd, ctx);
     let ff = ffmpeg_path();
     if let Some(dir) = ff.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -309,7 +328,7 @@ pub fn default_ytdlp_download(
         .spawn();
     let mut child = match spawned {
         Ok(c) => c,
-        Err(e) => return job.finish(dest_dir, Err(err!("ytdlp.start", e = e))),
+        Err(e) => return Err(err!("ytdlp.start", e = e)),
     };
     set_running(&child);
     let err_lines = collect_stderr(&mut child);
@@ -357,12 +376,15 @@ pub fn default_ytdlp_download(
         *g = None;
     }
     let ok = matches!(status, Ok(s) if s.success());
-    let result = match (ok, final_path) {
+    match (ok, final_path) {
         (true, Some(tmp)) => Ok(tmp),
-        (true, None) => finished_file_in(&work_dir).ok_or_else(|| err!("download.noOutput")),
-        (false, _) => Err(failure_message(&err_lines, |l| l.contains("ERROR"))),
-    };
-    job.finish(dest_dir, result)
+        (true, None) => finished_file_in(&job.work_dir).ok_or_else(|| err!("download.noOutput")),
+        (false, _) => {
+            let printed = err_lines.lock().map(|l| l.join("\n")).unwrap_or_default();
+            *cookies_failed = ctx.cookies.failed_to_read(&printed);
+            Err(failure_message(&err_lines, |l| l.contains("ERROR")))
+        }
+    }
 }
 
 /// The common part of every download: one at a time, a hidden work folder the
@@ -725,7 +747,7 @@ pub async fn plugin_download(
     let adapter = find_enabled_adapter(&app, &db, &url).ok_or_else(|| err!("link.noSource"))?;
     let info = adapter.info();
     let (log_as, log_url) = (info.id.clone(), url.clone());
-    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    let cookies = get_plugin_cookies(&db, &info);
     // A source with its own resolve() downloads with ffmpeg, without yt-dlp.
     if info.needs_engine {
         ensure_engine(&app).await?;

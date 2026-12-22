@@ -109,7 +109,7 @@ pub async fn plugin_resolve(
 ) -> Result<RemoteStreamInfo, String> {
     let adapter = find_enabled_adapter(&app, &db, &url).ok_or_else(|| err!("link.noSource"))?;
     let info = adapter.info();
-    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    let cookies = get_plugin_cookies(&db, &info);
     if info.needs_engine {
         ensure_engine(&app).await?;
     }

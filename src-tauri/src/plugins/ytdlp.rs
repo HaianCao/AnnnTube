@@ -42,13 +42,6 @@ pub fn apply_extra_args(cmd: &mut std::process::Command, ctx: &PluginContext<'_>
     }
 }
 
-pub fn apply_cookies_arg(cmd: &mut std::process::Command, browser: &str) {
-    let b = browser.trim().to_lowercase();
-    if crate::platform::capabilities().browser_cookies && is_allowed_cookies_browser(&b) {
-        cmd.args(["--cookies-from-browser", &b]);
-    }
-}
-
 pub(super) fn extract_stream_urls(v: &serde_json::Value) -> Option<(String, Option<String>)> {
     if let Some(req) = v["requested_formats"].as_array() {
         let mut video_url: Option<String> = None;
@@ -154,20 +147,35 @@ pub fn default_ytdlp_resolve(
     url: &str,
     format: Option<&str>,
 ) -> Result<RemoteStreamInfo, String> {
-    let mut cmd = silent_cmd(&ctx.ytdlp_bin);
-    cmd.args([
-        "-f",
-        format.unwrap_or(STREAM_FORMAT),
-        "--no-playlist",
-        "--no-warnings",
-        "--dump-single-json",
-    ]);
-    apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
-    apply_extra_args(&mut cmd, ctx);
-    // Last, after "--": a link can never be read as an option.
-    cmd.args(["--", url]);
-    let out = run_output_with_timeout(cmd, Duration::from_secs(25))
-        .map_err(|e| err!("stream.failed", e = e))?;
+    let run = || {
+        let mut cmd = silent_cmd(&ctx.ytdlp_bin);
+        cmd.args([
+            "-f",
+            format.unwrap_or(STREAM_FORMAT),
+            "--no-playlist",
+            "--no-warnings",
+            "--dump-single-json",
+        ]);
+        ctx.cookies.apply(&mut cmd);
+        apply_extra_args(&mut cmd, ctx);
+        // Last, after "--": a link can never be read as an option.
+        cmd.args(["--", url]);
+        run_output_with_timeout(cmd, Duration::from_secs(25))
+            .map_err(|e| err!("stream.failed", e = e))
+    };
+    let mut out = run()?;
+    if !out.status.success()
+        && ctx
+            .cookies
+            .failed_to_read(&String::from_utf8_lossy(&out.stderr))
+    {
+        // A public video plays without them.
+        logs::error(
+            plugin_id,
+            "the browser's cookies cannot be read; going on without them",
+        );
+        out = run()?;
+    }
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();

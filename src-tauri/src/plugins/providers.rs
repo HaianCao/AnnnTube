@@ -1,7 +1,7 @@
 use super::registry::{fill_id_template, YtdlpOptions};
 use super::{
-    apply_cookies_arg, classify_media_kind, details, PluginCapabilities, PluginContext, PluginInfo,
-    RemoteVideoItem, ShortMarkers, SourcePlugin,
+    classify_media_kind, details, PluginCapabilities, PluginContext, PluginInfo, RemoteVideoItem,
+    ShortMarkers, SourcePlugin,
 };
 use crate::utils::{run_output_with_timeout, silent_cmd};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -134,7 +134,7 @@ pub fn ytdlp_list(
             "--playlist-end",
             &end.to_string(),
         ]);
-        apply_cookies_arg(&mut cmd, &ctx.cookies_browser);
+        ctx.cookies.apply(&mut cmd);
         if let Some(args) = locale_args {
             cmd.args(["--extractor-args", args]);
         }
@@ -161,6 +161,13 @@ pub fn ytdlp_list(
         out = plain;
     }
 
+    if failed(&out)
+        && ctx
+            .cookies
+            .failed_to_read(&String::from_utf8_lossy(&out.stderr))
+    {
+        out = run(None)?;
+    }
     if failed(&out) {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         super::logs::error(plugin_id, &format!("yt-dlp {target}: {err}"));

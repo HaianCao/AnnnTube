@@ -19,6 +19,7 @@ mod hidden;
 pub mod logs;
 mod manage;
 mod play;
+mod signin;
 mod titles;
 mod topics;
 mod ytdlp;
@@ -34,6 +35,7 @@ pub use feed::*;
 pub use hidden::*;
 pub use manage::*;
 pub use play::*;
+pub use signin::*;
 use topics::*;
 pub use ytdlp::*;
 
@@ -464,7 +466,7 @@ pub struct RemoteStreamInfo {
 pub struct PluginContext<'a> {
     pub app: &'a AppHandle,
     pub ytdlp_bin: PathBuf,
-    pub cookies_browser: String,
+    pub cookies: Cookies,
     /// Extra yt-dlp options for this attempt (see `ResolvePolicy`).
     pub extra_args: Vec<String>,
     /// What a search or recommendation is for.
@@ -476,11 +478,11 @@ pub struct PluginContext<'a> {
 
 impl<'a> PluginContext<'a> {
     /// For a search of anything, in the user's language.
-    pub fn new(app: &'a AppHandle, ytdlp_bin: PathBuf, cookies_browser: String) -> Self {
+    pub fn new(app: &'a AppHandle, ytdlp_bin: PathBuf, cookies: Cookies) -> Self {
         PluginContext {
             app,
             ytdlp_bin,
-            cookies_browser,
+            cookies,
             extra_args: Vec::new(),
             want: WantKind::Any,
             locale: current_locale(),

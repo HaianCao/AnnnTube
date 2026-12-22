@@ -1444,6 +1444,8 @@ select option {
   gap: 8px;
   flex-wrap: wrap;
 }
+.browser-cookies { display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
+.browser-cookies .setting-select { align-self: flex-start; }
 .ext-body-p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.6; color: var(--text); }
 .md-root { font-size: 13.5px; line-height: 1.65; color: var(--text); margin-bottom: 18px; }
 .md-h1 { font-size: 20px; font-weight: 700; margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }

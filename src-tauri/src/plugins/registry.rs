@@ -213,8 +213,8 @@ pub struct YtdlpOptions {
     /// source when they can be had (see `feed_needs_login`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feed_url: Option<String>,
-    /// The feed is the user's own and needs them signed in (browser cookies);
-    /// without them Home asks the source for what the app picks instead.
+    /// The feed is the user's own and needs them signed in (see `Cookies`);
+    /// until then Home asks the source for what the app picks instead.
     #[serde(default)]
     pub feed_needs_login: bool,
     /// Turns a video's link into a page yt-dlp lists of videos like it, the
@@ -693,9 +693,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             return Ok(super::FeedPage::default());
         };
         // A feed lists videos; Shorts come from their own search.
-        if ctx.want == super::WantKind::Short
-            || (opts.feed_needs_login && ctx.cookies_browser.trim().is_empty())
-        {
+        if ctx.want == super::WantKind::Short || (opts.feed_needs_login && !ctx.cookies.any()) {
             return Ok(super::FeedPage::default());
         }
         let offset: u32 = cursor.and_then(|c| c.parse().ok()).unwrap_or(0);

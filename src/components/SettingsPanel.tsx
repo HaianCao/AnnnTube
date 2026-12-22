@@ -17,6 +17,7 @@ import { THEMES, type ThemeId } from "../theme";
 import { useI18n, type I18nKey, type Lang } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import type { CompressPreset, EngineStatus, StorageStats, VideoItem } from "../types";
+import { BrowserCookies } from "./BrowserCookies";
 import { HiddenRecsCard } from "./HiddenRecsCard";
 import {
   CheckIcon,
@@ -495,21 +496,13 @@ export default function SettingsPanel({
             <div className="setting-label">{t("ext.cookiesLabel")}</div>
             <div className="setting-desc">{t("settings.cookiesDesc")}</div>
           </div>
-          <select
-            className="setting-select"
+          <BrowserCookies
             value={cookiesBrowser}
-            onChange={(e) => {
-              const v = e.target.value;
+            onChange={(v) => {
               setCookiesBrowser(v);
               setPref(COOKIES_KEY, v);
             }}
-          >
-            <option value="none">{t("ext.cookiesNone")}</option>
-            <option value="edge">Microsoft Edge</option>
-            <option value="chrome">Google Chrome</option>
-            <option value="brave">Brave</option>
-            <option value="firefox">Firefox</option>
-          </select>
+          />
         </div>
         )}
         <div className="setting-row">

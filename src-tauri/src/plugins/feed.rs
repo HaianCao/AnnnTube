@@ -6,7 +6,7 @@ use super::*;
 /// need to know about it.
 pub(super) struct EnabledSource {
     pub(super) adapter: Box<dyn SourcePlugin>,
-    pub(super) cookies: String,
+    pub(super) cookies: Cookies,
     pub(super) supports_shorts: bool,
     /// Has its own way to search for Shorts (see `PluginCapabilities::shorts`).
     pub(super) shorts_search: bool,
@@ -30,7 +30,7 @@ pub(super) fn enabled_sources(
             }
             let supports_shorts = info.media_types.iter().any(|m| m == "short");
             Some(EnabledSource {
-                cookies: get_plugin_cookies_browser(db, &info.id),
+                cookies: get_plugin_cookies(db, &info),
                 shorts_search: supports_shorts && info.capabilities.shorts,
                 supports_shorts,
                 needs_engine: info.needs_engine,
@@ -159,9 +159,9 @@ fn keep_feed_cursor(key: CursorKey, cursor: String) {
 }
 
 /// Whether a source's own recommendations can be had: it has some, and they
-/// need no sign-in or the user signed in (browser cookies are set for it).
-pub(super) fn own_feed_ready(caps: &PluginCapabilities, cookies: &str) -> bool {
-    caps.feed && (!caps.feed_login || !cookies.trim().is_empty())
+/// need no sign-in or the user signed in (see `Cookies`).
+pub(super) fn own_feed_ready(caps: &PluginCapabilities, cookies: &Cookies) -> bool {
+    caps.feed && (!caps.feed_login || cookies.any())
 }
 
 /// Marks where a list of recommendations came from.
@@ -579,7 +579,7 @@ async fn related_found(
     if uses_engine(&info) {
         ensure_engine(&app).await?;
     }
-    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    let cookies = get_plugin_cookies(&db, &info);
     let limit = limit.unwrap_or(12).clamp(1, 30);
     let title = title.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {

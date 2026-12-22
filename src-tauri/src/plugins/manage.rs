@@ -21,7 +21,7 @@ pub(super) fn get_plugin_enabled(db: &DbState, id: &str, default_val: bool) -> b
         .unwrap_or(default_val)
 }
 
-pub(super) fn get_cookies_browser(db: &DbState) -> String {
+fn get_cookies_browser(db: &DbState) -> String {
     let Ok(conn) = db.0.lock() else {
         return String::new();
     };

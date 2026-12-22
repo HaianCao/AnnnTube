@@ -73,7 +73,7 @@ pub async fn plugin_collection(
     if uses_engine(&info) {
         ensure_engine(&app).await?;
     }
-    let cookies = get_plugin_cookies_browser(&db, &info.id);
+    let cookies = get_plugin_cookies(&db, &info);
     let limit = limit.unwrap_or(24).clamp(1, 60);
     let offset = offset.unwrap_or(0).min(5000);
     tauri::async_runtime::spawn_blocking(move || {

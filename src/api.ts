@@ -239,6 +239,11 @@ export const setPluginSettings = (id: string, values: Record<string, string | nu
   invoke<void>("set_plugin_settings", { id, values });
 /** Stops the download `id`, running or still waiting its turn. */
 export const cancelDownload = (id: string) => invoke("cancel_download", { id });
+/** Whether yt-dlp can read a browser's cookies, or why not. */
+export type BrowserCheck = "ok" | "locked" | "encrypted" | "missing" | "unknown";
+export const checkBrowserCookies = (browser: string) =>
+  invoke<BrowserCheck>("plugin_check_browser", { browser });
+
 export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
 
 export function fmtDuration(sec: number): string {
