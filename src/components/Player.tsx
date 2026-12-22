@@ -1,5 +1,5 @@
-import { pressable } from "../a11y";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { pressable } from "../a11y";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
 import { useCapabilities } from "../capabilities";
@@ -14,10 +14,10 @@ import {
   subtitleUrl,
   thumbUrl,
 } from "../api";
-import { ENHANCE_KEY, MUTED_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
+import { ENHANCE_KEY, MUTED_KEY, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
 import type { MediaDetails, RemoteSubtitle } from "../types";
-import { fmtUploadDate, qualityLabel } from "../mediaFormat";
-import { parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
+import { fmtCount, fmtDate, fmtUploadDate, qualityLabel } from "../mediaFormat";
+import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
 import { VerifiedMark } from "./MediaBadges";
 import { WebGLCasRenderer, type CasParams } from "../webglCas";
 import type { WebGPUAnime4KRenderer } from "../webgpuAnime4k";
@@ -66,7 +66,8 @@ interface Props {
   onDownload?: () => void;
   onNext?: () => void;
   nextTitle?: string;
-  onReloadStream?: () => void;
+  /** Asks for a fresh stream link; false when there is none. */
+  onReloadStream?: () => Promise<boolean>;
   /** Opens the uploader's channel inside the app (its source lists channels). */
   onOpenChannel?: (url: string) => void;
   /** Shown under the details, e.g. related videos. */
@@ -108,12 +109,14 @@ function loadEnhance(): EnhanceMode {
   return "off";
 }
 
-function loadMuted(): boolean {
-  try {
-    return localStorage.getItem(MUTED_KEY) === "1";
-  } catch { /* ignore */ }
-  return false;
-}
+/** A time for the controls, where the start reads "0:00". */
+const clock = (sec: number) => fmtDuration(sec) || "0:00";
+
+/** How long `m` is; 0 while unknown and for a live stream, which has no end. */
+const lengthOf = (m: HTMLMediaElement) => (Number.isFinite(m.duration) ? m.duration : 0);
+
+/** The keys that move a focused slider, which are then not the player's. */
+const SLIDER_KEYS = /^(Arrow(Left|Right|Up|Down)|Home|End|Page(Up|Down))$/;
 
 export default function Player({
   path,
@@ -146,17 +149,26 @@ export default function Player({
   const { t, lang } = useI18n();
   const caps = useCapabilities();
   const [descExpanded, setDescExpanded] = useState(false);
+  const descRef = useRef<HTMLDivElement>(null);
+  // Whether the description has more lines than are shown folded.
+  const [descClipped, setDescClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = descRef.current;
+    if (el && !descExpanded) setDescClipped(el.scrollHeight > el.clientHeight + 1);
+  }, [description, descExpanded]);
   const [windowMode, setWindowMode] = useState(false);
   const [topBarVisible, setTopBarVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"main" | "speed" | "enhance" | "cc">("main");
   const [mediaErr, setMediaErr] = useState(false);
+  // Which video this is: its link changes when the stream is asked for again.
+  const storageKey = mediaKey ?? path;
+  useEffect(() => setMediaErr(false), [path]);
   useEffect(() => {
-    setMediaErr(false);
     setDescExpanded(false);
     setSettingsOpen(false);
     setSettingsTab("main");
-  }, [path]);
+  }, [storageKey]);
   const enhanceLabels: Record<EnhanceMode, string> = {
     off: t("player.enhanceOff"),
     sharp: t("player.enhanceSharp"),
@@ -198,7 +210,7 @@ export default function Player({
   const topBarHovered = useRef(false);
   const [src, setSrc] = useState<string>("");
   const [playing, setPlaying] = useState(false);
-  const [muted, setMuted] = useState(loadMuted);
+  const [muted, setMuted] = useState(storedMuted);
   const [volume, setVolume] = useState(storedVolume);
   const [rate, setRate] = useState(1);
   const [cur, setCur] = useState(0);
@@ -212,7 +224,7 @@ export default function Player({
   const [hasPreviewFrame, setHasPreviewFrame] = useState(false);
   const [osd, setOsd] = useState<OsdState | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
-  const [webgpuFailed, setWebgpuFailed] = useState<string>("");
+  const [webgpuFailed, setWebgpuFailed] = useState(false);
   const [localSubs, setLocalSubs] = useState<RemoteSubtitle[]>([]);
   const localSubsRef = useRef<RemoteSubtitle[]>([]);
   localSubsRef.current = localSubs;
@@ -244,29 +256,42 @@ export default function Player({
     setHasPreviewFrame(false);
     setPreviewActive(false);
     lastPreviewSec.current = -1;
+    setActiveSub("off");
     setLocalSubs((prev) => {
       for (const s of prev) {
         if (s.url.startsWith("blob:")) URL.revokeObjectURL(s.url);
       }
       return [];
     });
-    if (!subtitlePath) {
-      setActiveSub("off");
-      return;
-    }
+    if (!subtitlePath) return;
     let alive = true;
-    void subtitleUrl(subtitlePath).then((u) => {
-      if (!alive) return;
-      const label = subtitlePath.split(/[/\\]/).pop() ?? t("player.savedSubtitle");
-      setLocalSubs([{ lang: "saved", label, url: u }]);
-      setActiveSub(u);
-    });
+    void subtitleUrl(subtitlePath)
+      .then((u) => {
+        if (!alive) return;
+        const label = subtitlePath.split(/[/\\]/).pop() ?? t("player.savedSubtitle");
+        setLocalSubs([{ lang: "saved", label, url: u }]);
+        setActiveSub(u);
+      })
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
     // `t` only names a file without a name; a new language must not reset the player.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, subtitlePath]);
+  }, [storageKey, subtitlePath]);
+
+  // A fresh stream link brings fresh subtitle links: keep the one chosen.
+  const shownSubs = useRef({ key: storageKey, subs: subtitles });
+  useEffect(() => {
+    const before = shownSubs.current;
+    shownSubs.current = { key: storageKey, subs: subtitles };
+    if (before.key !== storageKey) return;
+    setActiveSub((url) => {
+      const chosen = before.subs?.find((s) => s.url === url);
+      if (!chosen) return url;
+      return subtitles?.find((s) => s.lang === chosen.lang && s.label === chosen.label)?.url ?? "off";
+    });
+  }, [subtitles, storageKey]);
 
   useEffect(() => {
     if (activeSub === "off") {
@@ -297,25 +322,30 @@ export default function Player({
     if (thumbnail.startsWith("http://") || thumbnail.startsWith("https://")) {
       setCoverUrl(thumbnail);
     } else {
-      void thumbUrl(thumbnail).then((u) => {
-        if (alive) setCoverUrl(u);
-      });
+      void thumbUrl(thumbnail)
+        .then((u) => {
+          if (alive) setCoverUrl(u);
+        })
+        .catch(() => undefined);
     }
     return () => {
       alive = false;
     };
   }, [thumbnail]);
 
+  // `onNext` is new at every render, which must not start the second again.
+  const onNextRef = useRef(onNext);
+  onNextRef.current = onNext;
   useEffect(() => {
     if (nextCountdown == null) return;
     if (nextCountdown <= 0) {
       setNextCountdown(null);
-      onNext?.();
+      onNextRef.current?.();
       return;
     }
-    const t = window.setTimeout(() => setNextCountdown((n) => (n != null ? n - 1 : null)), 1000);
-    return () => window.clearTimeout(t);
-  }, [nextCountdown, onNext]);
+    const timer = window.setTimeout(() => setNextCountdown((n) => (n != null ? n - 1 : null)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [nextCountdown]);
 
   const flashOsd = useCallback((icon: OsdIcon, text: string) => {
     setOsd({ icon, text });
@@ -324,10 +354,8 @@ export default function Player({
   }, []);
 
   const isRemote = path.startsWith("http://") || path.startsWith("https://");
-  const numLocale = lang === "vi" ? "vi-VN" : lang === "en" ? "en-US" : lang;
   const uploadedText = fmtUploadDate(uploadDate, lang);
   const quality = qualityLabel(details?.width, details?.height);
-  const storageKey = mediaKey ?? path;
 
   useEffect(() => {
     const a = audioRef.current;
@@ -339,13 +367,13 @@ export default function Player({
 
   const persist = useCallback(() => {
     const m = getActiveMedia();
-    if (!m || !m.duration || !playingKey.current) return;
+    if (!m || !lengthOf(m) || !playingKey.current) return;
     void saveProgress(playingKey.current, m.currentTime, m.duration).catch(() => undefined);
   }, [getActiveMedia]);
 
   /** Notes the place reached and saves it every few seconds. */
   const notePlace = (m: HTMLMediaElement) => {
-    if (m.duration && playingKey.current) {
+    if (lengthOf(m) && playingKey.current) {
       lastPlace.current = { key: playingKey.current, time: m.currentTime, dur: m.duration };
     }
     if (saveTimer.current != null) return;
@@ -380,7 +408,7 @@ export default function Player({
       return;
     }
     if (m.paused) {
-      void m.play();
+      void m.play().catch(() => undefined);
       flashOsd("play", t("shorts.play"));
     } else {
       m.pause();
@@ -388,6 +416,59 @@ export default function Player({
       flashOsd("pause", t("shorts.pause"));
     }
   }, [getActiveMedia, persist, flashOsd, t]);
+
+  /** Moves `sec` seconds on or, below zero, back. */
+  const skip = useCallback(
+    (sec: number) => {
+      const m = getActiveMedia();
+      if (!m) return;
+      m.currentTime = Math.max(0, Math.min(m.duration || 0, m.currentTime + sec));
+      flashOsd(sec < 0 ? "rewind" : "forward", sec < 0 ? `−${-sec}s` : `+${sec}s`);
+    },
+    [getActiveMedia, flashOsd],
+  );
+
+  const changeVolume = useCallback(
+    (next: number) => {
+      setVolume(next);
+      setMuted(next === 0);
+      const m = getActiveMedia();
+      if (m) {
+        m.volume = next;
+        m.muted = next === 0;
+      }
+      setPref(VOLUME_KEY, String(next));
+      setPref(MUTED_KEY, next === 0 ? "1" : "0");
+    },
+    [getActiveMedia],
+  );
+
+  const toggleMute = useCallback(() => {
+    const next = !muted;
+    // With the volume at zero, unmuting alone would change nothing.
+    if (!next && volume === 0) {
+      changeVolume(0.5);
+    } else {
+      const m = getActiveMedia();
+      if (m) m.muted = next;
+      setMuted(next);
+      setPref(MUTED_KEY, next ? "1" : "0");
+    }
+    flashOsd(next ? "mute" : "vol", next ? t("player.muted") : t("player.unmuted"));
+  }, [muted, volume, changeVolume, getActiveMedia, flashOsd, t]);
+
+  /** Asks for a fresh link and goes on from here, or shows that it broke. */
+  const reloadStream = async () => {
+    if (!onReloadStream) return;
+    const key = playingKey.current;
+    const place = lastPlace.current;
+    pendingSeekRef.current = place?.key === key && place.time > 3 ? { time: place.time, play: true } : null;
+    const ok = await onReloadStream().catch(() => false);
+    if (playingKey.current !== key) return;
+    if (!ok) setMediaErr(true);
+    // The same link again: nothing changes for the element, so ask it to retry.
+    else if (videoRef.current?.error) videoRef.current.load();
+  };
 
   const toggleAudioOnlyMode = useCallback(() => {
     if (!audioOnlyMode) {
@@ -440,13 +521,16 @@ export default function Player({
 
   const setEnhanceMode = useCallback((next: EnhanceMode) => {
     setEnhance(next);
+    // Chosen again: the graphics device may be back.
+    setWebglFailed(false);
+    setWebgpuFailed(false);
     setPref(ENHANCE_KEY, next);
   }, []);
 
   useEffect(() => {
     if (showResume <= 3) return;
-    const t = window.setTimeout(() => setShowResume(0), 6000);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setShowResume(0), 6000);
+    return () => window.clearTimeout(timer);
   }, [showResume]);
 
   const useAnime4K = enhance === "anime4k" && !webgpuFailed;
@@ -467,17 +551,15 @@ export default function Player({
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
+    setCanvasReady(false);
 
-    let renderer = rendererRef.current;
-    if (!renderer) {
-      try {
-        renderer = new WebGLCasRenderer(canvas);
-        rendererRef.current = renderer;
-      } catch {
-        setWebglFailed(true);
-        return;
-      }
+    try {
+      rendererRef.current ??= new WebGLCasRenderer(canvas);
+    } catch {
+      setWebglFailed(true);
+      return;
     }
+    const renderer = rendererRef.current;
 
     const params: CasParams = ENHANCE_CAS[activeWebGLMode];
     let alive = true;
@@ -487,8 +569,7 @@ export default function Player({
     const draw = () => {
       if (!alive) return;
       try {
-        renderer!.render(video, params);
-        setCanvasReady(true);
+        if (renderer.render(video, params)) setCanvasReady(true);
       } catch {
         setWebglFailed(true);
       }
@@ -538,18 +619,19 @@ export default function Player({
 
   // Anime4K WebGPU pipeline (self-managed loop, safe against seek/StrictMode)
   useEffect(() => {
-    setCanvasReady(false);
     if (!useAnime4K || effectiveAudioOnly) return;
+    setCanvasReady(false);
     const video = videoRef.current;
     const canvas = webgpuCanvasRef.current;
     if (!video || !canvas) return;
     if (!("gpu" in navigator)) {
-      setWebgpuFailed(t("player.webgpuOff"));
+      setWebgpuFailed(true);
       return;
     }
 
     let alive = true;
     let renderer: WebGPUAnime4KRenderer | null = null;
+    let starting = false;
     let rvfcId = 0;
     let rafId = 0;
     let renderedFrames = 0;
@@ -583,7 +665,8 @@ export default function Player({
     };
 
     const start = async () => {
-      if (!alive || renderer || video.videoWidth === 0 || video.videoHeight === 0) return;
+      if (!alive || renderer || starting || video.videoWidth === 0 || video.videoHeight === 0) return;
+      starting = true;
       try {
         const { WebGPUAnime4KRenderer } = await import("../webgpuAnime4k");
         if (!alive) return;
@@ -592,11 +675,15 @@ export default function Player({
           canvas,
           () => alive,
           () => {
-            // Smoothly fall back to 60fps WebGL2 Vivid if GPU cannot sustain WebGPU CNN on high-res streams
-            if (alive) setWebgpuFailed("GPU frame time exceeded budget");
+            // Too slow for this video, or the device went away: WebGL2 takes over.
+            if (alive) setWebgpuFailed(true);
           },
         );
-        if (!created || !alive) return;
+        if (!created) return;
+        if (!alive) {
+          created.destroy();
+          return;
+        }
         renderer = created;
         draw();
         if (hasRvfc) {
@@ -606,9 +693,32 @@ export default function Player({
         } else {
           rafId = requestAnimationFrame(onRaf);
         }
-      } catch (e) {
-        if (alive) setWebgpuFailed(String(e));
+      } catch {
+        if (alive) setWebgpuFailed(true);
+      } finally {
+        starting = false;
       }
+      onResize();
+    };
+
+    const stop = () => {
+      if (hasRvfc && rvfcId) {
+        (video as HTMLVideoElement & {
+          cancelVideoFrameCallback?: (id: number) => void;
+        }).cancelVideoFrameCallback?.(rvfcId);
+      }
+      if (rafId) cancelAnimationFrame(rafId);
+      renderer?.destroy();
+      renderer = null;
+      renderedFrames = 0;
+    };
+
+    // The renderer is built for one picture size; a stream may change it.
+    const onResize = () => {
+      if (!alive || !renderer || renderer.fits(video)) return;
+      stop();
+      setCanvasReady(false);
+      void start();
     };
 
     const onReady = () => {
@@ -623,22 +733,15 @@ export default function Player({
     }
     video.addEventListener("canplay", onReady);
     video.addEventListener("seeked", draw);
+    video.addEventListener("resize", onResize);
 
     return () => {
       alive = false;
       video.removeEventListener("canplay", onReady);
       video.removeEventListener("seeked", draw);
-      if (hasRvfc && rvfcId) {
-        (video as HTMLVideoElement & {
-          cancelVideoFrameCallback?: (id: number) => void;
-        }).cancelVideoFrameCallback?.(rvfcId);
-      }
-      if (rafId) cancelAnimationFrame(rafId);
-      renderer?.destroy();
-      renderer = null;
+      video.removeEventListener("resize", onResize);
+      stop();
     };
-    // `t` only words an error; a new language must not restart the renderer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [useAnime4K, effectiveAudioOnly, src]);
 
   useEffect(() => {
@@ -666,6 +769,9 @@ export default function Player({
 
   useEffect(() => {
     let alive = true;
+    // A fresh link for the video on screen: it goes on by itself, from a place
+    // newer than the saved one.
+    const goesOn = pendingSeekRef.current !== null;
     (async () => {
       const url = isRemote ? path : await streamUrl(path);
       if (!alive) return;
@@ -675,6 +781,7 @@ export default function Player({
         watchedKey.current = storageKey;
         await addHistory(storageKey).catch(() => undefined);
       }
+      if (goesOn) return;
       const pos = await getProgress(storageKey).catch(() => 0);
       if (!alive) return;
       const v = videoRef.current;
@@ -684,7 +791,9 @@ export default function Player({
         setShowResume(pos);
         if (v && v.readyState >= 1 && v.currentTime < 2) v.currentTime = pos;
       }
-    })();
+    })().catch(() => {
+      if (alive) setMediaErr(true);
+    });
     return () => {
       alive = false;
     };
@@ -695,7 +804,7 @@ export default function Player({
       // Ctrl+F and the like belong to the window, not the player.
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (
-        e.target instanceof HTMLInputElement ||
+        (e.target instanceof HTMLInputElement && (e.target.type !== "range" || SLIDER_KEYS.test(e.key))) ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
       ) {
@@ -726,49 +835,48 @@ export default function Player({
         e.preventDefault();
         togglePlay();
       } else if (k === "m") {
-        v.muted = !v.muted;
-        setMuted(v.muted);
-        setPref(MUTED_KEY, v.muted ? "1" : "0");
-        flashOsd(v.muted ? "mute" : "vol", v.muted ? t("player.muted") : t("player.unmuted"));
+        toggleMute();
       } else if (k === "f") {
         toggleFullscreen();
       } else if (k === "j") {
-        v.currentTime = Math.max(0, v.currentTime - 10);
-        flashOsd("rewind", "−10s");
+        skip(-10);
       } else if (k === "l") {
-        v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
-        flashOsd("forward", "+10s");
+        skip(10);
       } else if (e.key === "ArrowLeft") {
-        v.currentTime = Math.max(0, v.currentTime - 5);
-        flashOsd("rewind", "−5s");
+        skip(-5);
       } else if (e.key === "ArrowRight") {
-        v.currentTime = Math.min(v.duration || 0, v.currentTime + 5);
-        flashOsd("forward", "+5s");
+        skip(5);
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         e.preventDefault();
         const delta = e.key === "ArrowUp" ? 0.05 : -0.05;
         const next = Math.round(Math.min(1, Math.max(0, volume + delta)) * 100) / 100;
-        setVolume(next);
-        v.volume = next;
-        v.muted = next === 0;
-        setMuted(next === 0);
-        setPref(VOLUME_KEY, String(next));
-        setPref(MUTED_KEY, next === 0 ? "1" : "0");
+        changeVolume(next);
         flashOsd(next === 0 ? "mute" : "vol", `${Math.round(next * 100)}%`);
-      } else if (/^[0-9]$/.test(e.key) && v.duration) {
+      } else if (/^[0-9]$/.test(e.key) && lengthOf(v)) {
         const ratio = Number(e.key) / 10;
         v.currentTime = ratio * v.duration;
-        flashOsd("forward", `${Number(e.key) * 10}% (${fmtDuration(v.currentTime)})`);
+        flashOsd("forward", `${Number(e.key) * 10}% (${clock(v.currentTime)})`);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [getActiveMedia, togglePlay, toggleFullscreen, flashOsd, volume, settingsOpen, windowMode, t]);
+  }, [
+    getActiveMedia,
+    togglePlay,
+    toggleFullscreen,
+    toggleMute,
+    changeVolume,
+    skip,
+    flashOsd,
+    volume,
+    settingsOpen,
+    windowMode,
+  ]);
 
   const seekTo = (clientX: number) => {
     const v = getActiveMedia();
     const bar = barRef.current;
-    if (!v || !bar || !v.duration) return;
+    if (!v || !bar || !lengthOf(v)) return;
     const rect = bar.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     v.currentTime = ratio * v.duration;
@@ -822,17 +930,13 @@ export default function Player({
 
   const handleBoxDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest(".player-controls") || target.closest(".resume-banner")) return;
-    const v = getActiveMedia();
-    if (!v) return;
+    if (target.closest(".player-controls, .resume-banner, .player-win-bar")) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / rect.width;
     if (relX < 0.3) {
-      v.currentTime = Math.max(0, v.currentTime - 10);
-      flashOsd("rewind", "−10s");
+      skip(-10);
     } else if (relX > 0.7) {
-      v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
-      flashOsd("forward", "+10s");
+      skip(10);
     } else {
       toggleFullscreen();
     }
@@ -845,7 +949,7 @@ export default function Player({
     const v = videoRef.current;
     if (!a || !v || audioIsMaster || !audioSrc) return false;
     const now = Date.now();
-    audioReloads.current = audioReloads.current.filter((t) => now - t < 60_000);
+    audioReloads.current = audioReloads.current.filter((at) => now - at < 60_000);
     if (audioReloads.current.length >= 3) return false;
     audioReloads.current.push(now);
     a.load();
@@ -940,7 +1044,7 @@ export default function Player({
   const onLoaded = () => {
     const v = videoRef.current;
     if (!v) return;
-    setDur(v.duration || 0);
+    setDur(lengthOf(v));
     setIsAudioOnly(v.videoWidth === 0 || v.videoHeight === 0);
     v.volume = volume;
     v.muted = muted;
@@ -954,10 +1058,23 @@ export default function Player({
       return;
     }
     if (showResume > 3) {
-      if (showResume < (v.duration || 0) - 5) v.currentTime = showResume;
+      if (showResume < lengthOf(v) - 5) v.currentTime = showResume;
       else setShowResume(0);
     }
     void v.play().catch(() => undefined);
+  };
+
+  /** A link that expired or was refused mid-play: fetches a fresh one once and
+   * carries on from here; asks the user only if it breaks again soon after. */
+  const onBroken = () => {
+    if (!src) return;
+    if (onReloadStream && Date.now() - autoReloadAt.current > 30_000) {
+      autoReloadAt.current = Date.now();
+      persist();
+      void reloadStream();
+      return;
+    }
+    setMediaErr(true);
   };
 
   const pct = dur > 0 ? (cur / dur) * 100 : 0;
@@ -1040,9 +1157,23 @@ export default function Player({
             preload="auto"
             style={{ display: "none" }}
             onPlay={() => {
-              if (audioIsMaster) setPlaying(true);
+              if (!audioIsMaster) return;
+              setPlaying(true);
+              setNextCountdown(null);
             }}
-            onError={() => void reloadAudio()}
+            onError={() => {
+              if (audioIsMaster) onBroken();
+              else reloadAudio();
+            }}
+            onLoadedMetadata={() => {
+              // A fresh link while only the sound plays.
+              const pending = pendingSeekRef.current;
+              const a = audioRef.current;
+              if (!audioIsMaster || !pending || !a) return;
+              pendingSeekRef.current = null;
+              a.currentTime = pending.time;
+              void a.play().catch(() => undefined);
+            }}
             onWaiting={() => {
               if (!audioIsMaster) holdForAudio();
             }}
@@ -1064,7 +1195,7 @@ export default function Player({
             onDurationChange={() => {
               if (!audioIsMaster) return;
               const a = audioRef.current;
-              if (a && a.duration) setDur(a.duration);
+              if (a && lengthOf(a)) setDur(a.duration);
             }}
             onEnded={() => {
               if (!audioIsMaster) return;
@@ -1087,6 +1218,8 @@ export default function Player({
           onClick={togglePlay}
           onPlay={() => {
             setPlaying(true);
+            // Playing again after the end: the user is not done with this one.
+            setNextCountdown(null);
             const a = audioRef.current;
             const v = videoRef.current;
             if (a && audioSrc && v) {
@@ -1101,6 +1234,7 @@ export default function Player({
             audioRef.current?.pause();
             persist();
           }}
+          onSeeking={() => setNextCountdown(null)}
           onSeeked={() => syncAudioTime(0.05)}
           onWaiting={() => {
             audioRef.current?.pause();
@@ -1117,23 +1251,11 @@ export default function Player({
             setMediaErr(false);
             onLoaded();
           }}
-          onError={() => {
-            if (!src) return;
-            // A remote link that expired or was refused mid-play: fetch a fresh
-            // one once and carry on from here; ask the user only if it breaks
-            // again soon after.
-            if (onReloadStream && Date.now() - autoReloadAt.current > 30_000) {
-              autoReloadAt.current = Date.now();
-              persist();
-              onReloadStream();
-              return;
-            }
-            setMediaErr(true);
-          }}
+          onError={onBroken}
           onTimeUpdate={onTimeUpdate}
           onDurationChange={() => {
             const v = videoRef.current;
-            if (v) setDur(v.duration || 0);
+            if (v) setDur(lengthOf(v));
           }}
           onEnded={() => {
             audioRef.current?.pause();
@@ -1193,12 +1315,12 @@ export default function Player({
         })()}
         {mediaErr && (
           <div className="resume-banner">
-            <span>{t("player.streamErr")}</span>
+            <span>{t(isRemote ? "player.streamErr" : "player.fileErr")}</span>
             {onReloadStream && (
               <button
                 onClick={() => {
                   setMediaErr(false);
-                  onReloadStream();
+                  void reloadStream();
                 }}
               >
                 {t("player.reloadStream")}
@@ -1212,8 +1334,8 @@ export default function Player({
             <button onClick={() => setShowResume(0)}>OK</button>
             <button
               onClick={() => {
-                const v = videoRef.current;
-                if (v) v.currentTime = 0;
+                const m = getActiveMedia();
+                if (m) m.currentTime = 0;
                 setShowResume(0);
               }}
             >
@@ -1258,7 +1380,7 @@ export default function Player({
                 height={90}
                 style={{ display: hasPreviewFrame ? "block" : "none" }}
               />
-              <div className="seek-preview-time">{fmtDuration(hoverSeek.time)}</div>
+              <div className="seek-preview-time">{clock(hoverSeek.time)}</div>
             </div>
           )}
           <div
@@ -1268,11 +1390,12 @@ export default function Player({
             onMouseLeave={() => setHoverSeek(null)}
             onClick={(e) => seekTo(e.clientX)}
             role="slider"
+            tabIndex={0}
             aria-label={t("player.seek")}
             aria-valuemin={0}
             aria-valuemax={Math.round(dur)}
             aria-valuenow={Math.round(cur)}
-            aria-valuetext={`${fmtDuration(cur) || "0:00"} / ${fmtDuration(dur)}`}
+            aria-valuetext={dur > 0 ? `${clock(cur)} / ${clock(dur)}` : clock(cur)}
             onMouseDown={() => {
               const move = (ev: MouseEvent) => seekTo(ev.clientX);
               const up = () => {
@@ -1297,39 +1420,24 @@ export default function Player({
             </button>
             <button
               className="ctl-btn"
-              onClick={() => {
-                const m = getActiveMedia();
-                if (m) m.currentTime = Math.max(0, m.currentTime - 10);
-                flashOsd("rewind", "−10s");
-              }}
+              onClick={() => skip(-10)}
               title={`${t("player.back10")} (J)`}
             >
               <Rewind10Icon size={18} />
             </button>
             <button
               className="ctl-btn"
-              onClick={() => {
-                const m = getActiveMedia();
-                if (m) m.currentTime = Math.min(m.duration || 0, m.currentTime + 10);
-                flashOsd("forward", "+10s");
-              }}
+              onClick={() => skip(10)}
               title={`${t("player.forward10")} (L)`}
             >
               <Forward10Icon size={18} />
             </button>
             <span className="time-label">
-              {fmtDuration(cur)} / {fmtDuration(dur)}
+              {dur > 0 ? `${clock(cur)} / ${clock(dur)}` : clock(cur)}
             </span>
             <button
               className="ctl-btn"
-              onClick={() => {
-                const m = getActiveMedia();
-                if (!m) return;
-                m.muted = !m.muted;
-                setMuted(m.muted);
-                setPref(MUTED_KEY, m.muted ? "1" : "0");
-                flashOsd(m.muted ? "mute" : "vol", m.muted ? t("player.muted") : t("player.unmuted"));
-              }}
+              onClick={toggleMute}
               title={`${muted ? t("player.unmute") : t("player.mute")} (M)`}
             >
               <VolumeIcon size={18} muted={muted || volume === 0} />
@@ -1341,18 +1449,7 @@ export default function Player({
               max={1}
               step={0.05}
               value={muted ? 0 : volume}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                setVolume(val);
-                const m = getActiveMedia();
-                if (m) {
-                  m.volume = val;
-                  m.muted = val === 0;
-                  setMuted(val === 0);
-                }
-                setPref(VOLUME_KEY, String(val));
-                setPref(MUTED_KEY, val === 0 ? "1" : "0");
-              }}
+              onChange={(e) => changeVolume(Number(e.target.value))}
               className="vol-slider"
             />
             <span style={{ flex: 1 }} />
@@ -1365,7 +1462,7 @@ export default function Player({
                 const f = e.target.files?.[0];
                 e.target.value = "";
                 if (!f) return;
-                const txt = await f.text();
+                const txt = decodeSubtitle(new Uint8Array(await f.arrayBuffer()));
                 const url = srtToVttBlobUrl(txt, f.name.toLowerCase().endsWith(".vtt"));
                 setLocalSubs((prev) => [...prev, { lang: "local", label: f.name, url }]);
                 setActiveSub(url);
@@ -1391,7 +1488,7 @@ export default function Player({
                         <span className="psm-val">
                           {activeSub === "off"
                             ? t("player.ccOff").replace(/^CC:\s*/i, "")
-                            : (allSubs.find((s) => s.url === activeSub)?.label ?? "On")} ›
+                            : (allSubs.find((s) => s.url === activeSub)?.label ?? t("player.on"))} ›
                         </span>
                       </button>
                       <button className="psm-row" onClick={() => setSettingsTab("enhance")}>
@@ -1510,16 +1607,16 @@ export default function Player({
               </button>
             </div>
             {caps.window_controls && (
-            <button
-              className={`ctl-btn${windowMode ? " has-active" : ""}`}
-              onClick={() => {
-                if (document.fullscreenElement) void document.exitFullscreen();
-                setWindowMode((w) => !w);
-              }}
-              title={windowMode ? t("player.exitWindowMode") : t("player.windowMode")}
-            >
-              <WindowScreenIcon size={17} />
-            </button>
+              <button
+                className={`ctl-btn${windowMode ? " has-active" : ""}`}
+                onClick={() => {
+                  if (document.fullscreenElement) void document.exitFullscreen();
+                  setWindowMode((w) => !w);
+                }}
+                title={windowMode ? t("player.exitWindowMode") : t("player.windowMode")}
+              >
+                <WindowScreenIcon size={17} />
+              </button>
             )}
             <button className="ctl-btn" onClick={toggleFullscreen} title={t("player.fullscreen")}>
               <FullscreenIcon size={17} />
@@ -1537,7 +1634,9 @@ export default function Player({
                   className="player-meta-uploader as-link"
                   title={t("player.openChannel")}
                   onClick={() =>
-                    onOpenChannel ? onOpenChannel(details.channel_url!) : void openExternalUrl(details.channel_url!)
+                    onOpenChannel
+                      ? onOpenChannel(details.channel_url!)
+                      : void openExternalUrl(details.channel_url!).catch(() => undefined)
                   }
                 >
                   {uploader}
@@ -1551,24 +1650,24 @@ export default function Player({
               ))}
             {typeof details?.channel_followers === "number" && details.channel_followers > 0 && (
               <span className="player-meta-stat">
-                {t("player.followers", { n: details.channel_followers.toLocaleString(numLocale) })}
+                {t("player.followers", { n: fmtCount(details.channel_followers, lang) })}
               </span>
             )}
             {details?.live_status === "is_live" && <span className="live-badge">{t("card.live")}</span>}
             {details?.live_status === "is_live" && typeof details.concurrent_viewers === "number" && (
               <span className="player-meta-stat">
-                {t("card.watching", { n: details.concurrent_viewers.toLocaleString(numLocale) })}
+                {t("card.watching", { n: fmtCount(details.concurrent_viewers, lang) })}
               </span>
             )}
             {typeof viewCount === "number" && viewCount > 0 && (
-              <span className="player-meta-stat">{t("player.views", { n: viewCount.toLocaleString(numLocale) })}</span>
+              <span className="player-meta-stat">{t("player.views", { n: fmtCount(viewCount, lang) })}</span>
             )}
             {typeof likeCount === "number" && likeCount > 0 && (
-              <span className="player-meta-stat">👍 {t("player.likes", { n: likeCount.toLocaleString(numLocale) })}</span>
+              <span className="player-meta-stat">👍 {t("player.likes", { n: fmtCount(likeCount, lang) })}</span>
             )}
             {typeof details?.comment_count === "number" && details.comment_count > 0 && (
               <span className="player-meta-stat">
-                {t("player.comments", { n: details.comment_count.toLocaleString(numLocale) })}
+                {t("player.comments", { n: fmtCount(details.comment_count, lang) })}
               </span>
             )}
             {uploadedText ? (
@@ -1576,7 +1675,7 @@ export default function Player({
                 {uploadedText}
               </span>
             ) : !isRemote && modifiedAt ? (
-              <span className="player-meta-stat">{new Date(modifiedAt).toLocaleDateString(numLocale)}</span>
+              <span className="player-meta-stat">{fmtDate(modifiedAt, lang)}</span>
             ) : null}
             {quality || videoCodec ? (
               <span className="player-meta-stat">
@@ -1600,7 +1699,7 @@ export default function Player({
               </button>
             )}
             {mediaKey && (mediaKey.startsWith("https://") || mediaKey.startsWith("http://")) && (
-              <button className="ghost-btn" onClick={() => void openExternalUrl(mediaKey)}>
+              <button className="ghost-btn" onClick={() => void openExternalUrl(mediaKey).catch(() => undefined)}>
                 <GlobeIcon size={14} />
                 <span>{t("player.openOrigin")}</span>
               </button>
@@ -1618,10 +1717,10 @@ export default function Player({
           </div>
         )}
 
-        <div className={`player-meta-desc${descExpanded ? " expanded" : ""}`}>
+        <div ref={descRef} className={`player-meta-desc${descExpanded ? " expanded" : ""}`}>
           {description?.trim() ? description : t("player.noDesc")}
         </div>
-        {description && description.length > 220 && (
+        {descClipped && (
           <button
             className="player-meta-toggle"
             onClick={() => setDescExpanded((v) => !v)}

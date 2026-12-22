@@ -1,18 +1,10 @@
 import { translate } from "../i18n";
-import { pickDetails, storedDetails } from "../mediaFormat";
+import { pickDetails } from "../mediaFormat";
 import type { MediaDetails, RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
-
-export interface MediaCapabilities {
-  canProgress: boolean;
-  canDownload: boolean;
-  canCompress: boolean;
-  canReveal: boolean;
-  canDelete: boolean;
-}
 
 export type MediaKind = "video" | "short";
 
-/** Unified representation for any video (local file, plugin result, or saved remote history). */
+/** Unified representation for any video in a list (local file or plugin result). */
 export interface UnifiedMediaItem {
   key: string;
   sourceId: string;
@@ -21,22 +13,17 @@ export interface UnifiedMediaItem {
   title: string;
   subtitle: string;
   thumbnail: string | null;
-  isRemoteThumb: boolean;
   duration: number;
-  progress: number;
-  watched: boolean;
-  modified: number;
   score: number;
   tags: string[];
   /** Optional details from the source (or resolution for local files). */
   details?: MediaDetails;
-  capabilities: MediaCapabilities;
+  canDownload: boolean;
   rawLocal?: VideoItem;
-  rawRemote?: RemoteVideoItem;
 }
 
 /** Display names of the installed sources, from their extensions. */
-let sourceNames: Record<string, string> = { local: "Local" };
+let sourceNames: Record<string, string> = {};
 
 /** How long a Short may be, per source; mirrors the backend's `short_max_seconds`. */
 let shortLimits: Record<string, number> = {};
@@ -45,7 +32,7 @@ export const DEFAULT_SHORT_MAX_SECONDS = 62;
 export function setSourceNames(
   plugins: { id: string; name: string; media_types?: string[]; short_max_seconds?: number }[],
 ): void {
-  const next: Record<string, string> = { local: "Local" };
+  const next: Record<string, string> = {};
   const limits: Record<string, number> = {};
   for (const p of plugins) {
     if (p.id !== "local" && p.name) next[p.id] = p.name;
@@ -65,6 +52,7 @@ export function isShortLength(sourceId: string | undefined, duration: number): b
 }
 
 export function sourceLabel(sourceId: string): string {
+  if (sourceId === "local") return translate("lib.sourceLocal");
   return sourceNames[sourceId] ?? (sourceId ? sourceId[0].toUpperCase() + sourceId.slice(1) : sourceId);
 }
 
@@ -73,26 +61,16 @@ export function fromLocalVideo(v: VideoItem): UnifiedMediaItem {
   return {
     key: v.path,
     sourceId: "local",
-    sourceName: translate("source.local"),
+    sourceName: translate("lib.sourceLocal"),
     mediaKind,
     title: v.name,
     subtitle: v.ext.toUpperCase(),
     thumbnail: v.thumbnail,
-    isRemoteThumb: false,
     duration: v.duration,
-    progress: v.progress,
-    watched: v.watched,
-    modified: v.modified,
     score: 1.0,
     tags: ["local", v.ext.toLowerCase()],
     details: { width: v.width, height: v.height },
-    capabilities: {
-      canProgress: true,
-      canDownload: false,
-      canCompress: !v.name.toLowerCase().endsWith(".annntube"),
-      canReveal: true,
-      canDelete: true,
-    },
+    canDownload: false,
     rawLocal: v,
   };
 }
@@ -106,56 +84,11 @@ export function fromRemoteSearch(r: RemoteVideoItem): UnifiedMediaItem {
     title: r.title,
     subtitle: r.uploader ?? r.plugin_name,
     thumbnail: r.thumbnail,
-    isRemoteThumb: true,
     duration: r.duration,
-    progress: 0,
-    watched: false,
-    modified: Date.now(),
     score: r.score,
     tags: r.tags,
     details: pickDetails(r),
-    capabilities: {
-      canProgress: true,
-      canDownload: true,
-      canCompress: false,
-      canReveal: false,
-      canDelete: false,
-    },
-    rawRemote: r,
-  };
-}
-
-export function fromRemoteMeta(m: RemoteMediaMeta): UnifiedMediaItem {
-  const mediaKind: MediaKind =
-    m.media_kind === "short" || m.media_kind === "video"
-      ? m.media_kind
-      : isShortLength(m.source_id, m.duration)
-        ? "short"
-        : "video";
-  const details = storedDetails(m);
-  return {
-    key: m.uri,
-    sourceId: m.source_id,
-    sourceName: sourceLabel(m.source_id),
-    mediaKind,
-    title: m.title,
-    subtitle: details.uploader ?? sourceLabel(m.source_id),
-    thumbnail: m.thumbnail,
-    isRemoteThumb: true,
-    duration: m.duration,
-    progress: m.progress,
-    watched: m.watched,
-    modified: m.updated_at,
-    score: 1.0,
-    tags: [m.source_id],
-    details,
-    capabilities: {
-      canProgress: true,
-      canDownload: true,
-      canCompress: false,
-      canReveal: false,
-      canDelete: false,
-    },
+    canDownload: true,
   };
 }
 

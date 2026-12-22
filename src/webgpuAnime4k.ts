@@ -49,7 +49,7 @@ export class WebGPUAnime4KRenderer {
   private destroyed = false;
   private inFlight = false;
   private slowStreak = 0;
-  private onSlow?: () => void;
+  private onUnfit: () => void;
 
   private constructor(
     device: GPUDevice,
@@ -60,7 +60,7 @@ export class WebGPUAnime4KRenderer {
     bindGroup: GPUBindGroup,
     srcW: number,
     srcH: number,
-    onSlow?: () => void,
+    onUnfit: () => void,
   ) {
     this.device = device;
     this.context = context;
@@ -70,14 +70,24 @@ export class WebGPUAnime4KRenderer {
     this.bindGroup = bindGroup;
     this.srcW = srcW;
     this.srcH = srcH;
-    this.onSlow = onSlow;
+    this.onUnfit = onUnfit;
+    // Driver reset, graphics card unplugged: nothing more can be drawn.
+    void device.lost.then(() => {
+      if (!this.destroyed) this.onUnfit();
+    });
   }
 
+  /** Whether the video still has the picture size this was built for. */
+  fits(video: HTMLVideoElement): boolean {
+    return video.videoWidth === this.srcW && video.videoHeight === this.srcH;
+  }
+
+  /** `onUnfit` runs when the device cannot keep up with the video or is lost. */
   static async create(
     video: HTMLVideoElement,
     canvas: HTMLCanvasElement,
     isAlive: () => boolean,
-    onSlow?: () => void,
+    onUnfit: () => void,
   ): Promise<WebGPUAnime4KRenderer | null> {
     if (!("gpu" in navigator)) {
       throw new Error("WebGPU not supported");
@@ -94,11 +104,22 @@ export class WebGPUAnime4KRenderer {
       return null;
     }
 
-    const context = canvas.getContext("webgpu");
-    if (!context) {
+    try {
+      return WebGPUAnime4KRenderer.build(device, video, canvas, onUnfit);
+    } catch (e) {
       device.destroy();
-      throw new Error("Failed to get WebGPU canvas context");
+      throw e;
     }
+  }
+
+  private static build(
+    device: GPUDevice,
+    video: HTMLVideoElement,
+    canvas: HTMLCanvasElement,
+    onUnfit: () => void,
+  ): WebGPUAnime4KRenderer {
+    const context = canvas.getContext("webgpu");
+    if (!context) throw new Error("Failed to get WebGPU canvas context");
 
     const srcW = video.videoWidth;
     const srcH = video.videoHeight;
@@ -167,7 +188,7 @@ export class WebGPUAnime4KRenderer {
       bindGroup,
       srcW,
       srcH,
-      onSlow,
+      onUnfit,
     );
   }
 
@@ -176,16 +197,11 @@ export class WebGPUAnime4KRenderer {
     if (video.readyState < 2 || video.seeking || video.videoWidth === 0 || video.videoHeight === 0) {
       return false;
     }
-    return this.renderSource(video);
-  }
-
-  renderSource(source: HTMLVideoElement | HTMLCanvasElement): boolean {
-    if (this.destroyed || this.inFlight) return false;
     this.inFlight = true;
     const t0 = performance.now();
     try {
       this.device.queue.copyExternalImageToTexture(
-        { source },
+        { source: video },
         { texture: this.inputTexture },
         [this.srcW, this.srcH],
       );
@@ -206,20 +222,24 @@ export class WebGPUAnime4KRenderer {
       pass.draw(6);
       pass.end();
       this.device.queue.submit([encoder.finish()]);
-      void this.device.queue.onSubmittedWorkDone().then(() => {
-        this.inFlight = false;
-        if (this.destroyed) return;
-        const dt = performance.now() - t0;
-        if (dt > 50) {
-          this.slowStreak += 1;
-          if (this.slowStreak >= 12) {
+      void this.device.queue
+        .onSubmittedWorkDone()
+        .then(() => {
+          this.inFlight = false;
+          if (this.destroyed) return;
+          const dt = performance.now() - t0;
+          if (dt > 50) {
+            this.slowStreak += 1;
+            if (this.slowStreak >= 12) {
+              this.slowStreak = 0;
+              this.onUnfit();
+            }
+          } else {
             this.slowStreak = 0;
-            this.onSlow?.();
           }
-        } else {
-          this.slowStreak = 0;
-        }
-      });
+        })
+        // Only fails with a lost device, which `lost` reports.
+        .catch(() => undefined);
       return true;
     } catch {
       this.inFlight = false;

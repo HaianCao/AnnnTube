@@ -56,6 +56,31 @@ describe("Player", () => {
     expect(backend.of("add_history")).toHaveLength(2);
   });
 
+  it("goes on from the place reached, not the saved one, when the stream is fetched again", async () => {
+    fakeBackend({ ...handlers, get_progress: () => 30 });
+    const { container, rerender } = renderApp(null);
+    const at = (path: string) => (
+      <I18nProvider>
+        <Player path={path} mediaKey="video-a" title="a" onClose={vi.fn()} onReloadStream={() => Promise.resolve(true)} />
+      </I18nProvider>
+    );
+    rerender(at("http://127.0.0.1/a?s=1"));
+    await tick();
+    const v = video(container);
+    Object.defineProperty(v, "duration", { configurable: true, value: 100 });
+    fireEvent.click(await waitFor(() => container.querySelector(".resume-banner button")!));
+    v.currentTime = 70;
+    fireEvent.timeUpdate(v);
+    fireEvent.error(v);
+    await tick();
+    rerender(at("http://127.0.0.1/a?s=2"));
+    await tick();
+    expect(container.querySelector(".resume-banner")).toBeNull();
+    v.currentTime = 0;
+    fireEvent.loadedMetadata(v);
+    expect(v.currentTime).toBe(70);
+  });
+
   it("leaves shortcuts with Ctrl to the window", async () => {
     fakeBackend(handlers);
     const { container, rerender } = renderApp(null);

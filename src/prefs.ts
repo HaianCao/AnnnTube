@@ -26,6 +26,15 @@ export function storedVolume(): number {
   }
 }
 
+/** Whether the user last left the sound off. */
+export function storedMuted(): boolean {
+  try {
+    return localStorage.getItem(MUTED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function setPref(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);

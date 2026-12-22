@@ -407,14 +407,15 @@ export default function App() {
   const openCollectionItem = (r: RemoteVideoItem, inside = false) =>
     openCollection(r.webpage_url, r.collection_kind ?? null, r.title, inside);
 
-  const playRemoteUrl = async (url: string, fallbackTitle?: string) => {
+  /** Plays an online video; false when it could not be opened. */
+  const playRemoteUrl = async (url: string, fallbackTitle?: string): Promise<boolean> => {
     // A channel or playlist link opens as a list, when its extension says so.
     const reqId = ++resolveReqRef.current;
     const linkKind = await pluginLinkKind(url).catch(() => null);
-    if (reqId !== resolveReqRef.current) return;
+    if (reqId !== resolveReqRef.current) return true;
     if (linkKind) {
       openCollection(url, linkKind);
-      return;
+      return true;
     }
     setResolvingUrl(url);
     showToast(t("app.toastResolving"));
@@ -422,7 +423,7 @@ export default function App() {
       // pluginResolve installs the engine first when it is missing, with its
       // progress in the corner.
       const info = await pluginResolve(url);
-      if (reqId !== resolveReqRef.current) return;
+      if (reqId !== resolveReqRef.current) return true;
       // Decided by the backend from the source's extension (see classify_media_kind).
       const isShort = info.media_kind
         ? info.media_kind === "short"
@@ -433,7 +434,7 @@ export default function App() {
         const audioSrc = info.audio_url
           ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent, info.stream_session)
           : undefined;
-        if (reqId !== resolveReqRef.current) return;
+        if (reqId !== resolveReqRef.current) return true;
         void upsertMediaMeta(
           info.webpage_url,
           info.plugin_id,
@@ -466,7 +467,7 @@ export default function App() {
           index: 0,
           preloaded: { key: single.key, src, audioSrc },
         });
-        return;
+        return true;
       }
       const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
       const proxiedAudio = info.audio_url
@@ -478,7 +479,7 @@ export default function App() {
           url: await remoteProxyUrl(s.url, info.referer, info.user_agent, info.stream_session),
         })),
       );
-      if (reqId !== resolveReqRef.current) return;
+      if (reqId !== resolveReqRef.current) return true;
       const finalTitle = info.title || fallbackTitle || t("app.onlineVideo");
       void upsertMediaMeta(
         info.webpage_url,
@@ -514,10 +515,11 @@ export default function App() {
         tagsList: info.tags ?? [],
         details: pickDetails(info),
       });
+      return true;
     } catch (e) {
-      if (reqId === resolveReqRef.current) {
-        showToast(t("app.toastPlayErr", { err: String(e) }));
-      }
+      if (reqId !== resolveReqRef.current) return true;
+      showError(t("app.toastPlayErr", { err: String(e) }));
+      return false;
     } finally {
       if (reqId === resolveReqRef.current) {
         setResolvingUrl("");
@@ -1119,7 +1121,7 @@ export default function App() {
               }
               onReloadStream={
                 playing.sourceId && playing.sourceId !== "local" && playing.mediaKey
-                  ? () => void playRemoteUrl(playing.mediaKey!, playing.name)
+                  ? () => playRemoteUrl(playing.mediaKey!, playing.name)
                   : undefined
               }
               title={playing.name}

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useI18n } from "../i18n";
+import { sourceLine } from "../mediaFormat";
 import type { MediaKind, UnifiedMediaItem } from "../media/adapter";
 import type { RemoteVideoItem, VideoItem } from "../types";
 import { CollectionShelf } from "./CollectionCard";
@@ -94,12 +95,12 @@ export function SearchResults({
               <RemoteCard
                 key={`${item.sourceId}:${item.key}`}
                 title={item.title}
-                subtitle={`${item.sourceName} · ${item.subtitle}`}
+                subtitle={sourceLine(item.sourceName, item.subtitle)}
                 thumbnail={item.thumbnail}
                 duration={item.duration}
                 details={item.details}
                 resolving={resolvingUrl === item.key}
-                canDownload={item.capabilities.canDownload}
+                canDownload={item.canDownload}
                 customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
                 onPlay={() =>
                   item.rawLocal
@@ -119,7 +120,7 @@ export function SearchResults({
                 details={item.details}
                 isShort
                 resolving={resolvingUrl === item.key}
-                canDownload={item.capabilities.canDownload}
+                canDownload={item.canDownload}
                 customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
                 onPlay={() => onOpenShort(globalIdx)}
                 onDownload={() => onDownload(item.key, item.title)}

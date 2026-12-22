@@ -15,6 +15,22 @@ export function fmtCompact(n: number | null | undefined, lang: string): string |
   }
 }
 
+/** 1234567 → "1.234.567" (vi) / "1,234,567" (en). */
+export function fmtCount(n: number, lang: string): string {
+  try {
+    return n.toLocaleString(locale(lang));
+  } catch {
+    // An extension's language code the system does not know.
+    return String(n);
+  }
+}
+
+/** A card's second line: where it comes from and who made it, once when a
+ * source gives no more than its own name. */
+export function sourceLine(source: string, by: string | null | undefined): string {
+  return by && by !== source ? `${source} · ${by}` : source;
+}
+
 export type DatePrecision = "day" | "month" | "year";
 
 /** Parses the backend's `YYYY`, `YYYY-MM` or `YYYY-MM-DD` (UTC). */

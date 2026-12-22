@@ -473,6 +473,7 @@ select option {
 .player-wrap:fullscreen { background: #000; display: flex; flex-direction: column; justify-content: center; padding: 0; max-width: none; height: 100vh; }
 .player-wrap:fullscreen .player-header,
 .player-wrap:fullscreen .player-meta-card,
+.player-wrap:fullscreen .player-related,
 .player-wrap:fullscreen .keys-hint { display: none; }
 .player-wrap:fullscreen .player-box { border-radius: 0; border: none; height: 100vh; max-height: none; aspect-ratio: auto; }
 
@@ -1004,6 +1005,10 @@ select option {
 
 .shorts-status.error {
   color: #fca5a5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
 }
 
 .shorts-paused-badge {
@@ -1772,6 +1777,7 @@ select option {
 }
 .player-wrap.window-mode .player-header,
 .player-wrap.window-mode .player-meta-card,
+.player-wrap.window-mode .player-related,
 .player-wrap.window-mode .keys-hint {
   display: none;
 }

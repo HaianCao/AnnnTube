@@ -9,6 +9,7 @@ import {
   upsertMediaMeta,
 } from "../api";
 import type { UnifiedMediaItem } from "../media/adapter";
+import { MUTED_KEY, setPref, storedMuted, storedVolume } from "../prefs";
 import {
   ArrowLeftIcon,
   DownloadIcon,
@@ -45,7 +46,11 @@ export function ShortsPlayer({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [paused, setPaused] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(storedMuted);
+  // The volume last chosen; there is no slider here. Silence is for `muted`.
+  const [volume] = useState(() => storedVolume() || 0.5);
+  // Counts the tries at a Short that failed, to look it up again.
+  const [attempt, setAttempt] = useState(0);
   // Titles learned when a Short is resolved: some sources list Shorts without
   // one (the list shows a stand-in such as "lofi - Shorts").
   const [resolvedTitles, setResolvedTitles] = useState<Record<string, string>>({});
@@ -108,7 +113,8 @@ export function ShortsPlayer({
         ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent, info.stream_session)
         : undefined;
       void upsertMediaMeta(
-        info.webpage_url,
+        // The key the history knows it by; the page link found may differ.
+        item.key,
         info.plugin_id,
         info.title || item.title,
         info.thumbnail,
@@ -175,7 +181,26 @@ export function ShortsPlayer({
     return () => {
       alive = false;
     };
-  }, [currentKey, resolveMedia]);
+  }, [currentKey, resolveMedia, attempt]);
+
+  /** A link that no longer plays: the next try asks for another. */
+  const onBroken = () => {
+    if (!src || !current) return;
+    resolvedCache.current.delete(current.key);
+    setErr(t(current.sourceId === "local" ? "player.fileErr" : "player.streamErr"));
+  };
+
+  const togglePlay = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) void v.play().catch(() => undefined);
+    else v.pause();
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted(!muted);
+    setPref(MUTED_KEY, muted ? "0" : "1");
+  }, [muted]);
 
   // The next Short is looked up ahead, so swiping to it is instant.
   useEffect(() => {
@@ -190,10 +215,12 @@ export function ShortsPlayer({
   }, [safeIndex, items.length]);
 
   useEffect(() => {
-    const a = audioRef.current;
-    if (a) a.muted = muted;
-    if (videoRef.current) videoRef.current.muted = muted;
-  }, [muted, audioSrc, src]);
+    for (const m of [audioRef.current, videoRef.current]) {
+      if (!m) continue;
+      m.muted = muted;
+      m.volume = volume;
+    }
+  }, [muted, volume, audioSrc, src, loading, err]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -219,20 +246,14 @@ export function ShortsPlayer({
         onClose();
       } else if (e.code === "Space") {
         e.preventDefault();
-        const v = videoRef.current;
-        if (!v) return;
-        if (v.paused) {
-          void v.play();
-        } else {
-          v.pause();
-        }
+        togglePlay();
       } else if (e.key.toLowerCase() === "m") {
-        setMuted((m) => !m);
+        toggleMute();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, onClose]);
+  }, [go, onClose, togglePlay, toggleMute]);
 
   const handleWheel = (e: React.WheelEvent) => {
     const now = Date.now();
@@ -274,7 +295,12 @@ export function ShortsPlayer({
           {loading ? (
             <div className="shorts-status">{t("shorts.loading")}</div>
           ) : err ? (
-            <div className="shorts-status error">{err}</div>
+            <div className="shorts-status error">
+              <span>{err}</span>
+              <button className="btn" onClick={() => setAttempt((n) => n + 1)}>
+                {t("player.reloadStream")}
+              </button>
+            </div>
           ) : (
             <video
               ref={videoRef}
@@ -284,12 +310,8 @@ export function ShortsPlayer({
               playsInline
               muted={muted}
               crossOrigin="anonymous"
-              onClick={() => {
-                const v = videoRef.current;
-                if (!v) return;
-                if (v.paused) void v.play();
-                else v.pause();
-              }}
+              onClick={togglePlay}
+              onError={onBroken}
               onPlay={() => {
                 setPaused(false);
                 const a = audioRef.current;
@@ -359,24 +381,19 @@ export function ShortsPlayer({
           </button>
           <button
             className="shorts-nav-btn"
-            onClick={() => {
-              const v = videoRef.current;
-              if (!v) return;
-              if (v.paused) void v.play();
-              else v.pause();
-            }}
+            onClick={togglePlay}
             title={paused ? t("shorts.play") : t("shorts.pause")}
           >
             {paused ? <PlaySolidIcon size={16} /> : <PauseSolidIcon size={16} />}
           </button>
           <button
             className="shorts-nav-btn"
-            onClick={() => setMuted((m) => !m)}
+            onClick={toggleMute}
             title={muted ? t("shorts.unmute") : t("shorts.mute")}
           >
             <VolumeIcon size={16} muted={muted} />
           </button>
-          {current.capabilities.canDownload && onDownload && (
+          {current.canDownload && onDownload && (
             <button
               className="shorts-nav-btn"
               onClick={() => onDownload(current.key, resolvedTitles[current.key] ?? current.title)}

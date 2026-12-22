@@ -1,10 +1,9 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
-import { DICTS, type I18nKey } from "../i18n";
+import { DICTS, translate, type I18nKey } from "../i18n";
 import {
   balancedSearchTree,
   fromLocalVideo,
-  fromRemoteMeta,
   rankMediaItems,
   sourceLabel,
   suggestQueries,
@@ -18,6 +17,8 @@ import { chunkRows } from "../components/VirtualGrid";
 import { domainsOverlap, sharedDomains } from "../extensionDomains";
 import { pressable } from "../a11y";
 import { isInsideLibrary } from "../paths";
+import { fmtCount, sourceLine } from "../mediaFormat";
+import { outputSize } from "../webglCas";
 import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
 describe("i18n dictionary integrity", () => {
@@ -115,31 +116,13 @@ describe("media adapter & balanced search tree", () => {
     expect(suggestQueries("n", locals, metas)).toEqual([]);
   });
 
-  it("takes a saved video's kind from its extension, not from the site name", () => {
-    const meta = (id: string, duration: number, media_kind?: string): RemoteMediaMeta => ({
-      uri: `https://example.com/${id}`,
-      source_id: id,
-      title: id,
-      thumbnail: null,
-      duration,
-      progress: 0,
-      watched: false,
-      updated_at: 1,
-      media_kind,
-    });
-    expect(fromRemoteMeta(meta("youtube", 170, "short")).mediaKind).toBe("short");
-    expect(fromRemoteMeta(meta("tiktok", 30, "video")).mediaKind).toBe("video");
-    expect(fromRemoteMeta(meta("tiktok", 300)).mediaKind).toBe("video");
-    expect(fromRemoteMeta(meta("any", 40)).mediaKind).toBe("short");
-  });
-
   it("names sources after their installed extension and capitalizes unknown ones", async () => {
     const { setSourceNames } = await import("../media/adapter");
     setSourceNames([{ id: "soundcloud", name: "SoundCloud" }, { id: "twitch", name: "Twitch" }]);
     expect(sourceLabel("soundcloud")).toBe("SoundCloud");
     expect(sourceLabel("twitch")).toBe("Twitch");
     expect(sourceLabel("customsource")).toBe("Customsource");
-    expect(sourceLabel("local")).toBe("Local");
+    expect(sourceLabel("local")).toBe(translate("lib.sourceLocal"));
     setSourceNames([]);
   });
 
@@ -511,5 +494,32 @@ describe("isInsideLibrary on each system", () => {
     expect(isInsideLibrary("/home/me/videos/a", "/home/me/videos/")).toBe(true);
     expect(isInsideLibrary("/home/me/Videos", "/home/me/videos")).toBe(false);
     expect(isInsideLibrary("/home/me/videos2", "/home/me/videos")).toBe(false);
+  });
+});
+
+describe("the enhanced picture's size", () => {
+  it("fills the box in the video's proportions, within the limits", () => {
+    expect(outputSize(1280, 720, 1920, 1080)).toEqual({ width: 1920, height: 1080 });
+    // Not below the video's own size.
+    expect(outputSize(1920, 1080, 640, 360)).toEqual({ width: 1920, height: 1080 });
+    expect(outputSize(3840, 2160, 3840, 2160)).toEqual({ width: 2560, height: 1440 });
+    // Portrait and 4:3 keep their shape past the limits too.
+    expect(outputSize(1080, 1920, 1920, 1080)).toEqual({ width: 1080, height: 1920 });
+    expect(outputSize(2880, 2160, 1920, 1080)).toEqual({ width: 1920, height: 1440 });
+    // A box not laid out yet.
+    expect(outputSize(640, 360, 0, 0)).toEqual({ width: 640, height: 360 });
+  });
+});
+
+describe("card and counter texts", () => {
+  it("names a source once", () => {
+    expect(sourceLine("Niconico", "Niconico")).toBe("Niconico");
+    expect(sourceLine("Niconico", null)).toBe("Niconico");
+    expect(sourceLine("Niconico", "Someone")).toBe("Niconico · Someone");
+  });
+  it("counts in any language code, also one the system refuses", () => {
+    expect(fmtCount(1234567, "vi")).toBe("1.234.567");
+    expect(fmtCount(1234567, "en")).toBe("1,234,567");
+    expect(fmtCount(1234, "not a code")).toBe("1234");
   });
 });

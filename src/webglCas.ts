@@ -47,17 +47,6 @@ float luma(vec3 c) {
 
 // Mitchell-Netravali cubic filter (B = 1/3, C = 1/3)
 // Eliminates Catmull-Rom ringing & diagonal stair-stepping while staying crisp.
-vec4 mitchellWeights(float x) {
-  const float B = 1.0 / 3.0;
-  const float C = 1.0 / 3.0;
-  float ax = abs(x);
-  float x2 = ax * ax;
-  float x3 = x2 * ax;
-  float w0 = (( -B - 6.0*C)*x3 + (6.0*B + 30.0*C)*x2 + (-12.0*B - 48.0*C)*ax + (8.0*B + 24.0*C)) / 6.0;
-  // Evaluate directly for offsets: 1+f, f, 1-f, 2-f
-  return vec4(0.0);
-}
-
 float mitchell1D(float x) {
   const float B = 1.0 / 3.0;
   const float C = 1.0 / 3.0;
@@ -247,6 +236,24 @@ export interface CasParams {
   aa?: number;        // 0..1 FXAA edge smoothing
 }
 
+/** The longest and the shortest side the picture is drawn at. */
+const MAX_LONG_SIDE = 2560;
+const MAX_SHORT_SIDE = 1440;
+
+/** The size to draw a video at: what its box shows of it, but not below the
+ * video's own size nor past the limits, always in the video's proportions. */
+export function outputSize(
+  srcW: number,
+  srcH: number,
+  boxW: number,
+  boxH: number,
+): { width: number; height: number } {
+  const shown = boxW > 0 && boxH > 0 ? Math.min(boxW / srcW, boxH / srcH) : 1;
+  const most = Math.min(MAX_LONG_SIDE / Math.max(srcW, srcH), MAX_SHORT_SIDE / Math.min(srcW, srcH));
+  const scale = Math.min(most, Math.max(1, shown));
+  return { width: Math.max(1, Math.round(srcW * scale)), height: Math.max(1, Math.round(srcH * scale)) };
+}
+
 export class WebGLCasRenderer {
   private gl: WebGL2RenderingContext;
   private progEnhance: WebGLProgram;
@@ -370,26 +377,24 @@ export class WebGLCasRenderer {
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
   }
 
-  render(video: HTMLVideoElement, params: CasParams): void {
+  /** Draws the current frame; false while there is none. Throws once the
+   * graphics context is gone. */
+  render(video: HTMLVideoElement, params: CasParams): boolean {
     const gl = this.gl;
     const canvas = gl.canvas as HTMLCanvasElement;
+    if (gl.isContextLost()) throw new Error("WebGL2 context lost");
     if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
-      return;
+      return false;
     }
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = canvas.getBoundingClientRect();
-    const aspect = video.videoWidth / video.videoHeight;
-    const boxW = Math.round(rect.width * dpr) || video.videoWidth;
-    const boxH = Math.round(rect.height * dpr) || video.videoHeight;
-    let targetW = boxW;
-    let targetH = Math.round(targetW / aspect);
-    if (targetH > boxH && boxH > 0) {
-      targetH = boxH;
-      targetW = Math.round(targetH * aspect);
-    }
-    targetW = Math.min(2560, Math.max(video.videoWidth, targetW));
-    targetH = Math.min(1440, Math.max(video.videoHeight, Math.round(targetW / aspect)));
+    const { width: targetW, height: targetH } = outputSize(
+      video.videoWidth,
+      video.videoHeight,
+      rect.width * dpr,
+      rect.height * dpr,
+    );
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -436,6 +441,7 @@ export class WebGLCasRenderer {
     gl.uniform2f(this.uFxaaOutTexel, 1 / targetW, 1 / targetH);
     gl.uniform1f(this.uFxaaAa, params.aa ?? 0.85);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return true;
   }
 
   destroy(): void {
