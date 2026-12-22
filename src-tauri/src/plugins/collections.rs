@@ -101,8 +101,9 @@ pub async fn plugin_collection(
 }
 
 /// Channels, playlists and series from every enabled source that can find
-/// them: `query`'s, or the feed's topics (picked by `seed`, as on Home) when
-/// `query` is empty.
+/// them: `query`'s, or for the Home of `seed` when `query` is empty. There a
+/// source with recommendations of its own is searched for what those are
+/// about, any other for the feed's topics.
 #[tauri::command]
 pub async fn plugin_search_collections(
     app: AppHandle,
@@ -117,6 +118,10 @@ pub async fn plugin_search_collections(
     Ok(items)
 }
 
+/// How long the shelf waits for a source's first own feed before it goes by the
+/// app's topics instead.
+const FEED_PATIENCE: std::time::Duration = std::time::Duration::from_secs(25);
+
 async fn collections_found(
     app: AppHandle,
     db: State<'_, DbState>,
@@ -127,17 +132,17 @@ async fn collections_found(
 ) -> Result<Vec<RemoteVideoItem>, String> {
     let count = limit.unwrap_or(12).clamp(1, 30);
     let offset = offset.unwrap_or(0).min(400);
-    let own_idea = query.as_deref().is_none_or(|q| q.trim().is_empty());
-    let queries: Vec<String> = match query.map(|q| q.trim().to_string()) {
-        Some(q) if !q.is_empty() => vec![q],
-        _ => {
-            let seed = seed.unwrap_or(0);
-            build_seed_queries(&db, offset / RECS_PAGE_STEP, seed)
-                .into_iter()
-                .map(|q| q.text)
-                .filter(|q| !q.trim().is_empty())
-                .collect()
-        }
+    let seed = seed.unwrap_or(0);
+    let asked = query
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty());
+    let queries: Vec<String> = match &asked {
+        Some(q) => vec![q.clone()],
+        None => build_seed_queries(&db, offset / RECS_PAGE_STEP, seed)
+            .into_iter()
+            .map(|q| q.text)
+            .filter(|q| !q.trim().is_empty())
+            .collect(),
     };
     if queries.is_empty() {
         return Ok(Vec::new());
@@ -149,15 +154,43 @@ async fn collections_found(
     if sources.iter().any(|a| a.needs_engine) {
         ensure_engine(&app).await?;
     }
+    let hidden =
+        db.0.lock()
+            .map(|conn| hidden::Hidden::read(&conn, hidden::LinkKeys::default()))
+            .unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let bin = ytdlp_path(&app);
-        let per = (count / queries.len() as u32).max(3);
+        let queries: Vec<Vec<String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = sources
+                .iter()
+                .map(|src| {
+                    let (queries, hidden, asked) = (&queries, &hidden, &asked);
+                    s.spawn(move || {
+                        let info = src.adapter.info();
+                        if asked.is_none() && own_feed_ready(&info.capabilities, &src.cookies) {
+                            let feed = feed_start(&info.id, FEED_PATIENCE);
+                            let topics = feed_topics(&feed, hidden, seed);
+                            if !topics.is_empty() {
+                                return topics;
+                            }
+                        }
+                        queries.clone()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_default())
+                .collect()
+        });
         let results: Vec<Vec<RemoteVideoItem>> = std::thread::scope(|s| {
             let mut handles = Vec::new();
-            for src in &sources {
-                for q in &queries {
+            for (src, queries) in sources.iter().zip(&queries) {
+                let per = (count / queries.len().max(1) as u32).max(3);
+                for q in queries {
                     let ctx = PluginContext::new(&app, bin.clone(), src.cookies.clone());
                     let adapter = &src.adapter;
+                    let own_idea = asked.is_none();
                     handles.push(s.spawn(move || {
                         let info = adapter.info();
                         let search = |ctx: &PluginContext<'_>| {

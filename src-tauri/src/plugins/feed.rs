@@ -158,6 +158,46 @@ fn keep_feed_cursor(key: CursorKey, cursor: String) {
     }
 }
 
+/// The last first page of each source's own feed: what the shelf of playlists
+/// takes its topics from.
+type FeedStarts = std::collections::HashMap<String, Vec<RemoteVideoItem>>;
+static FEED_STARTS: std::sync::Mutex<Option<FeedStarts>> = std::sync::Mutex::new(None);
+
+fn keep_feed_start(id: &str, items: Vec<RemoteVideoItem>) {
+    if let Ok(mut starts) = FEED_STARTS.lock() {
+        starts
+            .get_or_insert_with(Default::default)
+            .insert(id.to_string(), items);
+    }
+}
+
+/// Forgets what a source recommended, for an account signed out.
+pub(super) fn forget_feed_start(id: &str) {
+    if let Ok(mut starts) = FEED_STARTS.lock() {
+        if let Some(map) = starts.as_mut() {
+            map.remove(id);
+        }
+    }
+}
+
+/// What a source's own feed last started with. The first time there is none
+/// yet, as Home asks for the feed and the shelf at once: it then waits up to
+/// `patience`. Empty when the feed had nothing or did not come.
+pub(super) fn feed_start(id: &str, patience: std::time::Duration) -> Vec<RemoteVideoItem> {
+    let until = std::time::Instant::now() + patience;
+    loop {
+        if let Ok(starts) = FEED_STARTS.lock() {
+            if let Some(items) = starts.as_ref().and_then(|m| m.get(id)) {
+                return items.clone();
+            }
+        }
+        if std::time::Instant::now() >= until {
+            return Vec::new();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+}
+
 /// Runs a search the app makes on its own, first without the user's account,
 /// so that it does not enter the search history the site keeps of them. With
 /// it only when the site refuses otherwise.
@@ -238,6 +278,9 @@ impl FeedAsk {
                     ),
                     next,
                 );
+            }
+            if self.offset == 0 && self.want != WantKind::Short {
+                keep_feed_start(&self.id, page.items.clone());
             }
             items = tagged(page.items, RecOrigin::Feed);
         }
@@ -772,6 +815,25 @@ mod tests {
             None,
             "another feed's"
         );
+    }
+
+    #[test]
+    fn the_shelf_waits_only_for_the_first_feed() {
+        let wait = std::time::Duration::from_secs(5);
+        let item = |title: &str| RemoteVideoItem {
+            title: title.into(),
+            ..Default::default()
+        };
+        std::thread::scope(|s| {
+            let shelf = s.spawn(|| feed_start("start-test", wait));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            keep_feed_start("start-test", vec![item("first")]);
+            assert_eq!(shelf.join().unwrap()[0].title, "first");
+        });
+        let at_once = feed_start("start-test", std::time::Duration::ZERO);
+        assert_eq!(at_once.len(), 1, "known from now on");
+        forget_feed_start("start-test");
+        assert!(feed_start("start-test", std::time::Duration::ZERO).is_empty());
     }
 
     #[test]

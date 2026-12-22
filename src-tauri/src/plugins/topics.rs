@@ -450,6 +450,33 @@ pub(super) fn history_topics(watched: &[Watched], hidden: &hidden::Hidden) -> Ve
     topics
 }
 
+/// Topics to find playlists by, taken from what a source itself recommends to
+/// the user: three of what the titles and channels share, the heavier and the
+/// higher in its feed more often. Each seed draws its own.
+pub(super) fn feed_topics(
+    feed: &[RemoteVideoItem],
+    hidden: &hidden::Hidden,
+    seed: u32,
+) -> Vec<String> {
+    let as_watched: Vec<Watched> = feed
+        .iter()
+        .enumerate()
+        .map(|(i, it)| Watched {
+            path: it.webpage_url.clone(),
+            title: it.title.clone(),
+            uploader: it.uploader.clone(),
+            score: 1.0 / (1.0 + i as f64 * 0.1),
+        })
+        .collect();
+    let mut random = page_random(seed ^ DRAW_SEED, 0);
+    let mut drawn: Vec<(String, f64)> = history_topics(&as_watched, hidden)
+        .into_iter()
+        .map(|(topic, weight)| (topic, weight.sqrt() * random()))
+        .collect();
+    drawn.sort_by(|a, b| b.1.total_cmp(&a.1));
+    drawn.into_iter().take(3).map(|(topic, _)| topic).collect()
+}
+
 /// A small fixed-seed generator for picking topics, so a page of the feed
 /// asks the same queries each time it is loaded.
 pub(super) fn page_random(seed: u32, page_idx: usize) -> impl FnMut() -> f64 {
@@ -623,6 +650,40 @@ mod tests {
 
         // Another seed (Refresh) starts from other topics.
         assert_ne!(picks(&[], topics, 0, 42), picks(&[], topics, 0, 43));
+    }
+
+    #[test]
+    fn a_feed_of_the_source_gives_topics() {
+        let item = |title: &str, uploader: &str| RemoteVideoItem {
+            title: title.into(),
+            uploader: Some(uploader.into()),
+            webpage_url: format!("https://a.test/{title}"),
+            ..Default::default()
+        };
+        let feed = [
+            item("Rust async explained", "Code Hour"),
+            item("Rust async in depth", "Another"),
+            item("Baking sourdough bread", "Kitchen"),
+            item("Alpine climbing diary", "Peaks"),
+            item("Vintage synth repair", "Volt"),
+        ];
+        let none = hidden::Hidden::default();
+        let mut all = std::collections::HashSet::new();
+        for seed in 0..20 {
+            let topics = feed_topics(&feed, &none, seed);
+            assert_eq!(topics.len(), 3);
+            assert_eq!(topics, feed_topics(&feed, &none, seed), "same seed");
+            for t in &topics {
+                let first = t.split(' ').next().unwrap().to_lowercase();
+                assert!(
+                    feed.iter().any(|f| f.title.to_lowercase().contains(&first)),
+                    "{t} is not from the feed"
+                );
+            }
+            all.extend(topics);
+        }
+        assert!(all.len() > 3, "another seed draws others");
+        assert!(feed_topics(&[], &none, 1).is_empty());
     }
 
     #[test]

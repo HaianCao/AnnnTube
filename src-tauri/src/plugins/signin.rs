@@ -280,6 +280,7 @@ fn set_signed_in(app: &AppHandle, id: &str, on: bool) {
     }
     drop(conn);
     if was != on {
+        feed::forget_feed_start(id);
         let _ = app.emit("account://changed", serde_json::json!({ "id": id }));
     }
 }
