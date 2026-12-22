@@ -590,24 +590,57 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         if ctx.want != super::WantKind::Short {
             return run(&by_prefix(query), false);
         }
-        // Shorts: the extension's Shorts-only pages first (one after another,
-        // up to its tries), then its Shorts search.
-        if let Some(t) = opts.shorts_url_template.as_deref() {
-            let tries = opts.shorts_hashtag_tries.unwrap_or(1);
-            for url in shorts_page_links(t, query, tries) {
-                let found = run(&url, true).unwrap_or_default();
-                if !found.is_empty() {
-                    return Ok(found);
-                }
-            }
-        }
-        let q = match &self.manifest.short_search_suffix {
+        // Shorts: the extension's Shorts-only pages first, the likeliest one
+        // alone and then the others up to its tries, then its Shorts search.
+        let shorts_query = || match &self.manifest.short_search_suffix {
             Some(sfx) if !query.to_lowercase().contains(&sfx.trim().to_lowercase()) => {
                 format!("{query}{sfx}")
             }
             _ => query.to_string(),
         };
-        run(&by_prefix(&q), false)
+        if let Some(t) = opts.shorts_url_template.as_deref() {
+            let tries = opts.shorts_hashtag_tries.unwrap_or(1);
+            let pages = shorts_page_links(t, query, tries);
+            if let Some((first, rest)) = pages.split_first() {
+                let found = run(first, true).unwrap_or_default();
+                if !found.is_empty() {
+                    return Ok(found);
+                }
+                if !rest.is_empty() {
+                    // Together, and beside the search: each on its own would
+                    // add up to a long wait.
+                    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+                    let (found, searched) = std::thread::scope(|s| {
+                        let pages = s.spawn(|| {
+                            super::providers::ytdlp_list_all(
+                                ctx,
+                                &self.manifest.id,
+                                &self.manifest.name,
+                                &opts,
+                                &markers,
+                                &rest,
+                                limit,
+                                offset,
+                                true,
+                            )
+                        });
+                        let searched = run(&by_prefix(&shorts_query()), false);
+                        (pages.join(), searched)
+                    });
+                    let mut found = found
+                        .ok()
+                        .and_then(Result::ok)
+                        .map(|(items, _)| items)
+                        .unwrap_or_default();
+                    if found.is_empty() {
+                        return searched;
+                    }
+                    found.truncate(limit as usize);
+                    return Ok(found);
+                }
+            }
+        }
+        run(&by_prefix(&shorts_query()), false)
     }
 
     fn resolve(

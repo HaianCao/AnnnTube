@@ -106,8 +106,7 @@ fn refused_locale_args(plugin_id: &str, args: &str, remember: bool) -> bool {
     known
 }
 
-/// Same as `ytdlp_search`, also giving the page's name (a playlist's or
-/// channel's title) when yt-dlp reports one.
+/// Same as `ytdlp_list_all` for one page.
 #[allow(clippy::too_many_arguments)]
 pub fn ytdlp_list(
     ctx: &PluginContext<'_>,
@@ -116,6 +115,34 @@ pub fn ytdlp_list(
     opts: &YtdlpOptions,
     markers: &ShortMarkers,
     target: &str,
+    limit: u32,
+    offset: u32,
+    short_only: bool,
+) -> Result<(Vec<RemoteVideoItem>, Option<String>), String> {
+    ytdlp_list_all(
+        ctx,
+        plugin_id,
+        plugin_name,
+        opts,
+        markers,
+        &[target],
+        limit,
+        offset,
+        short_only,
+    )
+}
+
+/// Lists pages one after another in a single yt-dlp, `limit` from each:
+/// starting it takes seconds on some computers, each page about one. Also gives
+/// the first page's name (a playlist's or channel's title) when it has one.
+#[allow(clippy::too_many_arguments)]
+pub fn ytdlp_list_all(
+    ctx: &PluginContext<'_>,
+    plugin_id: &str,
+    plugin_name: &str,
+    opts: &YtdlpOptions,
+    markers: &ShortMarkers,
+    targets: &[&str],
     limit: u32,
     offset: u32,
     short_only: bool,
@@ -139,7 +166,7 @@ pub fn ytdlp_list(
             cmd.args(["--extractor-args", args]);
         }
         // Options go before this: everything after it is read as a link.
-        cmd.args(["--", target]);
+        cmd.arg("--").args(targets);
         // Waits before the process starts, so the wait does not use up its timeout.
         let _slot = SearchSlot::acquire();
         run_output_with_timeout(cmd, Duration::from_secs(20))
@@ -170,7 +197,7 @@ pub fn ytdlp_list(
     }
     if failed(&out) {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        super::logs::error(plugin_id, &format!("yt-dlp {target}: {err}"));
+        super::logs::error(plugin_id, &format!("yt-dlp {}: {err}", targets.join(" ")));
         return Err(if err.is_empty() {
             err!("search.failedEngine", source = plugin_name)
         } else {
