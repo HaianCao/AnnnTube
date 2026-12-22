@@ -144,12 +144,11 @@ fn platform_key() -> &'static str {
 
 /// Splits "1.2.3" or "v1.2.3-beta.1" into numbers and whether it is a
 /// pre-release. Missing parts count as 0.
-fn parse_version(v: &str) -> ([u64; 3], bool) {
+fn parse_version(v: &str) -> ([u64; 3], &str) {
     let v = v.trim().trim_start_matches(['v', 'V']);
-    let (core, pre) = match v.split_once(['-', '+']) {
-        Some((c, rest)) => (c, v[c.len()..].starts_with('-') && !rest.is_empty()),
-        None => (v, false),
-    };
+    // Build data ("+5") does not count.
+    let v = v.split('+').next().unwrap_or(v);
+    let (core, pre) = v.split_once('-').unwrap_or((v, ""));
     let mut parts = [0u64; 3];
     for (slot, p) in parts.iter_mut().zip(core.split('.')) {
         *slot = p.trim().parse().unwrap_or(0);
@@ -157,11 +156,37 @@ fn parse_version(v: &str) -> ([u64; 3], bool) {
     (parts, pre)
 }
 
+/// Orders two pre-release names ("beta.2" before "beta.10"), part by part;
+/// no name is the release itself, which comes last.
+fn compare_pre_releases(a: &str, b: &str) -> Ordering {
+    if a.is_empty() || b.is_empty() {
+        return a.is_empty().cmp(&b.is_empty());
+    }
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => Ordering::Less,
+            (Some(_), None) => Ordering::Greater,
+            (Some(x), Some(y)) => match (x.parse::<u64>(), y.parse::<u64>()) {
+                (Ok(x), Ok(y)) => x.cmp(&y),
+                // Numbers come before words.
+                (Ok(_), Err(_)) => Ordering::Less,
+                (Err(_), Ok(_)) => Ordering::Greater,
+                (Err(_), Err(_)) => x.cmp(y),
+            },
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
 /// Compares two versions; a pre-release comes before its release.
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
     let (na, pa) = parse_version(a);
     let (nb, pb) = parse_version(b);
-    na.cmp(&nb).then(pb.cmp(&pa))
+    na.cmp(&nb).then_with(|| compare_pre_releases(pa, pb))
 }
 
 fn current_version(app: &AppHandle) -> String {
@@ -435,7 +460,16 @@ mod tests {
         assert_eq!(compare_versions("v1.2.3", "1.2.3"), Ordering::Equal);
         assert_eq!(compare_versions("1.2", "1.2.0"), Ordering::Equal);
         assert_eq!(compare_versions("1.2.0-beta.1", "1.2.0"), Ordering::Less);
+        assert_eq!(compare_versions("1.2.0", "1.2.0-beta.1"), Ordering::Greater);
         assert_eq!(compare_versions("1.2.0+build5", "1.2.0"), Ordering::Equal);
+        for (older, newer) in [
+            ("1.0.0-beta.1", "1.0.0-beta.2"),
+            ("1.0.0-beta.2", "1.0.0-beta.10"),
+            ("1.0.0-alpha.9", "1.0.0-beta.1"),
+            ("1.0.0-beta", "1.0.0-beta.1"),
+        ] {
+            assert_eq!(compare_versions(older, newer), Ordering::Less);
+        }
     }
 
     #[test]
