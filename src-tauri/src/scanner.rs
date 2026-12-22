@@ -6,6 +6,7 @@ use rusqlite::params;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, State};
 
@@ -27,7 +28,9 @@ pub struct VideoItem {
     pub audio_codec: Option<String>,
 }
 
-type ProbeCache = HashMap<String, (u64, i64, platform::MediaInfo)>;
+/// Size, modification time and probe result of a file.
+type ProbeEntry = (u64, i64, platform::MediaInfo);
+type ProbeCache = HashMap<String, ProbeEntry>;
 
 /// Probe results from earlier scans, keyed by path and valid while size and mtime match.
 fn load_probe_cache(conn: &rusqlite::Connection) -> ProbeCache {
@@ -51,15 +54,16 @@ fn load_probe_cache(conn: &rusqlite::Connection) -> ProbeCache {
     m
 }
 
-/// Stores the scan's probe results and forgets files that are no longer in the library.
+/// Stores the scan's probe results and forgets files that are no longer in the
+/// library; returns the paths forgotten.
 fn save_probe_cache(
     conn: &rusqlite::Connection,
     root: &Path,
     items: &[VideoItem],
     fresh: &ProbeCache,
-) {
+) -> Vec<String> {
     let Ok(tx) = conn.unchecked_transaction() else {
-        return;
+        return Vec::new();
     };
     for (path, (size, modified, info)) in fresh {
         if let Ok(json) = serde_json::to_string(info) {
@@ -70,7 +74,7 @@ fn save_probe_cache(
         }
     }
     let present: std::collections::HashSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
-    let root_key = root.to_string_lossy().to_string();
+    let mut gone = Vec::new();
     if let Ok(mut stmt) = tx.prepare("SELECT path FROM probe_cache") {
         let stale: Vec<String> = stmt
             .query_map([], |r| r.get::<_, String>(0))
@@ -79,15 +83,17 @@ fn save_probe_cache(
             .into_iter()
             .filter(|p| {
                 !present.contains(p.as_str())
-                    && (p.starts_with(&root_key) || !Path::new(p).exists())
+                    && (Path::new(p).starts_with(root) || !Path::new(p).exists())
             })
             .collect();
         drop(stmt);
         for p in stale {
             let _ = tx.execute("DELETE FROM probe_cache WHERE path=?1", params![p]);
+            gone.push(p);
         }
     }
     let _ = tx.commit();
+    gone
 }
 
 #[derive(Serialize)]
@@ -157,6 +163,75 @@ fn make_thumbnail(video: &Path, dur: f64, app_data: &Path) -> Option<String> {
     }
 }
 
+fn remove_thumbnail(thumbs: &Path, video: &Path) {
+    let _ = std::fs::remove_file(thumbs.join(thumb_file_name(video)));
+    let _ = std::fs::remove_file(thumbs.join(format!("{}.jpg", hash_path_hex(video))));
+}
+
+/// The subtitle file next to a video, named after it. A compressed copy
+/// (`a.annntube.mp4`) also takes the subtitle its original had (`a.srt`).
+fn sibling_subtitle(video: &Path) -> Option<PathBuf> {
+    let stem = video.file_stem()?.to_string_lossy().to_string();
+    let original = stem.strip_suffix(".annntube").map(str::to_string);
+    std::iter::once(stem)
+        .chain(original)
+        .flat_map(|stem| ["srt", "vtt"].map(|ext| video.with_file_name(format!("{stem}.{ext}"))))
+        .find(|p| p.is_file())
+}
+
+/// Everything the library shows about one file, plus the entry to remember in
+/// the probe cache when the file had to be read again.
+fn read_video(
+    file: MediaFile,
+    progress: &HashMap<String, (f64, f64)>,
+    cache: &ProbeCache,
+    app_data: &Path,
+) -> (VideoItem, Option<ProbeEntry>) {
+    let path = file.path.to_string_lossy().to_string();
+    let stem = file
+        .path
+        .file_stem()
+        .map(|x| x.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let name = [".ai1080", ".ai720", ".annntube"]
+        .iter()
+        .find_map(|suffix| stem.strip_suffix(suffix))
+        .unwrap_or(&stem)
+        .to_string();
+    let cached = cache
+        .get(&path)
+        .filter(|(size, modified, _)| *size == file.size && *modified == file.modified_ms)
+        .map(|(_, _, info)| info.clone());
+    let probed = cached.is_none();
+    let info = cached.unwrap_or_else(|| platform::get().probe.info(&file.path));
+    let (pos, dur) = progress.get(&path).copied().unwrap_or((0.0, 0.0));
+    let ratio = if dur > 1.0 && pos > 0.0 {
+        (pos / dur).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let item = VideoItem {
+        path,
+        name,
+        ext: file.ext,
+        size: file.size,
+        duration: info.duration,
+        modified: file.modified_ms,
+        thumbnail: make_thumbnail(&file.path, info.duration, app_data),
+        subtitle_path: sibling_subtitle(&file.path).map(|p| p.to_string_lossy().to_string()),
+        progress: ratio,
+        watched: ratio >= 0.95,
+        width: info.width,
+        height: info.height,
+        video_codec: info.video_codec.clone(),
+        audio_codec: info.audio_codec.clone(),
+    };
+    // Only successful probes are remembered, so a file that failed is read
+    // again by the next scan.
+    let entry = (probed && info.duration > 0.0).then_some((file.size, file.modified_ms, info));
+    (item, entry)
+}
+
 #[tauri::command]
 pub async fn scan_videos(
     root: String,
@@ -193,91 +268,33 @@ pub async fn scan_videos(
     };
 
     let scan_root = root_path.clone();
+    let thumbs_dir = app_data.join("thumbs");
     let (items, fresh) = tauri::async_runtime::spawn_blocking(move || {
-        let cands: Vec<MediaFile> = platform::get().storage.list_media_files(&scan_root);
-
-        let threads = std::thread::available_parallelism()
+        let files = platform::get().storage.list_media_files(&scan_root);
+        let workers = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
             .min(8);
-        let mut items: Vec<VideoItem> = Vec::with_capacity(cands.len());
+        let mut items: Vec<VideoItem> = Vec::with_capacity(files.len());
         let mut fresh: ProbeCache = HashMap::new();
+        let queue = Mutex::new(files.into_iter());
         std::thread::scope(|s| {
             let (tx, rx) = std::sync::mpsc::channel();
-            let mut handles = Vec::new();
-            for cand in cands {
+            for _ in 0..workers {
                 let tx = tx.clone();
-                let app_data = app_data.clone();
-                let progress = &progress;
-                let cache = &cache;
-                handles.push(s.spawn(move || {
-                    let path_str = cand.path.to_string_lossy().to_string();
-                    let mut name = cand
-                        .path
-                        .file_stem()
-                        .map(|x| x.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    for suf in [".ai1080", ".ai720", ".annntube"] {
-                        if let Some(stripped) = name.strip_suffix(suf) {
-                            name = stripped.to_string();
-                            break;
-                        }
+                let (queue, progress, cache, app_data) = (&queue, &progress, &cache, &app_data);
+                s.spawn(move || loop {
+                    let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
+                    let Some(file) = next else { break };
+                    if tx
+                        .send(read_video(file, progress, cache, app_data))
+                        .is_err()
+                    {
+                        break;
                     }
-                    let cached = cache
-                        .get(&path_str)
-                        .filter(|(size, modified, _)| {
-                            *size == cand.size && *modified == cand.modified_ms
-                        })
-                        .map(|(_, _, info)| info.clone());
-                    let probed = cached.is_none();
-                    let info = cached.unwrap_or_else(|| platform::get().probe.info(&cand.path));
-                    let dur = info.duration;
-                    let thumb = make_thumbnail(&cand.path, dur, &app_data);
-                    let sibling_sub = ["srt", "vtt"]
-                        .iter()
-                        .map(|e| cand.path.with_extension(e))
-                        .find(|p| p.is_file())
-                        .map(|p| p.to_string_lossy().to_string());
-                    let (pos, pdur) = progress.get(&path_str).copied().unwrap_or((0.0, 0.0));
-                    let ratio = if pdur > 1.0 && pos > 0.0 {
-                        (pos / pdur).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let item = VideoItem {
-                        path: path_str,
-                        name,
-                        ext: cand.ext,
-                        size: cand.size,
-                        duration: dur,
-                        modified: cand.modified_ms,
-                        thumbnail: thumb,
-                        subtitle_path: sibling_sub,
-                        progress: ratio,
-                        watched: ratio >= 0.95,
-                        width: info.width,
-                        height: info.height,
-                        video_codec: info.video_codec.clone(),
-                        audio_codec: info.audio_codec.clone(),
-                    };
-                    // Only cache successful probes, so a file that failed is retried next scan.
-                    let entry = (probed && info.duration > 0.0).then_some((
-                        cand.size,
-                        cand.modified_ms,
-                        info,
-                    ));
-                    let _ = tx.send((item, entry));
-                }));
-                if handles.len() >= threads {
-                    for h in handles.drain(..) {
-                        let _ = h.join();
-                    }
-                }
+                });
             }
             drop(tx);
-            for h in handles {
-                let _ = h.join();
-            }
             for (item, entry) in rx {
                 if let Some(e) = entry {
                     fresh.insert(item.path.clone(), e);
@@ -292,8 +309,12 @@ pub async fn scan_videos(
     .await
     .map_err(|e| e.to_string())?;
 
-    if let Ok(conn) = db.0.lock() {
-        save_probe_cache(&conn, &root_path, &items, &fresh);
+    let gone = match db.0.lock() {
+        Ok(conn) => save_probe_cache(&conn, &root_path, &items, &fresh),
+        Err(_) => Vec::new(),
+    };
+    for path in gone {
+        remove_thumbnail(&thumbs_dir, Path::new(&path));
     }
     Ok(items)
 }
@@ -382,6 +403,9 @@ pub fn clear_work_cache(root: String) -> Result<(), String> {
 pub struct ImportReport {
     /// Library paths of the imported videos (already-in-library files included).
     pub imported: Vec<String>,
+    /// Those of `imported` that were copied into the library by this import.
+    #[serde(skip)]
+    pub copied: Vec<String>,
     /// File names that were skipped (unsupported type or unreadable).
     pub skipped: Vec<String>,
 }
@@ -507,7 +531,9 @@ pub fn import_videos_inner(paths: Vec<String>, root: String) -> Result<ImportRep
         };
         let dest = unique_dest(&dir, file_name);
         copy_atomic(&src, &dest)?;
-        report.imported.push(dest.to_string_lossy().to_string());
+        let dest = dest.to_string_lossy().to_string();
+        report.copied.push(dest.clone());
+        report.imported.push(dest);
     }
     let mut seen = std::collections::HashSet::new();
     report
@@ -526,7 +552,9 @@ pub async fn import_videos(
     let report = tauri::async_runtime::spawn_blocking(move || import_videos_inner(paths, root))
         .await
         .map_err(|e| e.to_string())??;
-    for dest in &report.imported {
+    // Only what was copied belongs to the app: the uninstaller offers to delete
+    // these files, and videos already in the folder are the user's own.
+    for dest in &report.copied {
         crate::db::record_managed_file(&app, dest);
     }
     Ok(report)
@@ -558,10 +586,17 @@ pub fn import_subtitle(
         .unwrap_or_else(|| "subtitle".into());
     let dest = dir.join(format!("{stem}.{ext}"));
     if src != dest {
+        // Choosing another subtitle replaces the file, but the old one may be
+        // the user's own work: it goes to the trash, not away.
+        if dest.exists() {
+            let _ = platform::get().storage.move_to_trash(&dest);
+        }
         std::fs::copy(&src, &dest).map_err(|e| err!("subtitle.copy", e = e))?;
     }
     let dest_str = dest.to_string_lossy().to_string();
-    crate::db::record_managed_file(&app, &dest_str);
+    if src != dest {
+        crate::db::record_managed_file(&app, &dest_str);
+    }
     Ok(dest_str)
 }
 
@@ -576,28 +611,29 @@ pub fn delete_video(path: String, app: AppHandle, db: State<'_, DbState>) -> Res
         }
     }
     if let Some(thumbs) = db_path(&app).parent().map(|d| d.join("thumbs")) {
-        let _ = std::fs::remove_file(thumbs.join(thumb_file_name(&p)));
-        let _ = std::fs::remove_file(thumbs.join(format!("{}.jpg", hash_path_hex(&p))));
+        remove_thumbnail(&thumbs, &p);
     }
-    let mut deleted_sub: Option<String> = None;
-    {
+    let subtitle: Option<String> = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
-        if let Ok(Some(sub)) = conn.query_row(
-            "SELECT subtitle_path FROM media_meta WHERE uri=?1",
-            params![path],
-            |r| r.get::<_, Option<String>>(0),
-        ) {
-            let sp = PathBuf::from(&sub);
-            if sp.is_file() && sp.parent() == p.parent() {
-                let _ = platform::get().storage.move_to_trash(&sp);
-                deleted_sub = Some(sub);
-            }
-        }
+        let sub = conn
+            .query_row(
+                "SELECT subtitle_path FROM media_meta WHERE uri=?1",
+                params![path],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten();
         for table in ["progress", "history", "jobs"] {
             let _ = conn.execute(&format!("DELETE FROM {table} WHERE path=?1"), params![path]);
         }
         let _ = conn.execute("DELETE FROM media_meta WHERE uri=?1", params![path]);
-    }
+        sub
+    };
+    // Without holding the database: the trash can take a while.
+    let deleted_sub = subtitle.filter(|sub| {
+        let sub = Path::new(sub);
+        sub.is_file() && sub.parent() == p.parent() && platform::get().storage.move_to_trash(sub)
+    });
     crate::db::remove_managed_file(&app, &path);
     if let Some(sub) = deleted_sub {
         crate::db::remove_managed_file(&app, &sub);
@@ -733,5 +769,28 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_compressed_copy_keeps_the_subtitle_of_its_original() {
+        let dir = std::env::temp_dir().join(format!("annn-sub-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.srt"), b"1").unwrap();
+        assert_eq!(
+            sibling_subtitle(&dir.join("a.mkv")),
+            Some(dir.join("a.srt"))
+        );
+        assert_eq!(
+            sibling_subtitle(&dir.join("a.annntube.mp4")),
+            Some(dir.join("a.srt"))
+        );
+        std::fs::write(dir.join("a.annntube.vtt"), b"1").unwrap();
+        assert_eq!(
+            sibling_subtitle(&dir.join("a.annntube.mp4")),
+            Some(dir.join("a.annntube.vtt")),
+            "its own subtitle comes first"
+        );
+        assert_eq!(sibling_subtitle(&dir.join("b.mkv")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -35,8 +35,7 @@ pub fn set_thumbs_dir(dir: PathBuf) {
 pub fn stream_url(path: String) -> String {
     let port = PORT.load(Ordering::SeqCst);
     let tok = auth_token();
-    let enc = percent_encoding::utf8_percent_encode(&path, percent_encoding::NON_ALPHANUMERIC)
-        .to_string();
+    let enc = url_encode(&path);
     format!("http://127.0.0.1:{port}/file?t={tok}&p={enc}")
 }
 
@@ -44,8 +43,7 @@ pub fn stream_url(path: String) -> String {
 pub fn thumb_url(path: String) -> String {
     let port = PORT.load(Ordering::SeqCst);
     let tok = auth_token();
-    let enc = percent_encoding::utf8_percent_encode(&path, percent_encoding::NON_ALPHANUMERIC)
-        .to_string();
+    let enc = url_encode(&path);
     format!("http://127.0.0.1:{port}/thumb?t={tok}&p={enc}")
 }
 
@@ -58,20 +56,17 @@ pub fn remote_proxy_url(
 ) -> String {
     let port = PORT.load(Ordering::SeqCst);
     let tok = auth_token();
-    let enc =
-        percent_encoding::utf8_percent_encode(&url, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let enc = url_encode(&url);
     let mut out = format!(
         "http://127.0.0.1:{port}/remote{}?t={tok}&u={enc}",
         proxy_name_hint(&url)
     );
     if let Some(r) = referer.filter(|s| !s.is_empty()) {
-        let er = percent_encoding::utf8_percent_encode(&r, percent_encoding::NON_ALPHANUMERIC)
-            .to_string();
+        let er = url_encode(&r);
         out.push_str(&format!("&r={er}"));
     }
     if let Some(ua) = user_agent.filter(|s| !s.is_empty()) {
-        let eua = percent_encoding::utf8_percent_encode(&ua, percent_encoding::NON_ALPHANUMERIC)
-            .to_string();
+        let eua = url_encode(&ua);
         out.push_str(&format!("&ua={eua}"));
     }
     if let Some(sid) = session.filter(|s| is_session_id(s)) {
@@ -166,9 +161,26 @@ fn stream_session(id: Option<&str>) -> Option<Arc<StreamSession>> {
 pub fn subtitle_url(path: String) -> String {
     let port = PORT.load(Ordering::SeqCst);
     let tok = auth_token();
-    let enc = percent_encoding::utf8_percent_encode(&path, percent_encoding::NON_ALPHANUMERIC)
-        .to_string();
+    let enc = url_encode(&path);
     format!("http://127.0.0.1:{port}/sub?t={tok}&p={enc}")
+}
+
+/// Text of a subtitle file. Most are UTF-8; Windows tools also save UTF-16
+/// (told by its byte-order mark). Anything else is read as Windows-1252, the
+/// usual encoding of old subtitles, rather than not shown at all.
+fn decode_text(bytes: &[u8]) -> String {
+    let utf16 = |pair: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..].as_chunks().0.iter().copied().map(pair).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, ..] => utf16(u16::from_le_bytes),
+        [0xFE, 0xFF, ..] => utf16(u16::from_be_bytes),
+        _ => match std::str::from_utf8(bytes) {
+            Ok(s) => s.to_string(),
+            Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
+        },
+    }
 }
 
 fn convert_srt_to_vtt(srt: &str) -> String {
@@ -188,6 +200,10 @@ fn sanitize_header_value(v: &str) -> String {
     v.chars()
         .filter(|&c| c != '\r' && c != '\n' && c != '\0')
         .collect()
+}
+
+fn url_encode(s: &str) -> String {
+    percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
 pub fn url_decode(s: &str) -> String {
@@ -309,15 +325,34 @@ impl Drop for ClientSlot {
     }
 }
 
+/// A request line may carry a long signed link, percent-encoded.
+const MAX_REQUEST_HEAD: usize = 64 * 1024;
+
+/// Reads the request line and headers, which may arrive in several pieces.
+/// `None` when the connection fails or the head is too long.
+fn read_request_head(stream: &mut impl Read) -> Option<String> {
+    let mut head = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = stream.read(&mut buf).ok()?;
+        // The end of the head may be split between two reads.
+        let from = head.len().saturating_sub(3);
+        head.extend_from_slice(&buf[..n]);
+        if n == 0 || head[from..].windows(4).any(|w| w == b"\r\n\r\n") {
+            return Some(String::from_utf8_lossy(&head).into_owned());
+        }
+        if head.len() > MAX_REQUEST_HEAD {
+            return None;
+        }
+    }
+}
+
 fn handle_client(mut stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
-    let mut buf = [0u8; 8192];
-    let n = match stream.read(&mut buf) {
-        Ok(n) => n,
-        Err(_) => return,
+    let Some(req) = read_request_head(&mut stream) else {
+        return;
     };
-    let req = String::from_utf8_lossy(&buf[..n]).to_string();
     let mut lines = req.lines();
     let first = lines.next().unwrap_or_default();
     let mut range_hdr: Option<String> = None;
@@ -389,7 +424,7 @@ fn handle_client(mut stream: TcpStream) {
             respond(404, &[], b"not found", &mut stream);
             return;
         }
-        let Ok(raw) = std::fs::read_to_string(&fpath) else {
+        let Ok(raw) = std::fs::read(&fpath).map(|b| decode_text(&b)) else {
             respond(404, &[], b"not found", &mut stream);
             return;
         };
@@ -908,7 +943,10 @@ pub fn start_server() {
     let _ = auth_token();
     let listener = match TcpListener::bind("127.0.0.1:0") {
         Ok(l) => l,
-        Err(_) => return,
+        Err(e) => {
+            eprintln!("[server] cannot listen for the player: {e}");
+            return;
+        }
     };
     if let Ok(addr) = listener.local_addr() {
         PORT.store(addr.port() as usize, Ordering::SeqCst);
@@ -1333,5 +1371,40 @@ mod tests {
         let mut resp = String::new();
         let _ = s.read_to_string(&mut resp);
         assert!(resp.starts_with("HTTP/1.1 403"));
+    }
+
+    #[test]
+    fn a_request_head_in_pieces_is_read_whole() {
+        struct Pieces(VecDeque<Vec<u8>>);
+        impl Read for Pieces {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Some(p) = self.0.pop_front() else {
+                    return Ok(0);
+                };
+                buf[..p.len()].copy_from_slice(&p);
+                Ok(p.len())
+            }
+        }
+        let long = "a".repeat(8000);
+        let parts = [
+            format!("GET /remote?u={long}"),
+            format!("{long} HTTP/1.1\r\nRange: bytes=5-\r\n\r"),
+            "\n".to_string(),
+        ];
+        let whole = parts.concat();
+        let mut s = Pieces(parts.into_iter().map(String::into_bytes).collect());
+        assert_eq!(read_request_head(&mut s), Some(whole));
+
+        let endless = (0..20).map(|_| vec![b'a'; 8192]).collect();
+        assert_eq!(read_request_head(&mut Pieces(endless)), None);
+    }
+
+    #[test]
+    fn subtitles_in_other_encodings_are_readable() {
+        assert_eq!(decode_text("Tiếng Việt".as_bytes()), "Tiếng Việt");
+        assert_eq!(decode_text(&[0xFF, 0xFE, b'H', 0, b'i', 0]), "Hi");
+        assert_eq!(decode_text(&[0xFE, 0xFF, 0, b'H', 0, b'i']), "Hi");
+        assert_eq!(decode_text(b"caf\xE9"), "café");
+        assert_eq!(decode_text(b""), "");
     }
 }
