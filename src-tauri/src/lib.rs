@@ -2,6 +2,7 @@
 mod errors;
 mod compress;
 mod db;
+mod hls;
 mod platform;
 mod plugins;
 mod scanner;

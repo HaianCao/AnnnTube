@@ -28,6 +28,7 @@ What users notice in each version. Versions follow
 - A cancelled download stays cancelled while its source is still being asked.
 - Some descriptions could freeze the page, and some dates could close the app.
 - A compressed video keeps its subtitles.
+- Sources whose streams need cookies or are encrypted, such as Niconico, play.
 
 ## 0.2.0 (beta) - 2026-12-20
 

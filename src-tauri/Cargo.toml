@@ -32,6 +32,9 @@ rquickjs = "0.15.0"
 sha2 = "0.11.3"
 # Subtitles saved in an old Windows encoding (server.rs).
 encoding_rs = "0.8"
+# Encrypted HLS segments WebView2 cannot decrypt itself (hls.rs).
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 # Link rules of extensions (hidden.rs); linear time, so a rule cannot hang the app.
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 # Checks the signature of release announcements (updater.rs).

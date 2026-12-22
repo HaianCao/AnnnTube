@@ -454,6 +454,20 @@ fn handle_client(mut stream: TcpStream) {
         let referer = query_param(query, "r");
         let ua = query_param(query, "ua");
         let session = query_param(query, "s");
+        if let Some(key_url) = query_param(query, "k") {
+            let up = Upstream::new(referer.as_deref(), ua.as_deref(), session.as_deref());
+            let iv = query_param(query, "iv").and_then(|v| crate::hls::parse_iv(&v));
+            stream_decrypted(
+                &up,
+                &remote_url,
+                &key_url,
+                iv.unwrap_or(0),
+                is_head,
+                range_hdr.as_deref(),
+                &mut stream,
+            );
+            return;
+        }
         stream_remote_proxy(
             &remote_url,
             is_head,
@@ -501,33 +515,9 @@ fn handle_client(mut stream: TcpStream) {
         return;
     }
 
-    // Parse Range: bytes=start-end
-    let mut start: u64 = 0;
-    let mut end: u64 = total.saturating_sub(1);
-    let mut partial = false;
-    if let Some(r) = &range_hdr {
-        if let Some(spec) = r.strip_prefix("bytes=") {
-            let spec = spec.split(',').next().unwrap_or("");
-            if let Some((a, b)) = spec.split_once('-') {
-                if a.is_empty() {
-                    if let Ok(suffix) = b.parse::<u64>() {
-                        if suffix > 0 && total > 0 {
-                            start = total.saturating_sub(suffix);
-                            partial = true;
-                        }
-                    }
-                } else if let Ok(s) = a.parse::<u64>() {
-                    start = s;
-                    partial = true;
-                    if !b.is_empty() {
-                        if let Ok(e) = b.parse::<u64>() {
-                            end = e.min(total.saturating_sub(1));
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let asked = range_hdr.as_deref().and_then(|r| parse_range(r, total));
+    let partial = asked.is_some();
+    let (start, end) = asked.unwrap_or((0, total.saturating_sub(1)));
 
     let cors = [
         ("Access-Control-Allow-Origin", "*".to_string()),
@@ -610,6 +600,21 @@ fn proxy_client() -> &'static reqwest::blocking::Client {
             .build()
             .unwrap_or_else(|_| reqwest::blocking::Client::new())
     })
+}
+
+/// First and last byte a `Range` header asks for in a body of `total` bytes:
+/// `bytes=a-b`, `bytes=a-` or the last `bytes=-n`. The start may lie past the
+/// end, which the caller answers with 416.
+fn parse_range(range: &str, total: u64) -> Option<(u64, u64)> {
+    let last = total.saturating_sub(1);
+    let spec = range.trim().strip_prefix("bytes=")?.split(',').next()?;
+    let (from, to) = spec.split_once('-')?;
+    if from.is_empty() {
+        let suffix: u64 = to.parse().ok().filter(|n| *n > 0 && total > 0)?;
+        return Some((total.saturating_sub(suffix), last));
+    }
+    let end = to.parse().map_or(last, |e: u64| e.min(last));
+    Some((from.parse().ok()?, end))
 }
 
 /// Whether a `Range` header asks for a closed range, `bytes=a-b`.
@@ -787,9 +792,19 @@ fn rewrite_playlist(
             _ => u.to_string(),
         }
     };
+    let keys = crate::hls::segment_keys(body);
     let mut out = String::with_capacity(body.len() * 2);
-    for line in body.lines() {
+    for (n, line) in body.lines().enumerate() {
         let t = line.trim();
+        if keys.is_some() && t.starts_with("#EXT-X-KEY") {
+            continue;
+        }
+        // Encrypted, and the player could not decrypt it: we do.
+        let key = keys.as_ref().and_then(|k| k.get(n)?.as_ref());
+        let proxy = |u: &str| match key.and_then(|(uri, iv)| Some((base.join(uri).ok()?, iv))) {
+            Some((k, iv)) => format!("{}&k={}&iv={iv:x}", proxy(u), url_encode(k.as_str())),
+            None => proxy(u),
+        };
         if t.is_empty() {
         } else if !t.starts_with('#') {
             out.push_str(&proxy(t));
@@ -811,24 +826,38 @@ fn rewrite_playlist(
     out
 }
 
-fn stream_remote_proxy(
-    remote_url: &str,
-    is_head: bool,
-    range_hdr: Option<&str>,
-    referer: Option<&str>,
-    user_agent: Option<&str>,
-    session_id: Option<&str>,
-    stream: &mut TcpStream,
-) {
-    let session = stream_session(session_id);
-    // A playlist is rewritten whole, so it is never fetched in parts.
-    let playlist_url = url_path_is_playlist(remote_url);
-    let range_hdr = if playlist_url { None } else { range_hdr };
-    let send = |range: Option<&str>| {
+/// How the proxy asks a stream's server: with the headers its source needs.
+struct Upstream<'a> {
+    referer: Option<&'a str>,
+    user_agent: Option<&'a str>,
+    session: Option<Arc<StreamSession>>,
+}
+
+impl<'a> Upstream<'a> {
+    fn new(
+        referer: Option<&'a str>,
+        user_agent: Option<&'a str>,
+        session_id: Option<&str>,
+    ) -> Self {
+        Upstream {
+            referer,
+            user_agent,
+            session: stream_session(session_id),
+        }
+    }
+
+    fn fetch(
+        &self,
+        url: &str,
+        is_head: bool,
+        range: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> Option<reqwest::blocking::Response> {
         // The headers for one hop: the source's own ones its host may get,
         // then the range, referer and user agent of this request.
         let headers_for = |url: &str| -> Vec<(String, String)> {
-            let mut out: Vec<(String, String)> = session
+            let mut out: Vec<(String, String)> = self
+                .session
                 .as_ref()
                 .map(|s| {
                     crate::plugins::headers::for_url(&s.headers, &s.credential_hosts, url)
@@ -839,8 +868,8 @@ fn stream_remote_proxy(
                 .unwrap_or_default();
             for (name, value) in [
                 ("Range", range),
-                ("Referer", referer),
-                ("User-Agent", user_agent),
+                ("Referer", self.referer),
+                ("User-Agent", self.user_agent),
             ] {
                 if let Some(v) = value {
                     out.push((name.to_string(), v.to_string()));
@@ -848,6 +877,100 @@ fn stream_remote_proxy(
             }
             out
         };
+        fetch_following_redirects(url, is_head, timeout, &headers_for)
+    }
+
+    /// The whole body of a successful answer of at most `max` bytes.
+    fn bytes(&self, url: &str, timeout: Duration, max: u64) -> Option<Vec<u8>> {
+        let resp = self
+            .fetch(url, false, None, Some(timeout))
+            .filter(|r| r.status().is_success())?;
+        let mut out = Vec::new();
+        resp.take(max + 1).read_to_end(&mut out).ok()?;
+        (out.len() as u64 <= max).then_some(out)
+    }
+}
+
+/// Longer than any segment of a few seconds.
+const MAX_SEGMENT_BYTES: u64 = 128 * 1024 * 1024;
+/// A video and its sound have a key each, and may change them as they go.
+const MAX_KEYS: usize = 16;
+
+/// The key at `url`, kept since every segment asks for the same one.
+fn segment_key(up: &Upstream<'_>, url: &str) -> Option<Vec<u8>> {
+    static KEYS: Mutex<VecDeque<(String, Vec<u8>)>> = Mutex::new(VecDeque::new());
+    let known = KEYS.lock().ok().and_then(|keys| {
+        let (_, key) = keys.iter().find(|(u, _)| u == url)?;
+        Some(key.clone())
+    });
+    if known.is_some() {
+        return known;
+    }
+    let key = up.bytes(url, SMALL_REQUEST_TIMEOUT, 16)?;
+    if let Ok(mut keys) = KEYS.lock() {
+        keys.truncate(MAX_KEYS - 1);
+        keys.push_front((url.to_string(), key.clone()));
+    }
+    Some(key)
+}
+
+/// Serves an encrypted segment in the clear (see hls.rs).
+fn stream_decrypted(
+    up: &Upstream<'_>,
+    url: &str,
+    key_url: &str,
+    iv: u128,
+    is_head: bool,
+    range_hdr: Option<&str>,
+    stream: &mut TcpStream,
+) {
+    let clear = Some(key_url)
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .and_then(|u| segment_key(up, u))
+        .and_then(|key| {
+            let data = up.bytes(url, BOUNDED_REQUEST_TIMEOUT, MAX_SEGMENT_BYTES)?;
+            crate::hls::decrypt(&key, iv, &data)
+        });
+    let Some(clear) = clear else {
+        let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+        return;
+    };
+    let total = clear.len() as u64;
+    let asked = range_hdr
+        .and_then(|r| parse_range(r, total))
+        .filter(|(start, end)| start <= end && *end < total);
+    let (status, start, end) = match asked {
+        Some((start, end)) => ("206 Partial Content", start, end),
+        None => ("200 OK", 0, total.saturating_sub(1)),
+    };
+    let part = &clear[start as usize..(end as usize + 1).min(clear.len())];
+    let mut head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n",
+        part.len()
+    );
+    if status.starts_with("206") {
+        head.push_str(&format!("Content-Range: bytes {start}-{end}/{total}\r\n"));
+    }
+    head.push_str("\r\n");
+    if stream.write_all(head.as_bytes()).is_ok() && !is_head {
+        let _ = stream.write_all(part);
+    }
+}
+
+fn stream_remote_proxy(
+    remote_url: &str,
+    is_head: bool,
+    range_hdr: Option<&str>,
+    referer: Option<&str>,
+    user_agent: Option<&str>,
+    session_id: Option<&str>,
+    stream: &mut TcpStream,
+) {
+    let up = Upstream::new(referer, user_agent, session_id);
+    // A playlist is rewritten whole, so it is never fetched in parts.
+    let playlist_url = url_path_is_playlist(remote_url);
+    let range_hdr = if playlist_url { None } else { range_hdr };
+    let send = |range: Option<&str>| {
         // A stream of unknown length has no deadline; anything of known size has.
         let timeout = if is_head || playlist_url {
             Some(SMALL_REQUEST_TIMEOUT)
@@ -856,7 +979,7 @@ fn stream_remote_proxy(
         } else {
             None
         };
-        fetch_following_redirects(remote_url, is_head, timeout, &headers_for)
+        up.fetch(remote_url, is_head, range, timeout)
     };
 
     // A range with no end is fetched in bounded chunks: YouTube slows such
@@ -1406,5 +1529,32 @@ mod tests {
         assert_eq!(decode_text(&[0xFE, 0xFF, 0, b'H', 0, b'i']), "Hi");
         assert_eq!(decode_text(b"caf\xE9"), "café");
         assert_eq!(decode_text(b""), "");
+    }
+
+    #[test]
+    fn ranges_are_read_within_the_body() {
+        assert_eq!(parse_range("bytes=2-5", 16), Some((2, 5)));
+        assert_eq!(parse_range("bytes=2-", 16), Some((2, 15)));
+        assert_eq!(parse_range("bytes=2-99", 16), Some((2, 15)));
+        assert_eq!(parse_range("bytes=-4", 16), Some((12, 15)));
+        assert_eq!(parse_range("bytes=20-", 16), Some((20, 15)));
+        assert_eq!(parse_range("bytes=x-", 16), None);
+        assert_eq!(parse_range("items=1-2", 16), None);
+    }
+
+    #[test]
+    fn encrypted_mp4_playlists_leave_decrypting_to_the_proxy() {
+        let base = reqwest::Url::parse("https://cdn.example.com/v/index.m3u8").unwrap();
+        let body = "#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"/k.key\",IV=0x1F\n#EXTINF:6,\n0.m4s\n";
+        let out = rewrite_playlist(body, &base, None, None, None);
+        assert!(!out.contains("EXT-X-KEY"));
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(lines[1].starts_with("#EXT-X-MAP") && !lines[1].contains("&k="));
+        let key = url_encode("https://cdn.example.com/k.key");
+        assert!(
+            lines[3].ends_with(&format!("&k={key}&iv=1f")),
+            "{}",
+            lines[3]
+        );
     }
 }
