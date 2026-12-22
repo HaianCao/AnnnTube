@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Extensions / Tiện ích
+    url: https://github.com/HaianCao/annntube-extensions/issues
+    about: A source, theme or language pack from the registry

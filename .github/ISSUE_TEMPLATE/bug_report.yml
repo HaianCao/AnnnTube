@@ -1,0 +1,33 @@
+name: Bug report / Báo lỗi
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? / Lỗi gì, và đúng ra phải thế nào?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it / Các bước để gặp lại
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AnnnTube version / Phiên bản
+      placeholder: 0.2.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and GPU / Hệ điều hành và GPU
+      placeholder: Windows 11, RTX 3060
+  - type: textarea
+    id: extra
+    attributes:
+      label: Extension, its log, screenshots / Tiện ích, nhật ký, ảnh chụp
+      description: Remove private links and account details first.
