@@ -132,7 +132,7 @@ async fn collections_found(
         Some(q) if !q.is_empty() => vec![q],
         _ => {
             let seed = seed.unwrap_or(0);
-            build_seed_queries(&db, offset / RECS_PAGE_STEP + seed % 997, seed)
+            build_seed_queries(&db, offset / RECS_PAGE_STEP, seed)
                 .into_iter()
                 .map(|q| q.text)
                 .filter(|q| !q.trim().is_empty())

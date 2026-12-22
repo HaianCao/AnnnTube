@@ -288,6 +288,11 @@ describe("media detail formatting", () => {
     const thin2 = planRecBlocks(21, 12, 3, 5, true, 3, planRecBlocks(18, 2, 3, 5, true));
     expect(kinds(thin2)).toBe("vvsv");
     expect(thin2.slice(0, 2)).toEqual(planRecBlocks(18, 2, 3, 5, true));
+    // Nor above a block that is still growing: Shorts often come after the videos.
+    const late = planRecBlocks(15, 0, 3, 5, true);
+    expect(kinds(late)).toBe("vv");
+    expect(kinds(planRecBlocks(17, 14, 3, 5, true, 3, late))).toBe("vv");
+    expect(kinds(planRecBlocks(24, 14, 3, 5, true, 3, late))).toBe("vvsv");
     // Every earlier block stays the same as the feed grows.
     let shown = planRecBlocks(9, 0, 3, 5, true);
     for (const [v, s] of [[12, 3], [20, 9], [27, 14], [40, 30]]) {

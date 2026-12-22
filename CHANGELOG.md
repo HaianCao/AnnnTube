@@ -21,6 +21,7 @@ What users notice in each version. Versions follow
 - Clearing the history and uninstalling an extension ask first.
 - A search or filter that finds nothing says so, and a filter can be cleared from there.
 - Continue Watching shows what was watched last first.
+- Home shows its videos without waiting for Shorts.
 - Uninstalling a theme or language extension goes back to the look or language used before it.
 
 ### Fixed
@@ -38,6 +39,7 @@ What users notice in each version. Versions follow
 - A search or another page closes what is playing instead of opening behind it.
 - The window's buttons stay in reach at the smallest window size.
 - Updating never offers to delete your videos.
+- Home no longer takes far longer to load, or stays empty, after some refreshes.
 - Sources whose streams need cookies or are encrypted, such as Niconico, play.
 - A browser whose cookies cannot be read no longer stops public videos from playing, and Settings says why it cannot.
 - Public Vimeo videos play without an account, unless they are copy-protected.

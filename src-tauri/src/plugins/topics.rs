@@ -106,7 +106,7 @@ pub(super) fn query_arm(query: &str) -> String {
 
 /// The queries for one page of the feed (see `pick_page_queries`), read from
 /// the database.
-pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> Vec<RecQuery> {
+pub(super) fn build_seed_queries(db: &DbState, page: u32, seed: u32) -> Vec<RecQuery> {
     let now = now_ms();
     let (watched, hidden, arms) =
         db.0.lock()
@@ -119,11 +119,12 @@ pub(super) fn build_seed_queries(db: &DbState, page_idx: u32, seed: u32) -> Vec<
                 )
             })
             .unwrap_or_default();
-    let mut draws = bandit::Draws::new(arms, page_random(seed ^ DRAW_SEED, page_idx as usize));
+    let random = page_random(seed ^ DRAW_SEED, seeded_page(page, seed) as usize);
+    let mut draws = bandit::Draws::new(arms, random);
     pick_page_queries(
         &history_topics(&watched, &hidden),
         &explore_topics(&current_locale()),
-        page_idx,
+        page,
         seed,
         &mut |arm| draws.of(arm),
     )
@@ -461,7 +462,13 @@ pub(super) fn page_random(seed: u32, page_idx: usize) -> impl FnMut() -> f64 {
     }
 }
 
-/// Picks one page's queries: up to two of the user's topics and one explore
+/// A page of the feed counted from a place of the seed's own, so that feeds do
+/// not all start with the same topics.
+pub(super) fn seeded_page(page: u32, seed: u32) -> u32 {
+    page + seed % 997
+}
+
+/// Picks one page's queries, `page` counted from the feed's start: up to two of the user's topics and one explore
 /// topic, which keeps the feed from closing in on what they already watch.
 ///
 /// The user's topics are drawn by Thompson sampling: each weighs the square
@@ -474,11 +481,14 @@ pub(super) fn page_random(seed: u32, page_idx: usize) -> impl FnMut() -> f64 {
 pub(super) fn pick_page_queries(
     history: &[(String, f64)],
     topics: &[&str; EXPLORE_TOPIC_COUNT],
-    page_idx: u32,
+    page: u32,
     seed: u32,
     draw: &mut dyn FnMut(&str) -> f64,
 ) -> Vec<RecQuery> {
-    let page = page_idx as usize;
+    // How deep into a topic's results to go comes from `page` alone: a source
+    // reads all the results before those too, which takes long further down.
+    let page_idx = seeded_page(page, seed) as usize;
+    let page = page as usize;
     let explore = |text: &str, offset: u32| RecQuery {
         text: text.to_string(),
         offset,
@@ -504,7 +514,7 @@ pub(super) fn pick_page_queries(
         .map(|(q, w)| (q.as_str(), w.max(0.0).sqrt() * draw(&query_arm(q))))
         .collect();
     drawn.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let user_offset = (page_idx % 4) * RECS_PAGE_STEP;
+    let user_offset = (page_idx % 4) as u32 * RECS_PAGE_STEP;
     let mut out: Vec<RecQuery> = drawn
         .into_iter()
         .take(2)
@@ -515,7 +525,7 @@ pub(super) fn pick_page_queries(
         })
         .collect();
     out.push(explore(
-        topics[page % topics.len()],
+        topics[page_idx % topics.len()],
         (page / topics.len()) as u32 * RECS_PAGE_STEP,
     ));
     out
@@ -599,6 +609,17 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), EXPLORE_TOPIC_COUNT);
+
+        // No feed starts deep in the results, whatever its seed.
+        let history = [("own topic".to_string(), 1.0)];
+        for seed in [0, 42, 996, 996_996_996] {
+            for own in [&[][..], &history[..]] {
+                for q in pick_page_queries(own, topics, 0, seed, &mut |_| 0.5) {
+                    let deepest = if q.explore { 0 } else { 3 * RECS_PAGE_STEP };
+                    assert!(q.offset <= deepest, "seed {seed}: {q:?}");
+                }
+            }
+        }
 
         // Another seed (Refresh) starts from other topics.
         assert_ne!(picks(&[], topics, 0, 42), picks(&[], topics, 0, 43));
@@ -783,7 +804,7 @@ mod tests {
             assert_ne!(own[0], own[1]);
             assert_eq!(
                 explore,
-                [EXPLORE_TOPICS_EN[page as usize % EXPLORE_TOPIC_COUNT]]
+                [EXPLORE_TOPICS_EN[seeded_page(page, 7) as usize % EXPLORE_TOPIC_COUNT]]
             );
             *first.entry(own[0].clone()).or_insert(0) += 1;
         }

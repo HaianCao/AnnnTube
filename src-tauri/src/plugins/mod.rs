@@ -234,7 +234,7 @@ pub struct EngineStatus {
 }
 
 /// Unified media item returned by any source adapter (ready for UI & future AI ranking).
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 pub struct RemoteVideoItem {
     pub id: String,
     pub plugin_id: String,

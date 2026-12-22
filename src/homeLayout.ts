@@ -27,7 +27,8 @@ export function planRecBlocks(
   const perBlock = cols * rowsPerBlock;
   const out = from.slice();
   const tail = out[out.length - 1];
-  if (tail && tail.kind === "videos" && tail.count < perBlock) out.pop();
+  const grows = tail?.kind === "videos" && tail.count < perBlock;
+  if (grows) out.pop();
   let v = 0;
   let s = 0;
   for (const b of out) {
@@ -45,8 +46,9 @@ export function planRecBlocks(
       s += takeS;
     }
   };
-  // A full block kept from before whose shelf could not be filled then.
-  if (out.length > 0 && out[out.length - 1].kind === "videos") placeShelf();
+  // A full block kept from before whose shelf could not be filled then, unless
+  // videos already follow it: a shelf would push those down.
+  if (!grows && out.length > 0 && out[out.length - 1].kind === "videos") placeShelf();
   for (;;) {
     const remV = videos - v;
     let takeV = remV >= perBlock ? perBlock : hasMore ? Math.floor(remV / cols) * cols : remV;

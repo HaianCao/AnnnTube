@@ -204,6 +204,151 @@ fn with_ranks(items: Vec<RemoteVideoItem>) -> Vec<(RemoteVideoItem, usize)> {
         .collect()
 }
 
+/// How many more than a page needs a source's own feed is asked for: videos
+/// watched or hidden are left out, and the page should still be full.
+const FEED_SPARE: u32 = 4;
+
+/// What one source is asked for a page of the feed.
+struct FeedAsk {
+    id: String,
+    want: WantKind,
+    /// Where its own feed goes on; `None`: it is not to be asked.
+    feed: Option<Option<String>>,
+    req: RecRequest,
+    seed: u32,
+    offset: u32,
+}
+
+impl FeedAsk {
+    fn run(&self, app: &AppHandle, bin: PathBuf, src: &EnabledSource) -> Vec<RemoteVideoItem> {
+        let ctx = PluginContext::new(app, bin, src.cookies.clone()).wanting(self.want);
+        let mut items = Vec::new();
+        if let Some(cursor) = &self.feed {
+            let page = src
+                .adapter
+                .feed(&ctx, self.req.limit + FEED_SPARE, cursor.as_deref())
+                .unwrap_or_default();
+            if let Some(next) = page.cursor {
+                keep_feed_cursor(
+                    (
+                        self.seed,
+                        self.id.clone(),
+                        self.want.as_str().to_string(),
+                        self.offset + RECS_PAGE_STEP,
+                    ),
+                    next,
+                );
+            }
+            items = tagged(page.items, RecOrigin::Feed);
+        }
+        // No feed of its own, or not now: the app's picks.
+        if items.is_empty() && (!self.req.queries.is_empty() || !self.req.follow.is_empty()) {
+            items = src.adapter.recommend(&ctx, &self.req).unwrap_or_default();
+        }
+        // What was asked apart for Shorts brings only Shorts: a long video it
+        // finds is not what this source's own feed chose for the rest of the
+        // page.
+        if self.want == WantKind::Short {
+            items.retain(|it| it.media_kind == "short");
+        }
+        items
+    }
+}
+
+/// How long a page whose videos are there waits for its Shorts. They can take
+/// four times as long: a source may try several pages, one after another.
+const SHORTS_GRACE: Duration = Duration::from_millis(700);
+
+/// The answers a page is made of: all `main` ones, and of the `shorts` asked
+/// apart those that come before or within `grace` of the last main one. Also
+/// whether every answer has come.
+fn answers_in_time<T>(
+    rx: &std::sync::mpsc::Receiver<(bool, T)>,
+    mut main: usize,
+    mut shorts: usize,
+    grace: Duration,
+) -> (Vec<T>, bool) {
+    let mut came = Vec::new();
+    let mut until = None;
+    while main + shorts > 0 {
+        let answer = if main > 0 {
+            rx.recv().ok()
+        } else {
+            let until = *until.get_or_insert_with(|| std::time::Instant::now() + grace);
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(answer) => Some(answer),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return (came, false),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
+            }
+        };
+        let Some((extra, items)) = answer else {
+            break;
+        };
+        if extra {
+            shorts -= 1;
+        } else {
+            main -= 1;
+        }
+        came.push(items);
+    }
+    (came, true)
+}
+
+/// Shorts that came too late for their page, by the feed's seed: the next page
+/// of that feed shows them.
+type LateShorts = std::collections::HashMap<u32, Vec<Vec<RemoteVideoItem>>>;
+static LATE_SHORTS: std::sync::Mutex<Option<LateShorts>> = std::sync::Mutex::new(None);
+
+fn keep_late_shorts(seed: u32, items: Vec<RemoteVideoItem>) {
+    if items.is_empty() {
+        return;
+    }
+    if let Ok(mut late) = LATE_SHORTS.lock() {
+        let map = late.get_or_insert_with(Default::default);
+        // Feeds left behind by a refresh are not needed again.
+        if map.len() > 8 && !map.contains_key(&seed) {
+            map.clear();
+        }
+        map.entry(seed).or_default().push(items);
+    }
+}
+
+fn take_late_shorts(seed: u32) -> Vec<Vec<RemoteVideoItem>> {
+    LATE_SHORTS
+        .lock()
+        .ok()
+        .and_then(|mut late| late.as_mut()?.remove(&seed))
+        .unwrap_or_default()
+}
+
+/// The feeds whose Shorts are still being looked for. A page asks for more
+/// only once they are in: piled up they would slow every page down.
+static SHORTS_UNDER_WAY: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// Marks the Shorts of a feed as being looked for until dropped; `None` when
+/// they already are.
+struct ShortsUnderWay(u32);
+
+impl ShortsUnderWay {
+    fn start(seed: u32) -> Option<Self> {
+        let mut seeds = SHORTS_UNDER_WAY.lock().ok()?;
+        if seeds.contains(&seed) {
+            return None;
+        }
+        seeds.push(seed);
+        Some(ShortsUnderWay(seed))
+    }
+}
+
+impl Drop for ShortsUnderWay {
+    fn drop(&mut self) {
+        if let Ok(mut seeds) = SHORTS_UNDER_WAY.lock() {
+            seeds.retain(|s| *s != self.0);
+        }
+    }
+}
+
 /// The recommended feed, in two tiers, for each source:
 /// 1. its own recommendations, when it has some and what they need is there
 ///    (the user signed in, for a source whose feed needs it);
@@ -244,7 +389,8 @@ async fn recommendations_found(
     // refresh with a new seed brings different videos, while loading more with
     // the same seed carries on from the same mix.
     let seed = seed.unwrap_or(0);
-    let page_idx = start_offset / RECS_PAGE_STEP + seed % 997;
+    let page = start_offset / RECS_PAGE_STEP;
+    let page_idx = seeded_page(page, seed);
     let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend || c.feed);
     if target_kind == "short" {
         // The Shorts feed asks only sources that have Shorts.
@@ -274,7 +420,7 @@ async fn recommendations_found(
     let queries = pick_page_queries(
         &topics,
         &explore_topics(&current_locale()),
-        page_idx,
+        page,
         seed,
         &mut |arm| draws.of(arm),
     );
@@ -346,56 +492,59 @@ async fn recommendations_found(
 
     let picked = tauri::async_runtime::spawn_blocking(move || {
         let bin = ytdlp_path(&app);
-        let found: Vec<(RemoteVideoItem, usize)> = std::thread::scope(|s| {
-            let handles: Vec<_> = asks
-                .iter()
-                .map(|(i, want, feed, req)| {
-                    let src = &enabled_adapters[*i];
-                    let id = &infos[*i].id;
-                    let bin = bin.clone();
-                    let app = &app;
-                    s.spawn(move || {
-                        let ctx = PluginContext::new(app, bin, src.cookies.clone()).wanting(*want);
-                        let mut items = Vec::new();
-                        if let Some(cursor) = feed {
-                            let page = src
-                                .adapter
-                                .feed(&ctx, req.limit, cursor.as_deref())
-                                .unwrap_or_default();
-                            if let Some(next) = page.cursor {
-                                keep_feed_cursor(
-                                    (
-                                        seed,
-                                        id.clone(),
-                                        want.as_str().to_string(),
-                                        start_offset + RECS_PAGE_STEP,
-                                    ),
-                                    next,
-                                );
-                            }
-                            items = tagged(page.items, RecOrigin::Feed);
-                        }
-                        // No feed of its own, or not now: the app's picks.
-                        if items.is_empty() && (!req.queries.is_empty() || !req.follow.is_empty()) {
-                            items = src.adapter.recommend(&ctx, req).unwrap_or_default();
-                        }
-                        // What was asked apart for Shorts brings only Shorts:
-                        // a long video it finds is not what this source's own
-                        // feed chose for the rest of the page.
-                        if *want == WantKind::Short {
-                            items.retain(|it| it.media_kind == "short");
-                        }
-                        items
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .filter_map(|h| h.join().ok())
-                .flat_map(with_ranks)
-                .filter(|(it, _)| !hidden.leaves_out(it))
-                .collect()
-        });
+        let sources = std::sync::Arc::new(enabled_adapters);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (mut main_asks, mut shorts_asks) = (0, 0);
+        let under_way = asks
+            .iter()
+            .any(|(_, want, _, _)| *want != main_want)
+            .then(|| ShortsUnderWay::start(seed))
+            .flatten();
+        for (i, want, feed, req) in asks {
+            // Asked apart from the rest of the page.
+            let extra = want != main_want;
+            if extra && under_way.is_none() {
+                continue;
+            }
+            if extra {
+                shorts_asks += 1;
+            } else {
+                main_asks += 1;
+            }
+            let ask = FeedAsk {
+                id: infos[i].id.clone(),
+                want,
+                feed,
+                req,
+                seed,
+                offset: start_offset,
+            };
+            let (app, bin, sources, tx) = (app.clone(), bin.clone(), sources.clone(), tx.clone());
+            std::thread::spawn(move || {
+                let items = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    ask.run(&app, bin, &sources[i])
+                }));
+                let _ = tx.send((extra, items.unwrap_or_default()));
+            });
+        }
+        drop(tx);
+        let (mut answers, all_in) = answers_in_time(&rx, main_asks, shorts_asks, SHORTS_GRACE);
+        if target_kind == "all" {
+            answers.extend(take_late_shorts(seed));
+        }
+        if !all_in {
+            std::thread::spawn(move || {
+                let _under_way = under_way;
+                for (_, items) in rx {
+                    keep_late_shorts(seed, items);
+                }
+            });
+        }
+        let found: Vec<(RemoteVideoItem, usize)> = answers
+            .into_iter()
+            .flat_map(with_ranks)
+            .filter(|(it, _)| !hidden.leaves_out(it))
+            .collect();
         let today = now / 86_400_000;
         let scored = rank::best_per_link(
             rank::score(found, &profile, &mut |arm| draws.of(arm), today),
@@ -623,6 +772,47 @@ mod tests {
             None,
             "another feed's"
         );
+    }
+
+    #[test]
+    fn a_page_does_not_wait_for_slow_shorts() {
+        let grace = Duration::from_millis(100);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send((true, "quick shorts")).unwrap();
+        tx.send((false, "videos")).unwrap();
+        let (came, all) = answers_in_time(&rx, 1, 2, grace);
+        assert_eq!((came, all), (vec!["quick shorts", "videos"], false));
+        tx.send((true, "slow shorts")).unwrap();
+        assert_eq!(
+            rx.recv().unwrap().1,
+            "slow shorts",
+            "left for the next page"
+        );
+
+        // Videos are always waited for, and an ask that broke ends the wait.
+        let later = tx.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            later.send((false, "slow videos")).unwrap();
+        });
+        assert_eq!(
+            answers_in_time(&rx, 1, 0, grace),
+            (vec!["slow videos"], true)
+        );
+        drop(tx);
+        assert_eq!(answers_in_time(&rx, 1, 1, grace), (Vec::new(), true));
+
+        let first = ShortsUnderWay::start(990_002);
+        assert!(first.is_some());
+        assert!(ShortsUnderWay::start(990_002).is_none(), "already asked");
+        drop(first);
+        assert!(ShortsUnderWay::start(990_002).is_some());
+
+        let short = RemoteVideoItem::default();
+        keep_late_shorts(990_001, vec![short]);
+        keep_late_shorts(990_001, Vec::new());
+        assert_eq!(take_late_shorts(990_001).len(), 1);
+        assert!(take_late_shorts(990_001).is_empty(), "shown once");
     }
 
     #[test]
