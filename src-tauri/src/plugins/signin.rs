@@ -47,7 +47,7 @@ impl SignInSite {
         })
     }
 
-    fn owns(&self, host: &str) -> bool {
+    pub(super) fn owns(&self, host: &str) -> bool {
         let host = host.trim_start_matches('.');
         self.domains
             .iter()
@@ -131,6 +131,16 @@ impl Cookies {
             Cookies::Browser(b) => !is_unreadable(b),
             Cookies::Session(_) => true,
         }
+    }
+
+    /// The account's cookies for a script source. Those of a browser are not
+    /// for it: only yt-dlp can read them.
+    pub(super) fn account(&self, app: &AppHandle) -> Option<account::AccountCookies> {
+        let Cookies::Session(site) = self else {
+            return None;
+        };
+        let text = session(app, site)?;
+        Some(account::AccountCookies::parse(site.clone(), &text))
     }
 
     /// Adds the cookies to a yt-dlp command. Keep what it returns until

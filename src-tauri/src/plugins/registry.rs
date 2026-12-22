@@ -99,12 +99,17 @@ pub struct PluginManifest {
     /// JS plugins: SHA-256 (hex) of the script, checked before install.
     #[serde(default)]
     pub main_sha256: Option<String>,
-    /// JS plugins: `network`, `storage`.
+    /// JS plugins: see `js::KNOWN_PERMISSIONS`.
     #[serde(default)]
     pub permissions: Vec<String>,
     /// JS plugins: extra hosts (APIs, CDNs) reachable with `network`, besides `domains`.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// JS plugins: `feed()` needs the user signed in, with the `account`
+    /// permission; until then Home asks the script for what the app picks. A
+    /// yt-dlp source says so in `ytdlp.feed_needs_login`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub feed_needs_login: bool,
     /// `desktop`, `mobile`; empty means every platform.
     #[serde(default)]
     pub platforms: Vec<String>,
@@ -1351,6 +1356,14 @@ fn validate_js_fields(m: &PluginManifest) -> Result<(), String> {
             return Err(format!("Invalid platform: '{p}' (desktop or mobile)"));
         }
     }
+    let account = m.permissions.iter().any(|p| p == super::js::PERM_ACCOUNT);
+    let network = m.permissions.iter().any(|p| p == super::js::PERM_NETWORK);
+    if account && (!network || m.login_cookie.is_none()) {
+        return Err("The 'account' permission needs 'network' and a login_cookie".into());
+    }
+    if m.feed_needs_login && !account {
+        return Err("feed_needs_login needs the 'account' permission".into());
+    }
     if m.hosts.len() > 20 {
         return Err("At most 20 hosts".into());
     }
@@ -1729,6 +1742,7 @@ mod tests {
             main_url: None,
             main_sha256: None,
             permissions: vec![],
+            feed_needs_login: false,
             hosts: vec![],
             platforms: vec![],
             settings: vec![],
@@ -1774,6 +1788,7 @@ mod tests {
             main_url: None,
             main_sha256: None,
             permissions: vec![],
+            feed_needs_login: false,
             hosts: vec![],
             platforms: vec![],
             settings: vec![],
@@ -1820,6 +1835,7 @@ mod tests {
             main_url: None,
             main_sha256: None,
             permissions: vec![],
+            feed_needs_login: false,
             hosts: vec![],
             platforms: vec![],
             settings: vec![],

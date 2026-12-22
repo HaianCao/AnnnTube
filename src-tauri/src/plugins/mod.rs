@@ -10,6 +10,7 @@ pub mod providers;
 
 pub mod registry;
 
+mod account;
 mod collections;
 mod dlsize;
 mod download;
@@ -90,7 +91,7 @@ pub struct PluginCapabilities {
     /// instead of asking the source for what the app picked.
     #[serde(default)]
     pub feed: bool,
-    /// Its feed needs the user signed in (browser cookies).
+    /// Its feed needs the user signed in (see `feed::own_feed_ready`).
     #[serde(default)]
     pub feed_login: bool,
     /// Its related videos are its own list, not a search for the title, so
@@ -739,6 +740,7 @@ mod tests {
                 main_url: None,
                 main_sha256: None,
                 permissions: vec![],
+                feed_needs_login: false,
                 hosts: vec![],
                 platforms: vec![],
                 settings: vec![],

@@ -10,7 +10,7 @@ What users notice in each version. Versions follow
 - On Windows, sign in to a source in a window of the app that closes by itself once you are done, and sign out again. The app never sees the password, and the session stays on the computer.
 - Signed in to a source with recommendations of its own, Home's row of playlists follows what it recommends to you. Searches the app makes on its own are sent without your account, unless the source refuses them that way.
 - Downloads wait in a queue, show their progress, and check first that the disk has room.
-- Extensions can have their own settings and a log; the list of extensions is trusted only when signed.
+- Extensions can have their own settings and a log, and ask to use the account you signed in to without seeing its cookies; the list of extensions is trusted only when signed.
 - Menus, cards and controls work from the keyboard and are named for screen readers.
 - Installers for macOS and Linux include FFmpeg.
 - Opening AnnnTube again shows the window already open.

@@ -214,9 +214,14 @@ pub(super) fn search_apart<T>(
 }
 
 /// Whether a source's own recommendations can be had: it has some, and they
-/// need no sign-in or the user signed in (see `Cookies`).
-pub(super) fn own_feed_ready(caps: &PluginCapabilities, cookies: &Cookies) -> bool {
-    caps.feed && (!caps.feed_login || cookies.any())
+/// need no sign-in or the user signed in: for a script in the app, as it cannot
+/// have a browser's cookies (see `Cookies::account`).
+pub(super) fn own_feed_ready(info: &PluginInfo, cookies: &Cookies) -> bool {
+    let signed_in = match cookies {
+        Cookies::Session(_) => true,
+        _ => info.runtime != "js" && cookies.any(),
+    };
+    info.capabilities.feed && (!info.capabilities.feed_login || signed_in)
 }
 
 /// Marks where a list of recommendations came from.
@@ -502,7 +507,7 @@ async fn recommendations_found(
             wants.push((WantKind::Short, 14));
         }
         for (want, limit) in wants {
-            let feed = own_feed_ready(caps, &src.cookies)
+            let feed = own_feed_ready(info, &src.cookies)
                 .then(|| {
                     feed_cursor(&(
                         seed,
@@ -816,6 +821,25 @@ mod tests {
             None,
             "another feed's"
         );
+    }
+
+    #[test]
+    fn a_script_needs_the_account_signed_in_to_in_the_app() {
+        let mut info = providers::builtin_adapters()[0].info();
+        info.capabilities.feed = true;
+        info.capabilities.feed_login = true;
+        let browser = Cookies::Browser("opera".into());
+        let session = Cookies::Session(std::sync::Arc::new(SignInSite {
+            id: "tube".into(),
+            login_cookie: "SID".into(),
+            domains: vec!["tube.test".into()],
+        }));
+        info.runtime = "ytdlp".into();
+        assert!(own_feed_ready(&info, &browser) && own_feed_ready(&info, &session));
+        info.runtime = "js".into();
+        assert!(!own_feed_ready(&info, &browser) && own_feed_ready(&info, &session));
+        info.capabilities.feed_login = false;
+        assert!(own_feed_ready(&info, &Cookies::None));
     }
 
     #[test]

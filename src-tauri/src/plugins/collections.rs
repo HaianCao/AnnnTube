@@ -167,7 +167,7 @@ async fn collections_found(
                     let (queries, hidden, asked) = (&queries, &hidden, &asked);
                     s.spawn(move || {
                         let info = src.adapter.info();
-                        if asked.is_none() && own_feed_ready(&info.capabilities, &src.cookies) {
+                        if asked.is_none() && own_feed_ready(&info, &src.cookies) {
                             let feed = feed_start(&info.id, FEED_PATIENCE);
                             let topics = feed_topics(&feed, hidden, seed);
                             if !topics.is_empty() {

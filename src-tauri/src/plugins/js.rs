@@ -23,6 +23,9 @@
 //!   up to 6 requests at a time and returns their responses in order (a
 //!   failed one as `{ status: 0, error }`). `bodyBase64` sends bytes, and
 //!   `responseType: "base64"` returns the body as base64.
+//! - `annn.account.signedIn`, and `account: true` on a request, which is then
+//!   sent with the cookies of the user's account — permission `account`, only
+//!   to the plugin's `domains`; the script never sees the cookies (`account`).
 //! - `annn.storage.get / set / remove` — permission `storage`, a small
 //!   per-plugin key/value file.
 //! - `annn.log(...)` — always available.
@@ -32,6 +35,7 @@
 //!   and `annn.crypto.hmacSha256(key, text)` (hex), and the globals `URL`,
 //!   `URLSearchParams`, `atob` and `btoa` — always available (`jsutil`).
 
+use super::account::AccountCookies;
 use super::details::{self, MediaDetails};
 use super::registry::PluginManifest;
 use super::{
@@ -52,7 +56,11 @@ pub const PERM_STORAGE: &str = "storage";
 /// server, say). Without it a request to such an address is refused, even
 /// when a declared domain resolves to one.
 pub const PERM_LOCAL_NETWORK: &str = "local_network";
-pub const KNOWN_PERMISSIONS: &[&str] = &[PERM_NETWORK, PERM_STORAGE, PERM_LOCAL_NETWORK];
+/// Lets requests be sent as the user, once they signed in to the source in the
+/// app.
+pub const PERM_ACCOUNT: &str = "account";
+pub const KNOWN_PERMISSIONS: &[&str] =
+    &[PERM_NETWORK, PERM_STORAGE, PERM_LOCAL_NETWORK, PERM_ACCOUNT];
 
 const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const STACK_LIMIT: usize = 1024 * 1024;
@@ -115,6 +123,7 @@ const PRELUDE: &str = r#"
   });
   const annn = Object.freeze({
     settings,
+    account: Object.freeze({ signedIn: host.signedIn }),
     http: Object.freeze(http),
     storage: Object.freeze(storage),
     log: (...args) => host.log(fmt(args)),
@@ -185,6 +194,8 @@ struct HostEnv {
     storage_path: Option<PathBuf>,
     /// The plugin has `local_network`: private and loopback addresses are allowed.
     local_network: bool,
+    /// The signed-in user's cookies, when the plugin may use them.
+    account: Option<Arc<AccountCookies>>,
     /// The user's settings for the plugin, as JSON, read when the call starts.
     settings_json: String,
     deadline: Instant,
@@ -208,6 +219,9 @@ struct HttpRequest {
     response_type: Option<String>,
     #[serde(default, rename = "timeoutMs")]
     timeout_ms: Option<u64>,
+    /// Send it as the signed-in user.
+    #[serde(default)]
+    account: bool,
 }
 
 #[derive(Serialize)]
@@ -415,6 +429,9 @@ impl HostEnv {
                 return Err("The plugin sent too many requests in one call".into());
             }
         }
+        if req.account && self.account.is_none() {
+            return Err("The user is not signed in, or the plugin has not declared the 'account' permission".into());
+        }
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err("The plugin ran out of time".into());
@@ -444,6 +461,18 @@ impl HostEnv {
             let mut builder = plugin_http_client(self.local_network)
                 .request(method.clone(), url.clone())
                 .timeout(timeout);
+            // Asked for each hop: a redirect may lead to another site.
+            let cookies = self
+                .account
+                .as_ref()
+                .filter(|_| req.account)
+                .and_then(|a| a.header(&url, crate::utils::now_ms() / 1000));
+            if let Some(cookies) = &cookies {
+                let mut value = reqwest::header::HeaderValue::from_str(cookies)
+                    .map_err(|_| "The account's cookies cannot be sent".to_string())?;
+                value.set_sensitive(true);
+                builder = builder.header(reqwest::header::COOKIE, value);
+            }
             let mut has_ua = false;
             for (k, v) in &req.headers {
                 let key = k.trim().to_ascii_lowercase();
@@ -451,6 +480,9 @@ impl HostEnv {
                     key.as_str(),
                     "host" | "content-length" | "connection" | "transfer-encoding"
                 ) {
+                    continue;
+                }
+                if req.account && key == "cookie" {
                     continue;
                 }
                 has_ua |= key == "user-agent";
@@ -497,6 +529,8 @@ impl HostEnv {
         let headers = resp
             .headers()
             .iter()
+            // The script is not given the account's cookies this way either.
+            .filter(|(k, _)| !req.account || *k != reqwest::header::SET_COOKIE)
             .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
             .collect();
         let mut bytes = Vec::new();
@@ -599,6 +633,7 @@ fn install_host<'js>(ctx: &Ctx<'js>, env: Arc<HostEnv>) -> rquickjs::Result<()> 
     let host = rquickjs::Object::new(ctx.clone())?;
     host.set("pluginId", env.plugin_id.clone())?;
     host.set("settings", env.settings_json.clone())?;
+    host.set("signedIn", env.account.is_some())?;
 
     let e = env.clone();
     host.set(
@@ -706,6 +741,9 @@ pub struct JsScript {
     pub allowed_hosts: Option<Vec<String>>,
     pub storage_path: Option<PathBuf>,
     pub local_network: bool,
+    /// The plugin has `account`: it may send requests as the signed-in user.
+    pub may_use_account: bool,
+    account: Option<Arc<AccountCookies>>,
     /// The manifest's settings and the file their values are saved in.
     pub settings: Option<(Arc<Vec<super::settings::SettingField>>, PathBuf)>,
 }
@@ -722,6 +760,8 @@ impl JsScript {
             allowed_hosts: network.then_some(hosts),
             storage_path: storage.then_some(storage_path),
             local_network: m.permissions.iter().any(|p| p == PERM_LOCAL_NETWORK),
+            may_use_account: m.permissions.iter().any(|p| p == PERM_ACCOUNT),
+            account: None,
             settings: None,
         }
     }
@@ -743,6 +783,7 @@ impl JsScript {
             allowed_hosts: self.allowed_hosts.clone(),
             storage_path: self.storage_path.clone(),
             local_network: self.local_network,
+            account: self.account.clone(),
             settings_json: match &self.settings {
                 Some((fields, path)) => {
                     serde_json::Value::Object(super::settings::effective(fields, path)).to_string()
@@ -1038,6 +1079,24 @@ impl JsSourcePlugin {
         cached_exports(&self.script)
     }
 
+    /// Calls a hook of the script, as the signed-in user when it may act so.
+    fn call(
+        &self,
+        ctx: &PluginContext<'_>,
+        name: &str,
+        args: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, String> {
+        if !self.script.may_use_account {
+            return self.script.call(name, args, timeout);
+        }
+        // Before the call's own time starts: the first look at the account in
+        // a run takes a moment.
+        let mut script = self.script.clone();
+        script.account = ctx.cookies.account(ctx.app).map(Arc::new);
+        script.call(name, args, timeout)
+    }
+
     fn short_only(&self) -> bool {
         super::only_shorts(&self.manifest.media_types)
     }
@@ -1197,8 +1256,7 @@ impl SourcePlugin for JsSourcePlugin {
             collections: ex.collection,
             collection_search: ex.search_collections,
             feed: ex.feed,
-            // A script signs in its own way, if at all.
-            feed_login: false,
+            feed_login: ex.feed && self.manifest.feed_needs_login,
             own_related: ex.related,
         };
         info
@@ -1214,7 +1272,8 @@ impl SourcePlugin for JsSourcePlugin {
         if !self.exports().search {
             return Ok(Vec::new());
         }
-        let out = self.script.call(
+        let out = self.call(
+            ctx,
             "search",
             serde_json::json!([query, { "limit": limit, "offset": offset, "kind": ctx.want.as_str(), "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
@@ -1247,7 +1306,8 @@ impl SourcePlugin for JsSourcePlugin {
             .iter()
             .map(|(url, title)| serde_json::json!({ "url": url, "title": title }))
             .collect();
-        let out = self.script.call(
+        let out = self.call(
+            ctx,
             "recommend",
             serde_json::json!([seeds, { "limit": req.limit, "offset": offset, "follow": follow, "kind": ctx.want.as_str(), "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
@@ -1265,7 +1325,8 @@ impl SourcePlugin for JsSourcePlugin {
         if !self.exports().related {
             return super::default_related(self, ctx, url, title, limit);
         }
-        let out = self.script.call(
+        let out = self.call(
+            ctx,
             "related",
             serde_json::json!([url, { "limit": limit, "title": title, "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
@@ -1285,7 +1346,8 @@ impl SourcePlugin for JsSourcePlugin {
         if !self.exports().feed {
             return Ok(super::FeedPage::default());
         }
-        let out = self.script.call(
+        let out = self.call(
+            ctx,
             "feed",
             serde_json::json!([{ "limit": limit, "cursor": cursor, "kind": ctx.want.as_str(), "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
@@ -1306,7 +1368,8 @@ impl SourcePlugin for JsSourcePlugin {
         if !self.exports().collection {
             return Err(err!("collections.unsupported", source = self.manifest.name));
         }
-        let out = self.script.call(
+        let out = self.call(
+            ctx,
             "collection",
             serde_json::json!([url, { "kind": kind.as_str(), "limit": limit, "offset": offset, "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
@@ -1326,7 +1389,8 @@ impl SourcePlugin for JsSourcePlugin {
         if !self.exports().search_collections {
             return Ok(Vec::new());
         }
-        let out = self.script.call(
+        let out = self.call(
+            ctx,
             "searchCollections",
             serde_json::json!([query, { "limit": limit, "offset": offset, "lang": ctx.locale.lang, "region": ctx.locale.region }]),
             SEARCH_TIMEOUT,
@@ -1365,9 +1429,7 @@ impl SourcePlugin for JsSourcePlugin {
                 super::registry::with_manifest_headers(&self.manifest, info.stream_headers);
             return Ok(info);
         }
-        let out = self
-            .script
-            .call("resolve", serde_json::json!([url]), RESOLVE_TIMEOUT)?;
+        let out = self.call(ctx, "resolve", serde_json::json!([url]), RESOLVE_TIMEOUT)?;
         let s: JsStream = serde_json::from_value(out)
             .map_err(|e| format!("resolve() must return {{ streamUrl, ... }}: {e}"))?;
         if !is_http_url(&s.stream_url) {
@@ -1472,6 +1534,7 @@ mod tests {
             storage_path: None,
             // The test server is on this machine.
             local_network: true,
+            account: None,
             settings_json: "{}".into(),
             deadline: Instant::now() + Duration::from_secs(10),
             requests: Mutex::new(0),
@@ -1558,6 +1621,7 @@ mod tests {
             allowed_hosts: Some(vec!["localhost".into()]),
             storage_path: None,
             local_network: false,
+            account: None,
             settings_json: "{}".into(),
             deadline: Instant::now() + Duration::from_secs(10),
             requests: Mutex::new(0),
@@ -1683,6 +1747,7 @@ mod tests {
                         plugin_id: "t".into(),
                         allowed_hosts: None,
                         local_network: false,
+                        account: None,
                         settings_json: "{}".into(),
                         deadline: Instant::now() + Duration::from_secs(10),
                         requests: Mutex::new(0),
@@ -2091,6 +2156,85 @@ mod tests {
         };
         let caps = plain.info().capabilities;
         assert!(caps.related && !caps.collections);
+    }
+
+    #[test]
+    fn requests_go_out_as_the_user_only_when_asked_and_where_allowed() {
+        // Answers with the Cookie header it got, and a cookie of its own; the
+        // first request is sent on to the other name of this machine.
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let n = std::io::Read::read(&mut s, &mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let got: Vec<&str> = req
+                    .lines()
+                    .filter(|l| l.to_ascii_lowercase().starts_with("cookie:"))
+                    .collect();
+                let body = got.join("|");
+                let resp = if req.starts_with("GET /away") {
+                    format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                } else {
+                    format!("HTTP/1.1 200 OK\r\nSet-Cookie: SID=new\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                };
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        let mut m = manifest(&[PERM_NETWORK, PERM_LOCAL_NETWORK, PERM_ACCOUNT]);
+        m.domains = vec!["127.0.0.1".into(), "localhost".into()];
+        let src = format!(
+            "function search(q) {{
+               const at = (p, o) => annn.http.get('http://127.0.0.1:{port}' + p, o);
+               const as = at('/', {{ account: true, headers: {{ Cookie: 'mine=1' }} }});
+               const away = at('/away', {{ account: true }});
+               const plain = at('/', {{ headers: {{ Cookie: 'mine=1' }} }});
+               return [annn.account.signedIn, as.body, 'set-cookie' in as.headers,
+                 away.body, plain.body, 'set-cookie' in plain.headers];
+             }}"
+        );
+        let mut script = JsScript::from_manifest(&m, src, std::env::temp_dir());
+        assert!(script.may_use_account);
+        let site = Arc::new(super::super::SignInSite {
+            id: "demo".into(),
+            login_cookie: "SID".into(),
+            domains: vec!["127.0.0.1".into()],
+        });
+        let text = "127.0.0.1\tFALSE\t/\tFALSE\t0\tSID\tsecret\n";
+        script.account = Some(Arc::new(AccountCookies::parse(site, text)));
+        let call = |s: &JsScript| s.call("search", serde_json::json!(["q"]), SEARCH_TIMEOUT);
+        let out = call(&script).unwrap();
+        let text = |i: usize| out[i].as_str().unwrap().to_ascii_lowercase();
+        assert_eq!(out[0], true);
+        assert_eq!(text(1), "cookie: sid=secret", "not the script's own");
+        assert_eq!(out[2], false, "nor what the site sets");
+        assert_eq!(text(3), "", "nothing to where the source has no say");
+        assert_eq!(text(4), "cookie: mine=1");
+        assert_eq!(out[5], true);
+
+        script.account = None;
+        assert!(call(&script).unwrap_err().contains("signed in"));
+    }
+
+    #[test]
+    fn a_feed_may_need_the_account() {
+        let mut m = manifest(&[PERM_NETWORK, PERM_ACCOUNT]);
+        m.feed_needs_login = true;
+        assert!(super::super::registry::validate_manifest(&m).is_err());
+        m.login_url = Some("https://example.com/login".into());
+        m.login_cookie = Some("SID".into());
+        m.main_sha256 = Some("0".repeat(64));
+        assert_eq!(super::super::registry::validate_manifest(&m), Ok(()));
+        let info = |m: &PluginManifest, src: &str| {
+            let script = JsScript::from_manifest(m, src.into(), std::env::temp_dir());
+            let manifest = m.clone();
+            JsSourcePlugin { script, manifest }.info().capabilities
+        };
+        assert!(info(&m, "function feed() { return []; }").feed_login);
+        assert!(!info(&m, "function search() { return []; }").feed_login);
+        m.permissions = vec![PERM_NETWORK.into()];
+        assert!(super::super::registry::validate_manifest(&m).is_err());
     }
 
     #[test]
