@@ -563,11 +563,7 @@ impl HostEnv {
         if json.len() > MAX_STORAGE_BYTES {
             return Err("Storage is over its 256 KB limit".into());
         }
-        // Written aside first: closing the app midway must not lose the rest.
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, json)
-            .and_then(|_| std::fs::rename(&tmp, path))
-            .map_err(|e| format!("Could not write storage: {e}"))
+        crate::utils::write_atomic(path, &json).map_err(|e| format!("Could not write storage: {e}"))
     }
 }
 

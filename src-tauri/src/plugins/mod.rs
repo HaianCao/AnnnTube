@@ -39,7 +39,9 @@ pub use ytdlp::*;
 
 use crate::db::DbState;
 
-use crate::utils::{ffmpeg_path, now_ms, run_output_with_timeout, silent_cmd};
+use crate::utils::{
+    ffmpeg_path, kill_tree, now_ms, own_group, run_output_with_timeout, silent_cmd,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -669,7 +671,7 @@ fn all_adapters(app: &AppHandle) -> Vec<Box<dyn SourcePlugin>> {
 pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     let u = url.trim();
     if !u.starts_with("https://")
-        || u.len() > 300
+        || u.len() > 2048
         || u.chars()
             .any(|c| c.is_whitespace() || c.is_control() || c == '"')
     {

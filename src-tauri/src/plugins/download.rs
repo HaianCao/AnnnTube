@@ -92,18 +92,7 @@ fn stop_running() {
     DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
     let pid = DOWNLOAD_PID.lock().ok().and_then(|mut g| g.take());
     if let Some(pid) = pid {
-        #[cfg(windows)]
-        let _ = silent_cmd("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        #[cfg(unix)]
-        let _ = silent_cmd("kill")
-            .args(["-9", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        kill_tree(pid);
     }
 }
 
@@ -168,8 +157,8 @@ fn join_queue(id: &str) {
 }
 
 /// Where the download `id` stands: `Some(true)` when it is first in line and
-/// no download has the turn (it then has it, and a cancel from then on is its), `Some(false)` while it waits,
-/// `None` once it left the queue (cancelled).
+/// no download has the turn (it then has it, and a cancel from then on is its),
+/// `Some(false)` while it waits, `None` once it left the queue (cancelled).
 fn take_turn(id: &str) -> Option<bool> {
     let mut q = DOWNLOAD_QUEUE.lock().ok()?;
     if !q.iter().any(|x| x == id) {
@@ -314,7 +303,11 @@ pub fn default_ytdlp_download(
     // Last, after "--": a link can never be read as an option.
     cmd.args(["--", url]);
 
-    let mut child = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    let spawned = own_group(&mut cmd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
         Ok(c) => c,
         Err(e) => return job.finish(dest_dir, Err(err!("ytdlp.start", e = e))),
     };
@@ -577,7 +570,7 @@ pub fn download_resolved(
             cmd.args(["-movflags", "+faststart"]);
         }
         cmd.arg(&out);
-        let mut child = cmd
+        let mut child = own_group(&mut cmd)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

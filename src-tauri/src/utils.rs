@@ -53,6 +53,51 @@ pub fn silent_cmd(program: impl AsRef<std::ffi::OsStr>) -> Command {
     cmd
 }
 
+/// Lets `kill_tree` end what the program starts too: elsewhere than on Windows
+/// that takes a process group of its own.
+pub fn own_group(cmd: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd
+}
+
+/// Ends the process `pid`, started with `own_group`, and those it started.
+/// yt-dlp needs it: its single-file build is a launcher around the real
+/// program, which starts ffmpeg in turn, and both would outlive the launcher.
+pub fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = silent_cmd("taskkill");
+        c.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        c
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut c = silent_cmd("kill");
+        c.args(["-9", "--", &format!("-{pid}")]);
+        c
+    };
+    let _ = cmd.stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
+/// Writes a file through a temporary one beside it, so a crash or a full disk
+/// midway leaves the old content, and nobody reads half of the new.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}-{n}.tmp", std::process::id()));
+    let tmp = path.with_file_name(name);
+    let result = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 fn find_tool(name: &str) -> PathBuf {
     #[cfg(windows)]
     let bin_name = format!("{name}.exe");
@@ -102,22 +147,9 @@ pub fn check_ffmpeg_available() -> bool {
         .unwrap_or(false)
 }
 
-pub fn run_output(mut cmd: Command) -> Option<String> {
-    let out = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if out.status.success() {
-        Some(String::from_utf8_lossy(&out.stdout).to_string())
-    } else {
-        None
-    }
-}
-
 /// Spawn a subprocess and capture stdout/stderr without pipe deadlock, killing it on timeout.
 pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Output, String> {
-    let mut child = cmd
+    let mut child = own_group(&mut cmd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -146,6 +178,9 @@ pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Ou
             Ok(Some(st)) => break st,
             Ok(None) => {
                 if start.elapsed() >= timeout {
+                    // With all it started: one left would keep the pipes
+                    // open, and reading them to the end would wait for it.
+                    kill_tree(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = out_handle.join();
@@ -155,6 +190,7 @@ pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Ou
                 std::thread::sleep(Duration::from_millis(50));
             }
             Err(e) => {
+                kill_tree(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = out_handle.join();
@@ -351,6 +387,44 @@ mod tests {
         ] {
             assert!(!is_local_http(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_timeout_ends_what_the_program_started_too() {
+        // A shell that waits for another program, as yt-dlp's launcher does.
+        #[cfg(windows)]
+        let cmd = {
+            let mut c = silent_cmd("cmd");
+            c.args(["/C", "ping -n 20 127.0.0.1 & echo done"]);
+            c
+        };
+        #[cfg(unix)]
+        let cmd = {
+            let mut c = silent_cmd("sh");
+            c.args(["-c", "sleep 20; echo done"]);
+            c
+        };
+        let start = Instant::now();
+        let out = run_output_with_timeout(cmd, Duration::from_secs(1));
+        assert!(out.is_err());
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "waited {:?} for the program it started",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole() {
+        let dir = std::env::temp_dir().join(format!("annntube-atomic-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.json");
+        write_atomic(&file, b"one").unwrap();
+        write_atomic(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        assert!(write_atomic(&dir.join("missing").join("a.json"), b"x").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -4,9 +4,24 @@
 use super::{
     parse_ffprobe_json, Capabilities, MediaInfo, MediaProbe, Platform, Storage, Thumbnailer,
 };
-use crate::utils::{check_ffmpeg_available, ffmpeg_path, ffprobe_path, run_output, silent_cmd};
+use crate::utils::{
+    check_ffmpeg_available, ffmpeg_path, ffprobe_path, run_output_with_timeout, silent_cmd,
+};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::Command;
+use std::time::Duration;
+
+/// Reading a file's header or one frame takes well under a second. A damaged
+/// file, or a disk that went away, must not hold up the scan for good.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What `cmd` printed, when it ended well.
+fn output_of(cmd: Command) -> Option<String> {
+    let out = run_output_with_timeout(cmd, TOOL_TIMEOUT).ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
 
 struct FfprobeProbe;
 
@@ -22,7 +37,7 @@ impl MediaProbe for FfprobeProbe {
             "default=noprint_wrappers=1:nokey=1",
         ])
         .arg(path);
-        run_output(c)
+        output_of(c)
             .and_then(|s| s.trim().parse::<f64>().ok())
             .unwrap_or(0.0)
     }
@@ -40,7 +55,7 @@ impl MediaProbe for FfprobeProbe {
             "csv=p=0",
         ])
         .arg(path);
-        let out = run_output(c)?;
+        let out = output_of(c)?;
         let mut it = out.trim().split(',');
         let w = it.next()?.trim().parse().ok()?;
         let h = it.next()?.trim().parse().ok()?;
@@ -58,7 +73,7 @@ impl MediaProbe for FfprobeProbe {
             "json",
         ])
         .arg(path);
-        run_output(c)
+        output_of(c)
             .map(|s| parse_ffprobe_json(&s))
             .unwrap_or_default()
     }
@@ -68,8 +83,10 @@ struct FfmpegThumbnailer;
 
 impl Thumbnailer for FfmpegThumbnailer {
     fn extract_frame(&self, video: &Path, at_secs: f64, out: &Path) -> bool {
+        // One left from an earlier version of the video must not pass for new.
+        let _ = std::fs::remove_file(out);
         let mut c = silent_cmd(ffmpeg_path());
-        c.args(["-y", "-v", "error"]);
+        c.args(["-y", "-nostdin", "-v", "error"]);
         if at_secs > 1.0 {
             c.arg("-ss").arg(format!("{at_secs:.2}"));
         }
@@ -81,8 +98,7 @@ impl Thumbnailer for FfmpegThumbnailer {
                 w = super::THUMB_WIDTH
             ))
             .arg(out);
-        let _ = c.stdout(Stdio::null()).stderr(Stdio::null()).status();
-        out.exists()
+        output_of(c).is_some() && out.exists()
     }
 }
 
@@ -154,6 +170,12 @@ mod tests {
                 "{size}"
             );
         }
+        // The video was replaced by something that is none.
+        let broken = dir.join("broken.mp4");
+        std::fs::write(&broken, b"not a video").unwrap();
+        let old = dir.join("320x180.jpg");
+        assert!(!FfmpegThumbnailer.extract_frame(&broken, 0.5, &old));
+        assert!(!old.exists(), "the old picture does not stay for it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

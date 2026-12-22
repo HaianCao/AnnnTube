@@ -252,7 +252,7 @@ pub fn save(
     if json.len() > MAX_FILE_BYTES {
         return Err("The settings are too large".into());
     }
-    std::fs::write(path, json).map_err(|e| format!("Could not save the settings: {e}"))
+    crate::utils::write_atomic(path, &json).map_err(|e| format!("Could not save the settings: {e}"))
 }
 
 #[derive(Serialize)]
