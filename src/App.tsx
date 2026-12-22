@@ -253,6 +253,7 @@ export default function App() {
     collRecs,
     searchColls,
     loadCollectionShelf,
+    forgetHomeShelf,
     loadCollection,
     closeCollection,
   } = useCollections(hasCollectionSearch);
@@ -387,6 +388,8 @@ export default function App() {
   const lastSourceKey = useRef(sourceKey);
   useEffect(() => {
     if (lastSourceKey.current === sourceKey) return;
+    // Not when the list of sources has just been read, as the app opens.
+    if (lastSourceKey.current) forgetHomeShelf();
     lastSourceKey.current = sourceKey;
     if (view === "home") void loadRecommendations(false, true);
     else dropRecommendations(() => true);

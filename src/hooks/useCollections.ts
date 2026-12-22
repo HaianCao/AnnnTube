@@ -7,6 +7,28 @@ type StackEntry = CollectionView & { nextOffset: number };
 
 const COLLECTION_PAGE = 24;
 
+/** Home's shelf as it last was: shown at once when the app opens, while the
+ * new one is found, which takes several seconds. */
+const HOME_SHELF_KEY = "annntube_home_shelf";
+
+function lastHomeShelf(): RemoteVideoItem[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(HOME_SHELF_KEY) ?? "[]");
+    return Array.isArray(kept) ? (kept as RemoteVideoItem[]).filter((i) => typeof i?.webpage_url === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function keepHomeShelf(items: RemoteVideoItem[]) {
+  try {
+    if (items.length > 0) localStorage.setItem(HOME_SHELF_KEY, JSON.stringify(items));
+    else localStorage.removeItem(HOME_SHELF_KEY);
+  } catch {
+    // Storage is full or off: the next start then waits for the shelf.
+  }
+}
+
 /** Channels, playlists and series: the ones opened, one inside another, and
  * the shelves of them on Home and in search results. */
 export function useCollections(hasCollectionSearch: boolean) {
@@ -21,7 +43,10 @@ export function useCollections(hasCollectionSearch: boolean) {
   const collection = collStack.length > 0 ? collStack[collStack.length - 1] : null;
   const collectionReqRef = useRef(0);
   // Channels, playlists and series on Home, from the feed's topics.
-  const [collRecs, setCollRecs] = useState<{ items: RemoteVideoItem[]; loading: boolean }>({ items: [], loading: false });
+  const [collRecs, setCollRecs] = useState<{ items: RemoteVideoItem[]; loading: boolean }>(() => ({
+    items: lastHomeShelf(),
+    loading: false,
+  }));
   const collRecsReqRef = useRef(0);
   // ...and for the current search.
   const [searchColls, setSearchColls] = useState<{ q: string; items: RemoteVideoItem[]; loading: boolean }>({
@@ -45,8 +70,22 @@ export function useCollections(hasCollectionSearch: boolean) {
     else setSearchColls({ q: query, items: [], loading: true });
     const items = await pluginSearchCollections(query, 12, 0, seed).catch(() => [] as RemoteVideoItem[]);
     if (req !== counter.current) return;
-    if (query === null) setCollRecs({ items, loading: false });
-    else setSearchColls({ q: query, items, loading: false });
+    if (query !== null) {
+      setSearchColls({ q: query, items, loading: false });
+    } else if (items.length > 0) {
+      setCollRecs({ items, loading: false });
+      keepHomeShelf(items);
+    } else {
+      // Nothing found, perhaps for no network: what is there stays.
+      setCollRecs((c) => ({ ...c, loading: false }));
+    }
+  };
+
+  /** Empties Home's shelf, made for sources or an account no longer there. */
+  const forgetHomeShelf = () => {
+    collRecsReqRef.current += 1;
+    setCollRecs({ items: [], loading: false });
+    keepHomeShelf([]);
   };
 
   /** Loads a page of a collection: a new one on its own ("replace"), one
@@ -126,6 +165,7 @@ export function useCollections(hasCollectionSearch: boolean) {
     collRecs,
     searchColls,
     loadCollectionShelf,
+    forgetHomeShelf,
     loadCollection,
     closeCollection,
   };

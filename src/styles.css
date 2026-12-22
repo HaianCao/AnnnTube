@@ -2004,13 +2004,13 @@ select option {
   background: rgba(0,0,0,.72); color: #fff;
 }
 .collection-card.kind-series .collection-badge { background: var(--accent, #e8590c); }
-.collection-shelf { margin: 4px 0 22px; }
+.collection-shelf { margin: 22px 0; }
 .collection-shelf-row {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr);
   gap: 18px; overflow-x: auto; padding: 12px 2px 8px; scroll-snap-type: x proximity;
 }
 .collection-shelf-row > .card { scroll-snap-align: start; }
-.collection-shelf-row .skeleton-card { min-height: 250px; border-radius: 14px; background: var(--panel-2); }
+.collection-shelf-row .skeleton-button { height: 36px; margin-top: 10px; border-radius: 10px; }
 .collection-cover { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; flex: none; }
 .collection-trail { opacity: .75; }
 .collection-desc {

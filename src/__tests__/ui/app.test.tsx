@@ -72,6 +72,38 @@ describe("App", () => {
     await waitFor(() => expect(asked()).toBe(before + 1));
   });
 
+  it("shows the last shelf of playlists at once, under the videos, and forgets it with the account", async () => {
+    mockWindows("main");
+    const item = (title: string, kind: string) => ({
+      id: title, plugin_id: "tube", plugin_name: "Tube", title, webpage_url: `https://tube.test/${title}`,
+      thumbnail: null, duration: 60, uploader: null, media_kind: kind, tags: [], score: 1,
+    });
+    localStorage.setItem("annntube_home_shelf", JSON.stringify([item("Kept list", "collection")]));
+    const never = new Promise(() => {});
+    fakeBackend({
+      "plugin:window|is_maximized": () => false,
+      get_setting: () => "D:\\v",
+      app_paths: () => ({ default_root: "D:\\v" }),
+      scan_videos: () => [],
+      list_plugins: () => [{
+        id: "tube", name: "Tube", version: "1.0.0", author: "a", kind: "source", description: "", domains: ["tube.test"],
+        enabled: true, media_types: ["video"], card_thumbnail_rules: [],
+        capabilities: { search: true, recommend: true, resolve: true, download: true, feed: true, feed_login: true, collections: true, collection_search: true },
+      }],
+      list_remote_media: () => [],
+      list_history: () => [],
+      plugin_recommendations: () => [item("A video", "video")],
+      plugin_search_collections: () => never,
+    });
+    renderApp(<App />);
+    const kept = await screen.findByText("Kept list");
+    const video = screen.getByText("A video");
+    expect(video.compareDocumentPosition(kept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(() => emit("account://changed", { id: "tube" }));
+    await waitFor(() => expect(screen.queryByText("Kept list")).toBeNull());
+    expect(localStorage.getItem("annntube_home_shelf")).toBeNull();
+  });
+
   it("knows an extension's theme whatever the order of its colours", () => {
     applyCustomThemeVars({ "--bg": "#111", "--text": "#eee" });
     expect(isCustomThemeApplied({ "--text": "#eee", "--bg": "#111" })).toBe(true);

@@ -9,8 +9,9 @@ import { RemoteCard, type CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 import { CardSkeletons } from "./CardSkeletons";
 
-/** Home's recommendations: channels and playlists, then videos with rows of
- * Shorts between them; or a card that invites a first search. */
+/** Home's recommendations: videos with rows of Shorts between them, and the
+ * shelf of channels and playlists under the first rows; or a card that invites
+ * a first search. */
 export function HomeFeed({
   items,
   loading,
@@ -70,14 +71,6 @@ export function HomeFeed({
           <span>{loading ? "..." : t("lib.refreshRecs")}</span>
         </button>
       </div>
-      {collections && (
-        <CollectionShelf
-          title={t("lib.collectionsTitle")}
-          items={collections.items}
-          loading={collections.loading}
-          onOpen={onOpenCollection}
-        />
-      )}
       {loading && items.length === 0 && <CardSkeletons cols={cols.video} />}
       {(() => {
         const recVideos = items.filter((r) => r.media_kind !== "short");
@@ -95,6 +88,17 @@ export function HomeFeed({
           shownBlocks,
         );
         layoutRef.current = { key, blocks };
+        // Under the first rows of videos: it takes longer to find than they do,
+        // and on top it would hold the page back.
+        const shelf = collections && (
+          <CollectionShelf
+            key="collections"
+            title={t("lib.collectionsTitle")}
+            items={collections.items}
+            loading={collections.loading}
+            onOpen={onOpenCollection}
+          />
+        );
         for (const b of blocks) {
           if (b.kind === "videos") {
             sections.push(
@@ -154,6 +158,7 @@ export function HomeFeed({
             );
           }
         }
+        if (items.length > 0) sections.splice(blocks[0]?.kind === "videos" ? 1 : 0, 0, shelf);
         return sections;
       })()}
       {loadingMore && (

@@ -76,7 +76,16 @@ export function CollectionShelf({
       </div>
       <div className="collection-shelf-row">
         {loading && items.length === 0
-          ? Array.from({ length: 4 }, (_, i) => <div key={i} className="card collection-card skeleton-card" />)
+          ? Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="card collection-card skeleton" aria-hidden="true">
+                <div className="thumb-wrap skeleton-block" />
+                <div className="card-meta">
+                  <div className="skeleton-line skeleton-block" />
+                  <div className="skeleton-line short skeleton-block" />
+                  <div className="skeleton-button skeleton-block" />
+                </div>
+              </div>
+            ))
           : items.map((it) => <CollectionCard key={it.webpage_url} item={it} onOpen={() => onOpen(it)} />)}
       </div>
     </section>

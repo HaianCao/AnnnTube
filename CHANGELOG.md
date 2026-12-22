@@ -21,7 +21,7 @@ What users notice in each version. Versions follow
 - Clearing the history and uninstalling an extension ask first.
 - A search or filter that finds nothing says so, and a filter can be cleared from there.
 - Continue Watching shows what was watched last first.
-- Home shows its videos without waiting for Shorts.
+- Home shows its videos without waiting for Shorts and playlists; the row of playlists is under the first videos and shows the last one at once.
 - Uninstalling a theme or language extension goes back to the look or language used before it.
 
 ### Fixed
