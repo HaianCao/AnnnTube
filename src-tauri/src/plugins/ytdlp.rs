@@ -249,7 +249,7 @@ pub fn attach_stream_session(info: &mut RemoteStreamInfo, own_hosts: &[String]) 
 }
 
 /// Headers yt-dlp says a stream needs beyond Referer and User-Agent: `Origin`
-/// and credentials. yt-dlp's browser-like `Accept…` defaults are left out.
+/// and credentials, cookies among them. yt-dlp's browser-like `Accept…` defaults are left out.
 pub(super) fn extract_stream_headers(v: &serde_json::Value) -> Vec<(String, String)> {
     let mut maps: Vec<&serde_json::Map<String, serde_json::Value>> = v["requested_formats"]
         .as_array()
@@ -262,7 +262,8 @@ pub(super) fn extract_stream_headers(v: &serde_json::Value) -> Vec<(String, Stri
     if let Some(m) = v["http_headers"].as_object() {
         maps.push(m);
     }
-    headers::clean(maps.into_iter().flat_map(|m| {
+    let cookie = extract_stream_cookies(v).map(|c| ("Cookie".to_string(), c));
+    let named = maps.into_iter().flat_map(|m| {
         m.iter().filter_map(|(k, val)| {
             let wanted = k.eq_ignore_ascii_case("origin")
                 || headers::kind(k) == Some(headers::Kind::Credential);
@@ -271,7 +272,34 @@ pub(super) fn extract_stream_headers(v: &serde_json::Value) -> Vec<(String, Stri
                 _ => None,
             }
         })
-    }))
+    });
+    headers::clean(cookie.into_iter().chain(named))
+}
+
+/// The cookies a stream's host asks for, as a `Cookie` header. yt-dlp gives
+/// each format those its link needs, attributes included:
+/// `a=1; Domain=.site.example; Path=/; b=2; Domain=…`.
+fn extract_stream_cookies(v: &serde_json::Value) -> Option<String> {
+    const ATTRIBUTES: [&str; 9] = [
+        "domain", "path", "expires", "max-age", "secure", "httponly", "samesite", "version",
+        "comment",
+    ];
+    let given = v["requested_formats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(std::iter::once(v))
+        .find_map(|f| f["cookies"].as_str())?;
+    let pairs: Vec<&str> = given
+        .split(';')
+        .map(str::trim)
+        .filter(|part| {
+            part.split_once('=').is_some_and(|(name, _)| {
+                !name.is_empty() && !ATTRIBUTES.iter().any(|a| name.eq_ignore_ascii_case(a))
+            })
+        })
+        .collect();
+    (!pairs.is_empty()).then(|| pairs.join("; "))
 }
 
 pub(super) fn extract_http_headers(v: &serde_json::Value) -> (Option<String>, Option<String>) {
@@ -421,5 +449,19 @@ mod tests {
         let (video, audio) = extract_stream_urls(&v).unwrap();
         assert_eq!(video, "https://cdn/v.m3u8");
         assert_eq!(audio.as_deref(), Some("https://cdn/a.m3u8"));
+    }
+
+    #[test]
+    fn cookies_of_a_stream_become_one_header() {
+        let v = serde_json::json!({ "requested_formats": [{
+            "cookies": "sid=1.2; Domain=.site.example; Path=/; Expires=2113278422; bid=a=b; Domain=.site.example; Path=/; Secure; Expires=1",
+            "http_headers": { "User-Agent": "UA" },
+        }] });
+        assert_eq!(
+            extract_stream_headers(&v),
+            [("Cookie".to_string(), "sid=1.2; bid=a=b".to_string())]
+        );
+        let none = serde_json::json!({ "cookies": "", "http_headers": {} });
+        assert!(extract_stream_headers(&none).is_empty());
     }
 }
