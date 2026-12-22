@@ -15,7 +15,7 @@ jobs:
     name: The tag matches the version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: node scripts/check-versions.mjs ${{ github.event_name == 'push' && '"$GITHUB_REF_NAME"' || '' }}
 
   checks:
@@ -40,7 +40,7 @@ jobs:
             bundle: src-tauri/target/universal-apple-darwin/release/bundle
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v5
         with:
           node-version: 24
