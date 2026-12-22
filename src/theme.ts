@@ -105,6 +105,18 @@ export function applyCustomThemeVars(
   try { localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(vars)); } catch { /* ignore */ }
 }
 
+/** Whether these are the colours an extension's theme was applied with. */
+export function isCustomThemeApplied(vars: Record<string, string>): boolean {
+  try {
+    const applied = JSON.parse(localStorage.getItem(CUSTOM_THEME_KEY) ?? "{}") as Record<string, string>;
+    // One by one: the same colours may come in another order.
+    const names = Object.keys(vars);
+    return names.length === Object.keys(applied).length && names.every((k) => applied[k] === vars[k]);
+  } catch {
+    return false;
+  }
+}
+
 export function restoreCustomThemeVars(): void {
   try {
     const scheme = localStorage.getItem(CUSTOM_SCHEME_KEY);

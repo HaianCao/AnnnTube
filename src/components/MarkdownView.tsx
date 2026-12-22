@@ -74,7 +74,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             href={url}
             onClick={(e) => {
               e.preventDefault();
-              void openExternalUrl(url);
+              void openExternalUrl(url).catch(() => undefined);
             }}
           >
             {label}

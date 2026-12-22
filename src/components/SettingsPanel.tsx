@@ -281,10 +281,14 @@ export default function SettingsPanel({
                   className="ghost-btn"
                   disabled={stats.thumbs_bytes === 0}
                   onClick={async () => {
-                    await clearThumbsCache();
-                    setCacheMsg(t("settings.clearThumbsDone"));
-                    refreshStats();
-                    setTimeout(() => setCacheMsg(""), 2500);
+                    try {
+                      await clearThumbsCache();
+                      setCacheMsg(t("settings.clearThumbsDone"));
+                      refreshStats();
+                      window.setTimeout(() => setCacheMsg(""), 2500);
+                    } catch (e) {
+                      onError(String(e));
+                    }
                   }}
                 >
                   {cacheMsg || t("settings.clearThumbsBtn")}
@@ -545,7 +549,7 @@ export default function SettingsPanel({
                 try {
                   setEngine(await updateYtdlpEngine());
                 } catch {
-                  /* ignore */
+                  // The corner note says that it failed.
                 } finally {
                   setUpdatingEngine(false);
                 }

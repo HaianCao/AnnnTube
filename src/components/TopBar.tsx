@@ -91,7 +91,8 @@ export function TopBar({
             }
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            // Enter that ends typing with an input method is not a search yet.
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               onSearch();
             }
           }}
@@ -108,6 +109,7 @@ export function TopBar({
                 key={s}
                 className="search-suggest-item"
                 onMouseDown={(e) => {
+                  if (e.button !== 0) return;
                   e.preventDefault();
                   onQueryChange(s);
                   onSearch(s);

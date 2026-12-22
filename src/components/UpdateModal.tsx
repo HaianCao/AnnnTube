@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { useEscape } from "../a11y";
 import { listen } from "@tauri-apps/api/event";
 import { installAppUpdate, type DownloadProgress, type UpdateInfo } from "../api";
 import { useI18n } from "../i18n";
+import { fmtUploadDate } from "../mediaFormat";
 import { formatBytes, pickNotes, progressPercent } from "../updates";
 import { CloseIcon } from "./Icons";
 
@@ -20,6 +22,8 @@ export function UpdateModal({ info, onClose }: Props) {
   const [err, setErr] = useState("");
   const notes = pickNotes(info.notes, lang);
   const closable = !info.required && !!onClose && !busy;
+
+  useEscape(closable ? onClose : undefined);
 
   useEffect(() => {
     const un = listen<DownloadProgress>("update-download", (ev) => {
@@ -43,7 +47,7 @@ export function UpdateModal({ info, onClose }: Props) {
   };
 
   const meta = [
-    info.date ? t("update.released", { date: info.date }) : "",
+    info.date ? t("update.released", { date: fmtUploadDate(info.date, lang) ?? info.date }) : "",
     info.size ? t("update.size", { size: formatBytes(info.size) }) : "",
   ].filter(Boolean);
 

@@ -161,7 +161,7 @@ export function ProgressDock() {
           sub: d.title,
           percent: d.status === "cancelled" ? null : d.status === "done" ? 100 : Math.max(0, Math.min(100, d.progress)),
           amount: d.status === "running" ? downloadAmount(d, (eta) => tr("progress.eta", { eta })) || undefined : undefined,
-          onCancel: active ? () => void cancelDownload(d.id) : undefined,
+          onCancel: active ? () => void cancelDownload(d.id).catch(() => undefined) : undefined,
         },
         key,
         !active,

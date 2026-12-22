@@ -1,4 +1,4 @@
-import { createContext, createElement, useCallback, useContext, useState, type ReactNode } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { setPref } from "./prefs";
 
 export type BuiltinLang = "vi" | "en";
@@ -6,6 +6,8 @@ export type Lang = string;
 
 export const LANG_KEY = "annntube_lang";
 const CUSTOM_LOCALES_KEY = "annntube_custom_locales";
+/** The built-in language last used, to go back to when a language pack goes. */
+const BUILTIN_LANG_KEY = "annntube_builtin_lang";
 
 export interface CustomLocalePack {
   name: string;
@@ -27,6 +29,17 @@ export function loadLang(): Lang {
   try {
     const saved = localStorage.getItem(LANG_KEY);
     if (saved && saved.trim()) return saved.trim();
+  } catch {
+    /* ignore */
+  }
+  return builtinLang();
+}
+
+/** The built-in language last used, else the one nearest to the system's. */
+function builtinLang(): BuiltinLang {
+  try {
+    const last = localStorage.getItem(BUILTIN_LANG_KEY);
+    if (last === "vi" || last === "en") return last;
   } catch {
     /* ignore */
   }
@@ -112,11 +125,12 @@ const VI = {
   "lib.sortRecent": "Mới nhất",
   "lib.sortName": "Tên A → Z (theo tập)",
   "lib.sortDuration": "Thời lượng dài nhất",
-  "lib.loadMore": "Xem thêm ({n} video còn lại)",
   "lib.scanning": "Đang quét thư mục...",
   "lib.emptyContinue": "Chưa có video nào xem dở. Mở một video lên xem một lúc rồi quay lại đây.",
   "lib.emptyHistory": "Chưa có lịch sử xem. Mở một video bất kỳ để bắt đầu ghi nhận.",
   "lib.emptyAll": "Chưa có video nào trong thư mục này. Hãy thả file video vào thư mục rồi bấm Quét lại.",
+  "lib.emptyFiltered": "Không có video nào khớp với từ khoá hoặc bộ lọc đang chọn.",
+  "lib.clearFilters": "Bỏ lọc",
   "lib.emptyHomeShorts": "Video trong thư mục đều dài không quá 1 phút nên nằm ở mục Shorts. Mục Tất cả video có đủ mọi video.",
   "lib.searchOnlineBtn": "Tìm \"{q}\" trên các nguồn Online (Enter)",
   "lib.playUrlBtn": "Phát trực tiếp liên kết này (Enter)",
@@ -219,8 +233,6 @@ const VI = {
   "settings.appearance": "Giao diện & Ngôn ngữ",
   "settings.language": "Ngôn ngữ hiển thị",
   "settings.languageDesc": "Thay đổi ngôn ngữ toàn bộ ứng dụng ngay lập tức",
-  "settings.theme": "Chủ đề (Theme Mode)",
-  "settings.themeDesc": "Chọn bảng màu phù hợp (Dark / Light)",
   "settings.library": "Thư mục thư viện",
   "settings.changeFolder": "Đổi thư mục",
   "settings.defaultFolder": "Về mặc định",
@@ -279,25 +291,13 @@ const VI = {
   "settings.engineAuto": "Sẽ tự cài khi dùng nguồn online",
 
   // Extensions
-  "ext.title": "Extensions",
-  "ext.sub": "Khám phá, cài đặt và quản lý các tiện ích mở rộng cho AnnnTube",
-  "ext.engineInstalled": "Đã cài đặt",
-  "ext.engineMissing": "Chưa cài đặt",
-  "ext.engineInstallBtn": "Tải & Cài đặt",
   "ext.cookiesLabel": "Cookies trình duyệt",
   "ext.cookiesNone": "Không dùng cookies",
-  "ext.quickPlay": "Phát nhanh bằng liên kết",
-  "ext.quickPlayPlaceholder": "Dán link từ bất kỳ nguồn nào đã bật...",
-  "ext.quickPlayBtn": "Phát ngay",
   "ext.installed": "Đã cài đặt",
   "ext.marketplace": "Marketplace",
   "ext.searchPlaceholder": "Tìm extension trong Marketplace...",
   "ext.registryPlaceholder": "Registry URL (mặc định GitHub AnnnTube)",
   "ext.emptyMarket": "Chưa có extension nào phù hợp trong Marketplace.",
-  "ext.author": "Tác giả",
-  "ext.domains": "Tên miền",
-  "ext.capSearch": "Tìm kiếm",
-  "ext.capDownload": "Tải về",
   "ext.install": "Cài đặt",
   "ext.uninstall": "Gỡ bỏ",
   "ext.autoUpdate": "Tự động cập nhật",
@@ -457,7 +457,6 @@ const VI = {
   "app.close": "Đóng",
   "app.dropTitle": "Thả video vào đây",
   "app.dropSub": "File sẽ được sao chép an toàn vào thư mục thư viện của AnnnTube",
-  "app.toastDlError": "Tải thất bại: {title}",
   "app.toastResolving": "Đang lấy luồng phát trực tuyến...",
   "app.toastPlayErr": "Không phát được: {err}",
   "app.toastNoRoot": "Chưa chọn thư mục lưu video",
@@ -479,7 +478,6 @@ const VI = {
   "ext.incompatible": "Không hỗ trợ thiết bị này",
   // Messages from the app's core (src-tauri/src/errors.rs), by code.
   "err.ffmpeg.start": "Không chạy được ffmpeg: {e}",
-  "err.ffmpeg.process": "Không lấy được tiến trình ffmpeg",
   "err.compress.stalled": "ffmpeg không phản hồi quá {seconds} giây nên đã bị dừng. Bấm Nén tiếp để thử lại từ đoạn này",
   "err.compress.ffmpegFailed": "ffmpeg nén lỗi (exit không thành công)",
   "err.compress.noDuration": "Không đọc được thời lượng video",
@@ -498,7 +496,6 @@ const VI = {
   "err.compress.busy": "Đang nén một video khác — chờ xong hoặc huỷ trước",
   "err.compress.sourceGone": "File gốc không còn tồn tại",
   "err.compress.interrupted": "Tiến trình nén đã dừng (app tắt/máy tắt) — bấm Nén tiếp để chạy tiếp từ đoạn dở",
-  "err.compress.ended": "Tiến trình nén vừa kết thúc — bấm Nén tiếp để chạy tiếp từ đoạn dở",
   "err.compress.stoppedMidway": "Đã dừng giữa chừng (đóng app/tắt máy) — bấm Nén tiếp để chạy tiếp từ đoạn dở",
   "err.db.upgrade": "Không nâng cấp được dữ liệu: {e}",
   "err.settings.registryUrl": "Đổi Registry URL trong Cài đặt",
@@ -510,7 +507,6 @@ const VI = {
   "err.subtitle.format": "Chỉ hỗ trợ phụ đề .srt hoặc .vtt",
   "err.subtitle.noFolder": "Không xác định được thư mục video",
   "err.subtitle.replace": "Không chuyển được phụ đề cũ vào Thùng rác nên chưa thay: {file}",
-  "err.subtitle.copy": "Không sao chép được phụ đề: {e}",
   "err.video.delete": "Không xoá được file video",
   "err.update.check": "Không kiểm tra được bản cập nhật ({e})",
   "err.update.badInfo": "Thông tin cập nhật không hợp lệ ({e})",
@@ -542,7 +538,7 @@ const VI = {
   "err.plugin.tooBig": "Mã extension vượt quá 2 MB",
   "err.plugin.hashMismatch": "Mã extension không khớp mã băm SHA-256 trong Registry",
   "err.collections.unsupportedHere": "Nguồn này chưa mở được kênh hoặc playlist",
-  "err.login.badUrl": "URL đăng nhập không hợp lệ",
+  "err.login.badUrl": "Liên kết không hợp lệ",
   "err.stream.forbidden": "Trang nguồn từ chối luồng phát (403) sau nhiều lần thử. Hãy thử lại sau ít phút hoặc cập nhật engine yt-dlp trong Extensions.",
   "err.stream.drm": "Video này được bảo vệ bản quyền (DRM) nên AnnnTube không phát được",
   "err.stream.failed": "Không lấy được luồng phát ({e})",
@@ -596,9 +592,7 @@ const VI = {
   "win.maximize": "Phóng to",
   "win.close": "Đóng",
   "player.savedSubtitle": "Phụ đề đã lưu",
-  "player.webgpuOff": "WebGPU chưa bật",
   "import.subtitleFilter": "Phụ đề",
-  "source.local": "Trong máy",
   "theme.midnight-ocean": "Xanh Đêm",
   "theme.sakura-night": "Tím Anime",
   "theme.light": "Sáng (Light)",
@@ -683,11 +677,12 @@ const EN: Record<I18nKey, string> = {
   "lib.sortRecent": "Newest",
   "lib.sortName": "Name A → Z (Episodes)",
   "lib.sortDuration": "Longest Duration",
-  "lib.loadMore": "Load more ({n} remaining)",
   "lib.scanning": "Scanning folder...",
   "lib.emptyContinue": "No videos in progress yet. Play a video for a moment and come back here.",
   "lib.emptyHistory": "No watch history yet. Play any video to start recording.",
   "lib.emptyAll": "No videos found in this folder. Drop video files here and click Rescan.",
+  "lib.emptyFiltered": "No videos match the search or filter in use.",
+  "lib.clearFilters": "Clear filters",
   "lib.emptyHomeShorts": "The videos in this folder are all a minute long or less, so they are under Shorts. All videos lists every one.",
   "lib.searchOnlineBtn": "Search \"{q}\" on Online Sources (Enter)",
   "lib.playUrlBtn": "Play this URL directly (Enter)",
@@ -787,8 +782,6 @@ const EN: Record<I18nKey, string> = {
   "settings.appearance": "Appearance & Language",
   "settings.language": "Display Language",
   "settings.languageDesc": "Switch the entire app language immediately",
-  "settings.theme": "Theme Mode",
-  "settings.themeDesc": "Choose your preferred palette (Dark / Light)",
   "settings.library": "Library Folder",
   "settings.changeFolder": "Change Folder",
   "settings.defaultFolder": "Reset Default",
@@ -846,25 +839,13 @@ const EN: Record<I18nKey, string> = {
   "settings.engineReady": "Ready",
   "settings.engineAuto": "Auto-installs on first online source",
 
-  "ext.title": "Extensions",
-  "ext.sub": "Discover, install, and manage extensions for AnnnTube",
-  "ext.engineInstalled": "Installed",
-  "ext.engineMissing": "Not installed",
-  "ext.engineInstallBtn": "Download & Install",
   "ext.cookiesLabel": "Browser cookies",
   "ext.cookiesNone": "No cookies",
-  "ext.quickPlay": "Quick Play via URL",
-  "ext.quickPlayPlaceholder": "Paste a link from any enabled source...",
-  "ext.quickPlayBtn": "Play Now",
   "ext.installed": "Installed",
   "ext.marketplace": "Marketplace",
   "ext.searchPlaceholder": "Search Extensions in Marketplace...",
   "ext.registryPlaceholder": "Registry URL (defaults to AnnnTube GitHub)",
   "ext.emptyMarket": "No matching extensions found in the Marketplace.",
-  "ext.author": "Author",
-  "ext.domains": "Domains",
-  "ext.capSearch": "Search",
-  "ext.capDownload": "Download",
   "ext.install": "Install",
   "ext.uninstall": "Uninstall",
   "ext.autoUpdate": "Auto update",
@@ -1021,7 +1002,6 @@ const EN: Record<I18nKey, string> = {
   "app.close": "Close",
   "app.dropTitle": "Drop media files here",
   "app.dropSub": "Files will be safely copied into your AnnnTube library folder",
-  "app.toastDlError": "Download failed: {title}",
   "app.toastResolving": "Loading online stream...",
   "app.toastPlayErr": "Could not play: {err}",
   "app.toastNoRoot": "No library folder selected",
@@ -1043,7 +1023,6 @@ const EN: Record<I18nKey, string> = {
   "ext.incompatible": "Not supported on this device",
   // Messages from the app's core (src-tauri/src/errors.rs), by code.
   "err.ffmpeg.start": "Could not start ffmpeg: {e}",
-  "err.ffmpeg.process": "Could not follow the ffmpeg process",
   "err.compress.stalled": "ffmpeg stopped responding for {seconds} seconds and was stopped. Press Resume to try this part again",
   "err.compress.ffmpegFailed": "ffmpeg failed while compressing",
   "err.compress.noDuration": "Could not read the video's length",
@@ -1062,7 +1041,6 @@ const EN: Record<I18nKey, string> = {
   "err.compress.busy": "Another video is being compressed — wait for it or cancel it first",
   "err.compress.sourceGone": "The original file no longer exists",
   "err.compress.interrupted": "Compression stopped (the app or computer was closed) — press Resume to go on from where it was",
-  "err.compress.ended": "Compression has just ended — press Resume to go on from where it was",
   "err.compress.stoppedMidway": "Stopped midway (the app or computer was closed) — press Resume to go on from where it was",
   "err.db.upgrade": "Could not upgrade the app's data: {e}",
   "err.settings.registryUrl": "Change the registry URL in Settings",
@@ -1074,7 +1052,6 @@ const EN: Record<I18nKey, string> = {
   "err.subtitle.format": "Only .srt and .vtt subtitles are supported",
   "err.subtitle.noFolder": "Could not tell the video's folder",
   "err.subtitle.replace": "The old subtitles could not be moved to the Recycle Bin, so they were not replaced: {file}",
-  "err.subtitle.copy": "Could not copy the subtitles: {e}",
   "err.video.delete": "Could not delete the video file",
   "err.update.check": "Could not check for updates ({e})",
   "err.update.badInfo": "The update information is not valid ({e})",
@@ -1106,7 +1083,7 @@ const EN: Record<I18nKey, string> = {
   "err.plugin.tooBig": "The extension's script is over 2 MB",
   "err.plugin.hashMismatch": "The extension's script does not match its SHA-256 in the registry",
   "err.collections.unsupportedHere": "This source cannot open channels or playlists yet",
-  "err.login.badUrl": "The sign-in URL is not valid",
+  "err.login.badUrl": "The link is not valid",
   "err.stream.forbidden": "The site refused the stream (403) after several tries. Try again in a few minutes or update the yt-dlp engine in Extensions.",
   "err.stream.drm": "This video is copy-protected (DRM), so AnnnTube cannot play it",
   "err.stream.failed": "Could not get the stream ({e})",
@@ -1160,9 +1137,7 @@ const EN: Record<I18nKey, string> = {
   "win.maximize": "Maximize",
   "win.close": "Close",
   "player.savedSubtitle": "Saved subtitles",
-  "player.webgpuOff": "WebGPU is not enabled",
   "import.subtitleFilter": "Subtitles",
-  "source.local": "On this computer",
   "theme.midnight-ocean": "Midnight Blue",
   "theme.sakura-night": "Anime Violet",
   "theme.light": "Light",
@@ -1183,6 +1158,8 @@ interface I18nCtxValue {
   setLang: (next: Lang) => void;
   availableLangs: LangOption[];
   registerLocale: (code: string, name: string, dict: Record<string, string>) => void;
+  /** Takes a language pack away, and leaves it if it is in use. */
+  removeLocale: (code: string) => void;
   t: (key: I18nKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -1194,6 +1171,7 @@ const I18nCtx = createContext<I18nCtxValue>({
     { code: "en", name: "English" },
   ],
   registerLocale: () => undefined,
+  removeLocale: () => undefined,
   t: (k) => VI[k],
 });
 
@@ -1257,21 +1235,43 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [customLocales, setCustomLocales] = useState<Record<string, CustomLocalePack>>(loadCustomLocales);
 
   const setLang = useCallback((next: Lang) => {
+    try {
+      if (lang in DICTS) localStorage.setItem(BUILTIN_LANG_KEY, lang);
+    } catch {
+      /* ignore */
+    }
     setLangState(next);
     setPref(LANG_KEY, next);
-  }, []);
+  }, [lang]);
 
-  const registerLocale = useCallback((code: string, name: string, dict: Record<string, string>) => {
-    setCustomLocales((prev) => {
-      const next = { ...prev, [code]: { name, dict } };
-      try {
-        localStorage.setItem(CUSTOM_LOCALES_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  }, []);
+  const changeLocales = useCallback(
+    (change: (packs: Record<string, CustomLocalePack>) => Record<string, CustomLocalePack>) => {
+      setCustomLocales((prev) => {
+        const next = change(prev);
+        try {
+          localStorage.setItem(CUSTOM_LOCALES_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const registerLocale = useCallback(
+    (code: string, name: string, dict: Record<string, string>) =>
+      changeLocales((packs) => ({ ...packs, [code]: { name, dict } })),
+    [changeLocales],
+  );
+
+  const removeLocale = useCallback(
+    (code: string) => {
+      changeLocales(({ [code]: _gone, ...rest }) => rest);
+      if (code === lang && !(code in DICTS)) setLang(builtinLang());
+    },
+    [changeLocales, lang, setLang],
+  );
 
   const availableLangs: LangOption[] = [
     { code: "vi", name: "Tiếng Việt" },
@@ -1294,9 +1294,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   );
   activeTranslate = t;
 
+  // Screen readers choose their voice, and the page its fonts, by this.
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
   return createElement(
     I18nCtx.Provider,
-    { value: { lang, setLang, availableLangs, registerLocale, t } },
+    { value: { lang, setLang, availableLangs, registerLocale, removeLocale, t } },
     children,
   );
 }

@@ -16,11 +16,11 @@ import { ShortsPlayer } from "./components/ShortsPlayer";
 import { CollectionPage } from "./components/CollectionPage";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
-import { detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
+import { detailsForStorage, pickDetails, setCardThumbnailRules, sourceLine, storedDetails } from "./mediaFormat";
 import { applyTheme, loadTheme, restoreCustomThemeVars, THEMES, type ThemeId } from "./theme";
 import { restorePrefs, THEME_KEY } from "./prefs";
 import { NO_SUBTITLE } from "./subtitles";
-import { isErrorCode, LANG_KEY, useI18n, type Lang } from "./i18n";
+import { isErrorCode, LANG_KEY, useI18n } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
   EyeOffIcon,
@@ -104,10 +104,21 @@ export default function App() {
   const showError = (msg: string) => showToast(msg, 7000);
   useEffect(() => {
     if (localStorage.getItem(LANG_KEY)) return;
-    getSetting(LANG_KEY).then((v) => {
-      if (v === "vi" || v === "en") setLang(v as Lang);
-    }).catch(() => {});
-  }, [setLang]);
+    void getSetting(LANG_KEY)
+      .then(async (v) => {
+        if (v === "vi" || v === "en") {
+          setLang(v);
+        } else if (v) {
+          // A language pack's texts went with the storage: take them again.
+          const pack = (await listPlugins()).find((p) => p.locale_code === v);
+          if (pack?.locale_name && pack.locale_dict) {
+            registerLocale(v, pack.locale_name, pack.locale_dict);
+            setLang(v);
+          }
+        }
+      })
+      .catch(() => undefined);
+  }, [setLang, registerLocale]);
   const [root, setRoot] = useState<string>("");
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -278,13 +289,35 @@ export default function App() {
     [plugins],
   );
 
+  /** Drops a video still being looked up: it must not open over what the user
+   * chose since. */
+  const cancelResolve = () => {
+    resolveReqRef.current += 1;
+    setResolvingUrl("");
+  };
+  /** Closes the player and the Shorts player. */
+  const closeMedia = () => {
+    cancelResolve();
+    if (playing || shortsFeed) setRefreshKey((k) => k + 1);
+    setPlaying(null);
+    setShortsFeed(null);
+  };
+  const playLocal = (v: VideoItem) => {
+    cancelResolve();
+    setPlaying(v);
+  };
+  const openShorts = (feed: NonNullable<typeof shortsFeed>) => {
+    cancelResolve();
+    setShortsFeed(feed);
+  };
+
   const openVideoItem = (v: VideoItem) => {
     const isShort =
       (!!v.sourceId && shortOnlyPlugins.has(v.sourceId)) || isShortLength(v.sourceId, v.duration);
     if (isShort) {
       const idx = allShortsFeed.findIndex((s) => s.key === (v.mediaKey ?? v.path));
       if (idx >= 0) {
-        setShortsFeed({ mode: "feed", index: idx });
+        openShorts({ mode: "feed", index: idx });
       } else {
         const single =
           v.sourceId && v.sourceId !== "local"
@@ -302,14 +335,14 @@ export default function App() {
                 score: 1,
               })
             : fromLocalVideo(v);
-        setShortsFeed({ mode: "single", custom: [single], index: 0 });
+        openShorts({ mode: "single", custom: [single], index: 0 });
       }
       return;
     }
     if (v.sourceId && v.sourceId !== "local") {
       void playRemoteUrl(v.mediaKey ?? v.path, v.name);
     } else {
-      setPlaying(v);
+      playLocal(v);
     }
   };
 
@@ -364,7 +397,7 @@ export default function App() {
         await hideRecommendation("channel", r.plugin_id, channel, channel);
       }
     } catch (e) {
-      showToast(String(e));
+      showError(String(e));
       return;
     }
     const drop = (x: RemoteVideoItem) =>
@@ -400,8 +433,7 @@ export default function App() {
   }, [view, hasSearchPlugin]);
 
   const openCollection = (url: string, kind: CollectionKind | null, title = "", inside = false) => {
-    setPlaying(null);
-    setShortsFeed(null);
+    closeMedia();
     void loadCollection(url, kind, inside ? "push" : "replace", title);
   };
   const openCollectionItem = (r: RemoteVideoItem, inside = false) =>
@@ -529,14 +561,14 @@ export default function App() {
 
   const downloadRemote = async (url: string, title?: string) => {
     if (!root) {
-      showToast(t("app.toastNoRoot"));
+      showError(t("app.toastNoRoot"));
       return;
     }
     try {
       await pluginDownload(url, root, title);
     } catch (e) {
       // A cancel already has its own toast.
-      if (!isErrorCode(e, "download.cancelled")) showToast(t("app.toastDlError", { title: String(e) }));
+      if (!isErrorCode(e, "download.cancelled")) showError(String(e));
     }
   };
 
@@ -548,10 +580,12 @@ export default function App() {
       await playRemoteUrl(q);
       return;
     }
-    if (!hasSearchPlugin) return;
-    // Results show on Home: from a page without them, go there.
+    // Results show on the page behind what plays or is open; from a page
+    // without them, go Home.
+    closeMedia();
+    setCollStack([]);
     if (view === "extensions" || view === "settings" || view === "queue") setView("home");
-    await searchOnline(q);
+    if (hasSearchPlugin) await searchOnline(q);
   };
 
   useEffect(() => {
@@ -564,23 +598,25 @@ export default function App() {
     setVisibleLimit(60);
   }, [view, query, sortBy, filterBy, root]);
 
-  const initialThemeMount = useRef(true);
   useEffect(() => {
-    if (initialThemeMount.current) {
-      initialThemeMount.current = false;
-      document.documentElement.dataset.theme = theme;
-      restoreCustomThemeVars();
-      return;
-    }
-    applyTheme(theme);
-  }, [theme]);
+    document.documentElement.dataset.theme = loadTheme();
+    restoreCustomThemeVars();
+  }, []);
+  const changeTheme = (id: ThemeId) => {
+    setTheme(id);
+    applyTheme(id);
+  };
 
   useEffect(() => {
     void checkFfmpeg().then((ok) => setFfmpegMissing(!ok)).catch(() => undefined);
     restorePrefs();
     void getSetting(THEME_KEY).then((v) => {
       const known = THEMES.find((x) => x.id === v);
-      if (known) setTheme(known.id);
+      // Only when the storage lost it: applying it takes an extension's off.
+      if (known && known.id !== loadTheme()) {
+        setTheme(known.id);
+        applyTheme(known.id);
+      }
     }).catch(() => undefined);
     (async () => {
       try {
@@ -690,7 +726,7 @@ export default function App() {
     });
     const sorted = [...list];
     if (sortBy === "name") {
-      sorted.sort((a, b) => byName(a, b));
+      sorted.sort(byName);
     } else if (sortBy === "duration") {
       sorted.sort((a, b) => b.duration - a.duration);
     } else {
@@ -742,9 +778,7 @@ export default function App() {
 
   const nextVideo = useMemo(() => {
     if (!playing || (playing.sourceId && playing.sourceId !== "local")) return null;
-    const ordered = [...localLongVideos].sort((a, b) =>
-      byName(a, b),
-    );
+    const ordered = [...localLongVideos].sort(byName);
     const idx = ordered.findIndex((v) => v.path === playing.path);
     return idx >= 0 && idx + 1 < ordered.length ? ordered[idx + 1] : null;
   }, [playing, localLongVideos]);
@@ -756,25 +790,25 @@ export default function App() {
         .map((m) => {
           const d = storedDetails(m);
           return {
-          path: m.uri,
-          mediaKey: m.uri,
-          sourceId: m.source_id,
-          name: m.title,
-          description: m.description ?? undefined,
-          tagsText: m.tags ?? undefined,
-          subtitlePath: m.subtitle_path ?? undefined,
-          ext: m.source_id,
-          size: 0,
-          duration: m.duration,
-          modified: m.updated_at,
-          thumbnail: m.thumbnail,
-          progress: m.progress,
-          watched: m.watched,
-          uploader: d.uploader ?? undefined,
-          uploadDate: d.upload_date ?? undefined,
-          viewCount: d.view_count ?? undefined,
-          likeCount: d.like_count ?? undefined,
-          details: d,
+            path: m.uri,
+            mediaKey: m.uri,
+            sourceId: m.source_id,
+            name: m.title,
+            description: m.description ?? undefined,
+            tagsText: m.tags ?? undefined,
+            subtitlePath: m.subtitle_path ?? undefined,
+            ext: m.source_id,
+            size: 0,
+            duration: m.duration,
+            modified: m.updated_at,
+            thumbnail: m.thumbnail,
+            progress: m.progress,
+            watched: m.watched,
+            uploader: d.uploader ?? undefined,
+            uploadDate: d.upload_date ?? undefined,
+            viewCount: d.view_count ?? undefined,
+            likeCount: d.like_count ?? undefined,
+            details: d,
           };
         }),
     [remoteMedia],
@@ -786,9 +820,11 @@ export default function App() {
       (v) => v.progress > 0 && !v.watched && (!q || v.name.toLowerCase().includes(q)),
     );
     const localCont = filtered.filter((v) => v.progress > 0 && !v.watched);
+    // Watched last first; a library video's `modified` is when its file was made.
+    const at = (v: VideoItem) => v.watched_at ?? v.modified;
     return [...localCont, ...remoteCont]
       .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter)
-      .sort((a, b) => b.modified - a.modified);
+      .sort((a, b) => at(b) - at(a));
   }, [filtered, remoteAsVideos, query, sourceFilter]);
 
   // Home shows one row of Continue Watching, paged left and right.
@@ -902,17 +938,22 @@ export default function App() {
 
   /** Opens one of the sidebar's pages, closing what plays and what is open. */
   const navigate = (v: View) => {
-    // A video still being looked up must not open over the page chosen since.
-    resolveReqRef.current += 1;
-    setResolvingUrl("");
-    setView(v);
-    setPlaying(null);
-    setShortsFeed(null);
+    closeMedia();
     setCollStack([]);
+    // A finished search would go on covering the page.
+    if (remoteQueryRef.current) {
+      setQuery("");
+      clearRemoteSearch();
+    }
+    setFilterBy("all");
+    setView(v);
   };
 
-  const pickVideos = () => {
-    setImportModal({ paths: [] });
+  const isFiltered = !!query.trim() || filterBy !== "all" || sourceFilter !== "all";
+  const clearFilters = () => {
+    setQuery("");
+    setFilterBy("all");
+    setSourceFilter("all");
   };
 
   const handleDeleteVideo = async (item: VideoItem) => {
@@ -932,19 +973,26 @@ export default function App() {
   };
 
   const chooseFolder = async () => {
-    const picked = await open({ directory: true, multiple: false });
-    if (typeof picked === "string" && picked) {
+    try {
+      const picked = await open({ directory: true, multiple: false });
+      if (typeof picked !== "string" || !picked) return;
       await setSetting("library_root", picked);
+      closeMedia();
       setRoot(picked);
-      setPlaying(null);
+    } catch (e) {
+      showError(String(e));
     }
   };
 
   const resetFolder = async () => {
-    const paths = await getAppPaths();
-    await setSetting("library_root", paths.default_root);
-    setRoot(paths.default_root);
-    setPlaying(null);
+    try {
+      const paths = await getAppPaths();
+      await setSetting("library_root", paths.default_root);
+      closeMedia();
+      setRoot(paths.default_root);
+    } catch (e) {
+      showError(String(e));
+    }
   };
 
   const doReset = async () => {
@@ -973,7 +1021,7 @@ export default function App() {
         suggestions={suggestions}
         inputRef={searchInputRef}
         searchesOnline={hasAnyPlugin}
-        onAddVideos={() => void pickVideos()}
+        onAddVideos={() => setImportModal({ paths: [] })}
         onRescan={() => setRefreshKey((k) => k + 1)}
         scanning={loading}
         windowControls={caps.window_controls}
@@ -1034,11 +1082,8 @@ export default function App() {
               }
               initialIndex={shortsFeed.index}
               preloaded={shortsFeed.preloaded}
-              onClose={() => {
-                setShortsFeed(null);
-                setRefreshKey((k) => k + 1);
-              }}
-              onDownload={(u, t) => void downloadRemote(u, t)}
+              onClose={closeMedia}
+              onDownload={(url, title) => void downloadRemote(url, title)}
               onReachEnd={() => {
                 if (shortsFeed.mode === "feed" && hasSearchPlugin && !shortRecsLoading && !shortRecsLoadingMore) {
                   void loadShortRecommendations(true);
@@ -1052,12 +1097,12 @@ export default function App() {
           ) : view === "extensions" && !playing ? (
             <ExtensionsPanel
               onPluginsChanged={reloadPlugins}
-              onOpenSettings={() => setView("settings")}
+              onOpenSettings={() => navigate("settings")}
             />
           ) : view === "settings" && !playing ? (
             <SettingsPanel
               theme={theme}
-              onChangeTheme={setTheme}
+              onChangeTheme={changeTheme}
               root={root}
               videos={videos}
               onChooseFolder={() => void chooseFolder()}
@@ -1139,7 +1184,7 @@ export default function App() {
                     nextTitle: t("coll.nextOnNextPage"),
                   };
                 }
-                return { onNext: nextVideo ? () => setPlaying(nextVideo) : undefined, nextTitle: nextVideo?.name };
+                return { onNext: nextVideo ? () => playLocal(nextVideo) : undefined, nextTitle: nextVideo?.name };
               })()}
               onOpenChannel={
                 playing.sourceId &&
@@ -1165,7 +1210,7 @@ export default function App() {
                           <RemoteCard
                             key={r.webpage_url}
                             title={r.title}
-                            subtitle={r.uploader ? `${r.plugin_name} · ${r.uploader}` : r.plugin_name}
+                            subtitle={sourceLine(r.plugin_name, r.uploader)}
                             thumbnail={r.thumbnail}
                             duration={r.duration}
                             isShort={r.media_kind === "short"}
@@ -1185,10 +1230,7 @@ export default function App() {
                   </section>
                 ) : undefined
               }
-              onClose={() => {
-                setPlaying(null);
-                setRefreshKey((k) => k + 1);
-              }}
+              onClose={closeMedia}
             />
           ) : collection ? (
             <CollectionPage
@@ -1197,7 +1239,10 @@ export default function App() {
               trail={collStack.slice(0, -1).map((c) => c.title).filter(Boolean)}
               cols={gridCols.video}
               resolvingUrl={resolvingUrl}
-              onBack={closeCollection}
+              onBack={() => {
+                cancelResolve();
+                closeCollection();
+              }}
               onLoadMore={() => void loadCollection(collection.url, collection.kind, "append")}
               onPlay={(r) => void playRemoteUrl(r.webpage_url, r.title)}
               onOpen={(r) => openCollectionItem(r, true)}
@@ -1214,10 +1259,10 @@ export default function App() {
               cols={gridCols}
               resolvingUrl={resolvingUrl}
               onRefresh={() => void loadShortRecommendations(false, true)}
-              onOpenShort={(index) => setShortsFeed({ mode: "feed", index })}
+              onOpenShort={(index) => openShorts({ mode: "feed", index })}
               onMenu={(x, y, item) => setCtxMenu({ x, y, item })}
               onDownload={(url, title) => void downloadRemote(url, title)}
-              onOpenExtensions={() => setView("extensions")}
+              onOpenExtensions={() => navigate("extensions")}
               onSearchNow={focusSearch}
               menuFor={recMenu}
             />
@@ -1237,7 +1282,12 @@ export default function App() {
               ) : null
             ) : (
               <div className="empty">
-                {view === "continue"
+                {isFiltered ? (
+                  <>
+                    <p>{t("lib.emptyFiltered")}</p>
+                    <button className="btn" onClick={clearFilters}>{t("lib.clearFilters")}</button>
+                  </>
+                ) : view === "continue"
                   ? t("lib.emptyContinue")
                   : view === "history"
                     ? t("lib.emptyHistory")
@@ -1359,10 +1409,10 @@ export default function App() {
                 cols={gridCols}
                 resolvingUrl={resolvingUrl}
                 onOpenCollection={(r) => openCollectionItem(r)}
-                onPlayLocal={setPlaying}
+                onPlayLocal={playLocal}
                 onPlayUrl={(url, title) => void playRemoteUrl(url, title)}
                 onDownload={(url, title) => void downloadRemote(url, title)}
-                onOpenShort={(index) => setShortsFeed({ mode: "search", index })}
+                onOpenShort={(index) => openShorts({ mode: "search", index })}
               />
             )}
           {!playing &&
@@ -1379,7 +1429,7 @@ export default function App() {
                   </p>
                   <button
                     className="btn accent"
-                    onClick={() => setView("extensions")}
+                    onClick={() => navigate("extensions")}
                   >
                     <PuzzleIcon size={14} />
                     <span>{t("lib.openMarketplace")}</span>
@@ -1409,7 +1459,7 @@ export default function App() {
                 onOpenCollection={(r) => openCollectionItem(r)}
                 onPlayUrl={(url, title) => void playRemoteUrl(url, title)}
                 onDownload={(url, title) => void downloadRemote(url, title)}
-                onOpenShort={(index) => setShortsFeed({ mode: "recs", index })}
+                onOpenShort={(index) => openShorts({ mode: "recs", index })}
                 onSearchNow={focusSearch}
                 menuFor={recMenu}
               />
@@ -1446,18 +1496,16 @@ export default function App() {
           initialPaths={importModal.paths}
           editItem={importModal.editItem}
           onClose={() => setImportModal(null)}
-          onCompleted={(msg, imported) => {
+          onCompleted={(msg, imported, withFailures) => {
             setImportModal(null);
-            showToast(msg);
+            if (withFailures) showError(msg);
+            else showToast(msg);
             setRefreshKey((k) => k + 1);
             if (imported.length > 0) {
               // Show the new files where they always appear, whatever their length.
-              setPlaying(null);
-              setQuery("");
-              setFilterBy("all");
+              navigate("all");
+              clearFilters();
               setSortBy("recent");
-              setSourceFilter("all");
-              setView("all");
             }
           }}
         />

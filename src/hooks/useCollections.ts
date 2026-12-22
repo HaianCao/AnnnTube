@@ -107,7 +107,8 @@ export function useCollections(hasCollectionSearch: boolean) {
       return c.items;
     } catch (e) {
       if (req !== collectionReqRef.current) return [];
-      updateTop((prev) => ({ ...prev, loading: false, hasMore: false, error: String(e) }));
+      // Kept open to another try with the same button.
+      updateTop((prev) => ({ ...prev, loading: false, hasMore: true, error: String(e) }));
       return [];
     }
   };

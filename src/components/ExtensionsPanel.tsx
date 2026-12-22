@@ -14,7 +14,7 @@ import {
   uninstallMarketplaceExtension,
 } from "../api";
 import { setPref } from "../prefs";
-import { applyCustomThemeVars, clearCustomThemeVars } from "../theme";
+import { applyCustomThemeVars, applyTheme, isCustomThemeApplied, loadTheme } from "../theme";
 import { MarkdownView } from "./MarkdownView";
 import { ExtensionLogs } from "./ExtensionLogs";
 import { ExtensionSettings } from "./ExtensionSettings";
@@ -115,7 +115,7 @@ function ExtAvatar({
 }
 
 export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
-  const { setLang, registerLocale, t } = useI18n();
+  const { setLang, registerLocale, removeLocale, t } = useI18n();
   const caps = useCapabilities();
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [market, setMarket] = useState<MarketplaceItem[]>([]);
@@ -133,6 +133,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const [justInstalledId, setJustInstalledId] = useState<string>("");
   // On unless the user turned it off ("0"); see `auto_update_extensions`.
   const [autoUpdate, setAutoUpdate] = useState(true);
+
+  const select = (id: string) => {
+    setSelectedId(id);
+    setDetailTab("details");
+    // It was about the extension shown before.
+    setStatusMsg("");
+  };
+
   useEffect(() => {
     if (!selectedId || BUILTIN_IDS.has(selectedId)) return;
     let alive = true;
@@ -170,15 +178,11 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     setLoadingMarket(true);
     setMarketError("");
     try {
-      const p = await listPlugins();
-      setPlugins(p);
-      try {
-        const m = await fetchMarketplaceExtensions();
-        setMarket(m);
-      } catch {
-        setMarket([]);
-        setMarketError(t("ext.marketErr"));
-      }
+      setPlugins(await listPlugins());
+      setMarket(await fetchMarketplaceExtensions());
+    } catch (e) {
+      setMarket([]);
+      setMarketError(`${t("ext.marketErr")} (${String(e)})`);
     } finally {
       setLoadingMarket(false);
     }
@@ -231,10 +235,9 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
         setLang(item.locale_code);
       }
       await loadAll();
-      setSelectedId(item.id);
+      select(item.id);
       if (item.login_url) setJustInstalledId(item.id);
       onPluginsChanged();
-      setStatusMsg("");
     } catch (e) {
       setStatusMsg(String(e));
     } finally {
@@ -243,13 +246,19 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   }
 
   async function handleUninstallExt(id: string) {
-    const name = plugins.find((p) => p.id === id)?.name ?? id;
+    const gone = plugins.find((p) => p.id === id);
+    const name = gone?.name ?? id;
     if (!(await askConfirm(t("ext.confirmUninstall", { name }), { kind: "warning" }))) return;
     setBusyId(id);
     setStatusMsg("");
     try {
       await uninstallMarketplaceExtension(id);
+      // What it gave the app goes with it.
+      if (gone?.theme_vars && isCustomThemeApplied(gone.theme_vars)) applyTheme(loadTheme(), false);
+      if (gone?.locale_code) removeLocale(gone.locale_code);
       await loadAll();
+      // Shown again from the marketplace, or the app's own when it is not there.
+      select(market.some((m) => m.id === id) ? id : "local");
       onPluginsChanged();
     } catch (e) {
       setStatusMsg(String(e));
@@ -372,7 +381,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                   <button
                     key={p.id}
                     className={`ext-row${active ? " active" : ""}`}
-                    onClick={() => { setSelectedId(p.id); setDetailTab("details"); }}
+                    onClick={() => select(p.id)}
                   >
                     <ExtAvatar id={p.id} name={displayName} kind={p.kind ?? "source"} iconSvg={p.icon_svg ?? marketById.get(p.id)?.icon_svg} />
                     <div className="ext-row-body">
@@ -418,7 +427,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     <button
                       key={m.id}
                       className={`ext-row${active ? " active" : ""}`}
-                      onClick={() => { setSelectedId(m.id); setDetailTab("details"); }}
+                      onClick={() => select(m.id)}
                     >
                       <ExtAvatar id={m.id} name={m.name} kind={m.kind ?? "source"} iconSvg={m.icon_svg} />
                       <div className="ext-row-body">
@@ -488,7 +497,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           const localeDict = isInst
             ? (selected.plugin.locale_dict ?? selected.market?.locale_dict ?? null)
             : (selected.market.locale_dict ?? null);
-          const marketItem = isInst ? selected.market : selected.market;
+          const marketItem = selected.market;
           const canSearch = isInst ? selected.plugin.capabilities.search : !!selected.market.search_prefix;
           const canRecommend = isInst ? selected.plugin.capabilities.recommend : !!selected.market.search_prefix;
           const canDownload = isInst ? selected.plugin.capabilities.download : kind === "source";
@@ -532,17 +541,21 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             <span>{t("ext.alwaysOn")}</span>
                           </button>
                         ) : (
-                          <button
-                            className={`btn ${selected.plugin.enabled ? "" : "accent"}`}
-                            onClick={() => void togglePlugin(id, !selected.plugin.enabled)}
-                          >
-                            <span>{selected.plugin.enabled ? t("ext.disable") : t("ext.enable")}</span>
-                          </button>
+                          // Themes and languages are applied, not switched on.
+                          (kind === "source" || !selected.plugin.enabled) && (
+                            <button
+                              className={`btn ${selected.plugin.enabled ? "" : "accent"}`}
+                              onClick={() => void togglePlugin(id, !selected.plugin.enabled)}
+                            >
+                              <span>{selected.plugin.enabled ? t("ext.disable") : t("ext.enable")}</span>
+                            </button>
+                          )
                         )}
                         {marketItem?.has_update && (
                           <button
                             className="btn accent"
-                            disabled={busyId === id}
+                            disabled={!!busyId || marketItem.compatible === false}
+                            title={marketItem.compatible === false ? t("ext.incompatible") : undefined}
                             onClick={() => void handleInstallExt(marketItem)}
                           >
                             <RefreshIcon size={14} />
@@ -566,7 +579,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                         {!BUILTIN_IDS.has(id) && (
                           <button
                             className="btn"
-                            disabled={busyId === id}
+                            disabled={!!busyId}
                             onClick={() => void handleUninstallExt(id)}
                           >
                             <TrashIcon size={14} />
@@ -576,7 +589,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                         {loginUrl && (
                           <button
                             className="btn"
-                            onClick={() => void openExternalUrl(loginUrl)}
+                            onClick={() => void openExternalUrl(loginUrl).catch((e) => setStatusMsg(String(e)))}
                           >
                             <GlobeIcon size={14} />
                             <span>{t("ext.openLoginPage")}</span>
@@ -593,7 +606,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             </button>
                             <button
                               className="btn"
-                              onClick={() => clearCustomThemeVars()}
+                              onClick={() => applyTheme(loadTheme(), false)}
                             >
                               <span>{t("ext.revertTheme")}</span>
                             </button>
@@ -615,7 +628,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     ) : (
                       <button
                         className="btn accent"
-                        disabled={busyId === id || selected.market.compatible === false}
+                        disabled={!!busyId || selected.market.compatible === false}
                         title={selected.market.compatible === false ? t("ext.incompatible") : undefined}
                         onClick={() => void handleInstallExt(selected.market)}
                       >
@@ -641,12 +654,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                 >
                   {t("ext.tabDetails")}
                 </button>
-                <button
-                  className={detailTab === "features" ? "active" : ""}
-                  onClick={() => setDetailTab("features")}
-                >
-                  {t("ext.tabFeatures")}
-                </button>
+                {kind === "source" && (
+                  <button
+                    className={detailTab === "features" ? "active" : ""}
+                    onClick={() => setDetailTab("features")}
+                  >
+                    {t("ext.tabFeatures")}
+                  </button>
+                )}
                 <button
                   className={detailTab === "changelog" ? "active" : ""}
                   onClick={() => setDetailTab("changelog")}
@@ -681,11 +696,11 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             <div className="setting-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                               <span>{t("ext.accountTitle")}</span>
                               {caps.browser_cookies && (
-                              <span className="pill-tag">
-                                {extCookies !== "default" && extCookies !== "none"
-                                  ? t("ext.linkedAs", { browser: extCookies[0].toUpperCase() + extCookies.slice(1) })
-                                  : t("ext.notLinked")}
-                              </span>
+                                <span className="pill-tag">
+                                  {extCookies !== "default" && extCookies !== "none"
+                                    ? t("ext.linkedAs", { browser: extCookies[0].toUpperCase() + extCookies.slice(1) })
+                                    : t("ext.notLinked")}
+                                </span>
                               )}
                             </div>
                             <div className="setting-desc">
@@ -696,29 +711,29 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                         <div className="ext-auth-controls">
                           <button
                             className="btn accent"
-                            onClick={() => void openExternalUrl(loginUrl)}
+                            onClick={() => void openExternalUrl(loginUrl).catch((e) => setStatusMsg(String(e)))}
                           >
                             <GlobeIcon size={14} />
                             <span>{t("ext.openLoginPage")}</span>
                           </button>
                           {caps.browser_cookies && (
-                          <select
-                            className="setting-select"
-                            value={extCookies}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              setExtCookies(v);
-                              setPref(`plugin.${id}.cookies_browser`, v);
-                              if (justInstalledId === id) setJustInstalledId("");
-                            }}
-                          >
-                            <option value="default">{t("ext.useDefaultBrowser")}</option>
-                            <option value="none">{t("ext.cookiesNone")}</option>
-                            <option value="edge">Microsoft Edge</option>
-                            <option value="chrome">Google Chrome</option>
-                            <option value="brave">Brave</option>
-                            <option value="firefox">Firefox</option>
-                          </select>
+                            <select
+                              className="setting-select"
+                              value={extCookies}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setExtCookies(v);
+                                setPref(`plugin.${id}.cookies_browser`, v);
+                                if (justInstalledId === id) setJustInstalledId("");
+                              }}
+                            >
+                              <option value="default">{t("ext.useDefaultBrowser")}</option>
+                              <option value="none">{t("ext.cookiesNone")}</option>
+                              <option value="edge">Microsoft Edge</option>
+                              <option value="chrome">Google Chrome</option>
+                              <option value="brave">Brave</option>
+                              <option value="firefox">Firefox</option>
+                            </select>
                           )}
                           {caps.browser_cookies && extCookies !== "default" && extCookies !== "none" && (
                             <button
@@ -816,7 +831,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                 ) : detailTab === "logs" ? (
                   <ExtensionLogs id={id} />
                 ) : detailTab === "settings" ? (
-                  <ExtensionSettings id={id} />
+                  <ExtensionSettings key={`${id}@${version}`} id={id} />
                 ) : (
                   <ul className="ext-feat-list">
                     <li><CheckIcon size={14} /> <span>{t("ext.featStream")}</span></li>

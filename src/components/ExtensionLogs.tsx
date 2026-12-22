@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { clearPluginLogs, pluginLogs, type PluginLogLine } from "../api";
 import { errorText, useI18n } from "../i18n";
 
@@ -10,14 +10,21 @@ export function ExtensionLogs({ id }: { id: string }) {
   const [lines, setLines] = useState<PluginLogLine[]>([]);
   const [copied, setCopied] = useState(false);
 
+  const shownId = useRef(id);
+  shownId.current = id;
   const load = useCallback(() => {
+    // Another extension may have been opened before the answer comes.
+    const show = (found: PluginLogLine[]) => {
+      if (shownId.current === id) setLines(found);
+    };
     void pluginLogs(id)
-      .then(setLines)
-      .catch(() => setLines([]));
+      .then(show)
+      .catch(() => show([]));
   }, [id]);
   useEffect(load, [load]);
 
-  const text = (l: PluginLogLine) => `${new Date(l.at).toLocaleTimeString()} ${l.level === "error" ? "ERROR " : ""}${errorText(l.text)}`;
+  const text = (l: PluginLogLine) =>
+    `${new Date(l.at).toLocaleTimeString()} ${l.level === "error" ? "ERROR " : ""}${errorText(l.text)}`;
 
   return (
     <div className="ext-logs">
@@ -41,7 +48,7 @@ export function ExtensionLogs({ id }: { id: string }) {
         <button
           className="btn"
           disabled={lines.length === 0}
-          onClick={() => void clearPluginLogs(id).then(load)}
+          onClick={() => void clearPluginLogs(id).catch(() => undefined).then(load)}
         >
           {t("ext.logsClear")}
         </button>
