@@ -299,9 +299,9 @@ fn group(s: &Scored) -> Option<String> {
 /// Fills a page of `n` from `pool` (best first), at each place the video
 /// with the best `MMR_LAMBDA * score - (1 - MMR_LAMBDA) * likeness` to those
 /// placed (its likeness to the nearest, or what those about its topic add up
-/// to, see `SAME_TOPIC_LIKENESS`), at most `MAX_PER_CHANNEL` of a channel and one of a video under
-/// any link. `explore_share` of the places, spread along the page, go to
-/// explore topics when the pool has both kinds.
+/// to, see `SAME_TOPIC_LIKENESS`), at most `MAX_PER_CHANNEL` of a channel and
+/// one of a video under any link. `explore_share` of the places, spread along
+/// the page, go to explore topics when the pool has both kinds.
 pub(super) fn select(pool: Vec<Scored>, n: usize, explore_share: f64) -> Vec<Scored> {
     let explorers = pool.iter().filter(|s| s.explore).count();
     let quota = if explorers > 0 && explorers < pool.len() {

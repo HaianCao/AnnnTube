@@ -154,7 +154,7 @@ pub struct PluginManifest {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct YtdlpOptions {
     /// How many times a link the site refuses (403) is resolved before giving
-    /// up; 1 (the default) takes the first answer without checking it.
+    /// up (2 by default); 1 takes the first answer without checking it.
     #[serde(default)]
     pub resolve_attempts: Option<u32>,
     /// A page that lists only Shorts, searched when the app asks for Shorts,
@@ -360,6 +360,17 @@ impl YtdlpOptions {
             .unwrap_or(2)
             .clamp(1, MAX_RESOLVE_ATTEMPTS)
     }
+}
+
+/// `s` without `tail` at its end, whatever the case of its ASCII letters.
+fn without_tail(mut s: String, tail: &str) -> String {
+    let start = s.len().saturating_sub(tail.len());
+    if s.get(start..)
+        .is_some_and(|end| end.eq_ignore_ascii_case(tail))
+    {
+        s.truncate(start);
+    }
+    s
 }
 
 /// How this source marks its Shorts (see `classify_media_kind`).
@@ -615,11 +626,9 @@ impl SourcePlugin for DynamicYtdlpAdapter {
                 .channel_url_suffix
                 .as_deref()
                 .map(|s| s.trim_matches('/'))
+                .filter(|tab| !tab.is_empty())
             {
-                let tail = format!(" - {}", tab.to_lowercase());
-                if !tab.is_empty() && title.to_lowercase().ends_with(&tail) {
-                    title.truncate(title.len() - tail.len());
-                }
+                title = without_tail(title, &format!(" - {tab}"));
             }
             // A channel's page leaves out who uploaded each video: the channel did.
             if !title.is_empty() {
@@ -786,6 +795,12 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
+/// Whether `s` says something in at most `max` characters. Counted as people
+/// (and the registry's build) count them: "ệ" is one, not three bytes.
+fn is_text_up_to(s: &str, max: usize) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= max
+}
+
 pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     let id = m.id.trim();
     if !is_valid_plugin_id(id) {
@@ -794,16 +809,16 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     if id == "local" {
         return Err("id 'local' is the built-in source's".into());
     }
-    if m.name.trim().is_empty() || m.name.len() > 48 {
+    if !is_text_up_to(&m.name, 48) {
         return Err("Invalid name (1–48 characters)".into());
     }
-    if m.version.trim().is_empty() || m.version.len() > 20 {
+    if !is_text_up_to(&m.version, 20) {
         return Err("Invalid version".into());
     }
-    if m.author.trim().is_empty() || m.author.len() > 48 {
-        return Err("author is missing".into());
+    if !is_text_up_to(&m.author, 48) {
+        return Err("Invalid author (1–48 characters)".into());
     }
-    if m.description.trim().is_empty() || m.description.len() > 200 {
+    if !is_text_up_to(&m.description, 200) {
         return Err("Invalid description (1–200 characters)".into());
     }
     if !matches!(m.kind.as_str(), "source" | "theme" | "language") {
@@ -1145,7 +1160,7 @@ fn validate_short_fields(m: &PluginManifest) -> Result<(), String> {
         return Err("short_max_seconds must be 1 to 600".into());
     }
     if let Some(sfx) = &m.short_search_suffix {
-        if sfx.trim().is_empty() || sfx.len() > 24 || sfx.chars().any(|c| c.is_control()) {
+        if !is_text_up_to(sfx, 24) || sfx.chars().any(|c| c.is_control()) {
             return Err("Invalid short_search_suffix (1–24 characters)".into());
         }
     }
@@ -1159,7 +1174,7 @@ fn validate_short_fields(m: &PluginManifest) -> Result<(), String> {
         if list.len() > 10
             || list
                 .iter()
-                .any(|s| s.trim().is_empty() || s.len() > 40 || s.chars().any(|c| c.is_control()))
+                .any(|s| !is_text_up_to(s, 40) || s.chars().any(|c| c.is_control()))
         {
             return Err(format!("Invalid {field}"));
         }
@@ -1287,7 +1302,8 @@ pub fn fetch_plugin_script(
 pub fn save_js_plugin_to(dir: &Path, m: &PluginManifest, source: &str) -> Result<(), String> {
     validate_manifest(m)?;
     let _ = std::fs::create_dir_all(dir);
-    std::fs::write(script_path(dir, &m.id), source).map_err(|e| err!("ext.saveScript", e = e))?;
+    crate::utils::write_atomic(&script_path(dir, &m.id), source.as_bytes())
+        .map_err(|e| err!("ext.saveScript", e = e))?;
     save_manifest_to(dir, m)
 }
 
@@ -1329,11 +1345,22 @@ pub fn plugins_dir(app: &AppHandle) -> PathBuf {
 /// checking every manifest is what the cache saves.
 type ManifestStamp = Vec<(std::ffi::OsString, u64, Option<std::time::SystemTime>)>;
 
+/// The id a file of the folder is the manifest of, when it is one: the
+/// extensions' storage and settings are kept in `.json` files too.
+fn manifest_id(path: &Path) -> Option<&str> {
+    if path.extension()?.to_str()? != "json" {
+        return None;
+    }
+    path.file_stem()?
+        .to_str()
+        .filter(|id| is_valid_plugin_id(id))
+}
+
 fn manifest_stamp(dir: &Path) -> Option<ManifestStamp> {
     let mut stamp: ManifestStamp = std::fs::read_dir(dir)
         .ok()?
         .flatten()
-        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
+        .filter(|e| manifest_id(&e.path()).is_some())
         .map(|e| {
             let meta = e.metadata().ok();
             (
@@ -1376,16 +1403,16 @@ fn read_installed_manifests(dir: &Path) -> Vec<PluginManifest> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        let Some(id) = manifest_id(&path) else {
             continue;
-        }
+        };
         let Ok(raw) = std::fs::read_to_string(&path) else {
             continue;
         };
         let Ok(m) = serde_json::from_str::<PluginManifest>(&raw) else {
             continue;
         };
-        if validate_manifest(&m).is_ok() {
+        if m.id == id && validate_manifest(&m).is_ok() {
             out.push(m);
         }
     }
@@ -1398,7 +1425,7 @@ pub fn save_manifest_to(dir: &Path, m: &PluginManifest) -> Result<(), String> {
     let _ = std::fs::create_dir_all(dir);
     let dest = dir.join(format!("{}.json", m.id));
     let json = serde_json::to_string_pretty(m).map_err(|e| e.to_string())?;
-    std::fs::write(&dest, json).map_err(|e| err!("ext.save", e = e))
+    crate::utils::write_atomic(&dest, json.as_bytes()).map_err(|e| err!("ext.save", e = e))
 }
 
 pub fn remove_manifest_from(dir: &Path, id: &str) -> Result<(), String> {
@@ -1464,10 +1491,17 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
             return Err(err!("registry.unsigned"));
         }
     }
-    let list: Vec<PluginManifest> =
-        serde_json::from_slice(&raw_bytes).map_err(|e| err!("registry.badFormat", e = e))?;
+    parse_registry(&raw_bytes)
+}
+
+/// The extensions of a registry file this version can use. An entry it cannot
+/// read, such as one made for a later version, is left out by itself.
+fn parse_registry(raw: &[u8]) -> Result<Vec<PluginManifest>, String> {
+    let list: Vec<serde_json::Value> =
+        serde_json::from_slice(raw).map_err(|e| err!("registry.badFormat", e = e))?;
     Ok(list
         .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
         .filter(|m| validate_manifest(m).is_ok())
         .collect())
 }
@@ -1476,6 +1510,62 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
 mod tests {
     use super::*;
     use crate::plugins::*;
+
+    fn theme(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "name": "Chủ đề", "version": "1.0.0", "author": "x",
+            "kind": "theme", "description": "d", "domains": []
+        })
+    }
+
+    #[test]
+    fn a_registry_entry_that_cannot_be_read_does_not_hide_the_others() {
+        let mut newer = theme("newer");
+        newer["domains"] = serde_json::json!({ "a later": "shape" });
+        let raw = serde_json::to_vec(&serde_json::json!([newer, theme("good")])).unwrap();
+        let ids: Vec<String> = parse_registry(&raw)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["good"]);
+        assert!(parse_registry(b"{}").is_err());
+    }
+
+    #[test]
+    fn text_limits_count_characters_not_bytes() {
+        let mut m: PluginManifest = serde_json::from_value(theme("vi")).unwrap();
+        m.description = "ệ".repeat(200);
+        assert!(validate_manifest(&m).is_ok());
+        m.description.push('ệ');
+        assert!(validate_manifest(&m).is_err());
+    }
+
+    #[test]
+    fn data_files_next_to_the_manifests_are_not_manifests() {
+        let dir = std::env::temp_dir().join(format!("annntube-ids-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["good.json", "good.storage.json", "other.json"] {
+            std::fs::write(dir.join(name), theme("good").to_string()).unwrap();
+        }
+        assert_eq!(read_installed_manifests(&dir).len(), 1);
+        // What an extension stores does not make the manifests be read again.
+        let before = manifest_stamp(&dir);
+        std::fs::write(dir.join("good.storage.json"), "{\"a\":1}").unwrap();
+        assert!(before == manifest_stamp(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tab_name_is_cut_from_the_end_of_a_title() {
+        let cut = |s: &str| without_tail(s.to_string(), " - videos");
+        assert_eq!(cut("Kênh - Videos"), "Kênh");
+        assert_eq!(cut("Kênh"), "Kênh");
+        // Lower-casing "İ" makes it longer, so byte counts no longer match.
+        assert_eq!(cut("İİİ - Videos"), "İİİ");
+        assert_eq!(cut("ệệệệ"), "ệệệệ");
+    }
+
     #[test]
     fn manifest_validation_and_disk_roundtrip_work_safely() {
         let bad = registry::PluginManifest {

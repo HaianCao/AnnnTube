@@ -289,17 +289,44 @@ fn extract_stream_cookies(v: &serde_json::Value) -> Option<String> {
         .into_iter()
         .flatten()
         .chain(std::iter::once(v))
-        .find_map(|f| f["cookies"].as_str())?;
-    let pairs: Vec<&str> = given
+        .find_map(|f| f["cookies"].as_str().filter(|c| !c.trim().is_empty()))?;
+    let pairs: Vec<String> = given
         .split(';')
         .map(str::trim)
-        .filter(|part| {
-            part.split_once('=').is_some_and(|(name, _)| {
-                !name.is_empty() && !ATTRIBUTES.iter().any(|a| name.eq_ignore_ascii_case(a))
-            })
+        .filter_map(|part| part.split_once('='))
+        .filter(|(name, _)| {
+            !name.is_empty() && !ATTRIBUTES.iter().any(|a| name.eq_ignore_ascii_case(a))
         })
+        .map(|(name, value)| format!("{name}={}", unquote_cookie(value)))
         .collect();
     (!pairs.is_empty()).then(|| pairs.join("; "))
+}
+
+/// The value the site set. yt-dlp quotes one with special characters the way
+/// Python does: `"a\054b"` for `a,b`, and `\"` for a quote.
+fn unquote_cookie(value: &str) -> String {
+    let Some(mut rest) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) else {
+        return value.to_string();
+    };
+    let mut out = String::new();
+    while let Some((plain, escaped)) = rest.split_once('\\') {
+        out.push_str(plain);
+        let octal = escaped
+            .get(..3)
+            .and_then(|code| u8::from_str_radix(code, 8).ok());
+        rest = match octal {
+            Some(code) => {
+                out.push(char::from(code));
+                &escaped[3..]
+            }
+            None => {
+                let mut chars = escaped.chars();
+                out.extend(chars.next());
+                chars.as_str()
+            }
+        };
+    }
+    out + rest
 }
 
 pub(super) fn extract_http_headers(v: &serde_json::Value) -> (Option<String>, Option<String>) {
@@ -326,6 +353,7 @@ pub(super) fn extract_http_headers(v: &serde_json::Value) -> (Option<String>, Op
 
 pub(super) fn extract_subtitles(v: &serde_json::Value) -> Vec<RemoteSubtitle> {
     let mut out = Vec::new();
+    // Languages found: the site's own subtitles come before automatic ones.
     let mut seen = std::collections::HashSet::new();
     let preferred = ["vi", "en", "ja", "zh-Hans", "zh-Hant", "ko"];
 
@@ -341,12 +369,13 @@ pub(super) fn extract_subtitles(v: &serde_json::Value) -> Vec<RemoteSubtitle> {
                 .unwrap_or(99)
         });
         for lang in keys {
-            if !seen.insert(lang.clone()) {
+            if seen.contains(lang) {
                 continue;
             }
             if let Some(arr) = obj[lang].as_array() {
                 if let Some(vtt) = arr.iter().find(|item| item["ext"].as_str() == Some("vtt")) {
                     if let Some(url) = vtt["url"].as_str() {
+                        seen.insert(lang.clone());
                         let name = vtt["name"].as_str().unwrap_or(lang.as_str());
                         let suffix = if field == "automatic_captions" {
                             " (Auto)"
@@ -372,6 +401,22 @@ pub(super) fn extract_subtitles(v: &serde_json::Value) -> Vec<RemoteSubtitle> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_language_without_a_vtt_of_its_own_falls_back_to_the_automatic_one() {
+        let v = serde_json::json!({
+            "subtitles": {
+                "vi": [{ "ext": "srt", "url": "https://a/vi.srt" }],
+                "en": [{ "ext": "vtt", "url": "https://a/en.vtt" }]
+            },
+            "automatic_captions": {
+                "vi": [{ "ext": "vtt", "url": "https://a/vi-auto.vtt" }],
+                "en": [{ "ext": "vtt", "url": "https://a/en-auto.vtt" }]
+            }
+        });
+        let found: Vec<String> = extract_subtitles(&v).into_iter().map(|s| s.url).collect();
+        assert_eq!(found, ["https://a/en.vtt", "https://a/vi-auto.vtt"]);
+    }
     #[test]
     fn extract_stream_urls_handles_split_and_single_streams() {
         let split = serde_json::json!({
@@ -460,6 +505,14 @@ mod tests {
         assert_eq!(
             extract_stream_headers(&v),
             [("Cookie".to_string(), "sid=1.2; bid=a=b".to_string())]
+        );
+        // The first format needs none, the second one does.
+        let second = serde_json::json!({ "requested_formats": [
+            { "cookies": "" }, { "cookies": r#"p="a\054b\"c"; Path=/"# },
+        ] });
+        assert_eq!(
+            extract_stream_headers(&second),
+            [("Cookie".to_string(), r#"p=a,b"c"#.to_string())]
         );
         let none = serde_json::json!({ "cookies": "", "http_headers": {} });
         assert!(extract_stream_headers(&none).is_empty());

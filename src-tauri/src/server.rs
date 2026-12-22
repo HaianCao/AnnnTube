@@ -906,7 +906,10 @@ fn segment_key(up: &Upstream<'_>, url: &str) -> Option<Vec<u8>> {
     if known.is_some() {
         return known;
     }
-    let key = up.bytes(url, SMALL_REQUEST_TIMEOUT, 16)?;
+    // Anything else is not a key (a short error, say), and must not be kept.
+    let key = up
+        .bytes(url, SMALL_REQUEST_TIMEOUT, 16)
+        .filter(|k| k.len() == 16)?;
     if let Ok(mut keys) = KEYS.lock() {
         keys.truncate(MAX_KEYS - 1);
         keys.push_front((url.to_string(), key.clone()));
@@ -1540,6 +1543,30 @@ mod tests {
         assert_eq!(parse_range("bytes=20-", 16), Some((20, 15)));
         assert_eq!(parse_range("bytes=x-", 16), None);
         assert_eq!(parse_range("items=1-2", 16), None);
+    }
+
+    #[test]
+    fn an_answer_that_is_no_key_is_not_kept() {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/k", upstream.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let answers: [&[u8]; 2] = [b"denied", b"0123456789abcdef"];
+            for (s, body) in upstream.incoming().zip(answers) {
+                let mut s = s.unwrap();
+                let _ = s.read(&mut [0u8; 4096]);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(&[head.as_bytes(), body].concat());
+            }
+        });
+        let up = Upstream::new(None, None, None);
+        assert_eq!(segment_key(&up, &url), None);
+        let key = Some(b"0123456789abcdef".to_vec());
+        assert_eq!(segment_key(&up, &url), key);
+        // The server is gone by now: this one is the kept key.
+        assert_eq!(segment_key(&up, &url), key);
     }
 
     #[test]
