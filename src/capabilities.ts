@@ -17,6 +17,8 @@ export function guessCapabilities(userAgent: string): Capabilities {
     compress: !mobile,
     external_engine: !mobile,
     browser_cookies: !mobile,
+    // Not on every desktop: wait for the backend to say so.
+    sign_in_window: false,
     reveal_in_folder: !mobile,
     trash: !mobile,
     folder_picker: !mobile,

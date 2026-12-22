@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { mockWindows } from "@tauri-apps/api/mocks";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import App from "../../App";
 import { applyCustomThemeVars, clearCustomThemeVars, isCustomThemeApplied } from "../../theme";
 import type { VideoItem } from "../../types";
@@ -41,6 +42,34 @@ describe("App", () => {
     expect(screen.getByText("No videos match the search or filter in use.")).toBeTruthy();
     fireEvent.click(screen.getByText("Clear filters"));
     expect(container.querySelector<HTMLSelectElement>(".toolbar-controls select")?.value).toBe("all");
+  });
+
+  it("makes Home again when the user signs in to a source with a feed of their own", async () => {
+    mockWindows("main");
+    const source = (id: string, feed_login: boolean) => ({
+      id, name: id, version: "1.0.0", author: "a", kind: "source", description: "", domains: [`${id}.test`],
+      enabled: true, media_types: ["video"], card_thumbnail_rules: [],
+      capabilities: { search: true, recommend: true, resolve: true, download: true, feed: feed_login, feed_login },
+    });
+    const backend = fakeBackend({
+      "plugin:window|is_maximized": () => false,
+      get_setting: () => "D:\\v",
+      app_paths: () => ({ default_root: "D:\\v" }),
+      scan_videos: () => [],
+      list_plugins: () => [source("tube", true), source("clips", false)],
+      list_remote_media: () => [],
+      list_history: () => [],
+      plugin_recommendations: () => [],
+    });
+    renderApp(<App />);
+    const asked = () => backend.of("plugin_recommendations").length;
+    await waitFor(() => expect(asked()).toBeGreaterThan(0));
+    await act(async () => {});
+    const before = asked();
+    await act(() => emit("account://changed", { id: "clips" }));
+    expect(asked()).toBe(before);
+    await act(() => emit("account://changed", { id: "tube" }));
+    await waitFor(() => expect(asked()).toBe(before + 1));
   });
 
   it("knows an extension's theme whatever the order of its colours", () => {

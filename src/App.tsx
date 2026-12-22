@@ -193,6 +193,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plugins]);
 
+  /** How many times each source's account was signed in or out in this run. */
+  const [accountChanges, setAccountChanges] = useState<Record<string, number>>({});
   const reloadPlugins = () => {
     void listPlugins().then(setPlugins).catch(() => undefined);
   };
@@ -230,8 +232,12 @@ export default function App() {
     const unlisten = listen<DownloadEvent>("download://update", (ev) => {
       if (ev.payload.status === "done") setRefreshKey((k) => k + 1);
     });
+    const unlistenAccounts = listen<{ id: string }>("account://changed", ({ payload: { id } }) =>
+      setAccountChanges((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 })),
+    );
     return () => {
       void unlisten.then((fn) => fn());
+      void unlistenAccounts.then((fn) => fn());
     };
   }, []);
 
@@ -373,7 +379,11 @@ export default function App() {
   // A source was turned on or off, installed or removed: the feeds came from
   // the sources before, so they are made again, the page in view at once and
   // the other when it is next opened.
-  const sourceKey = sourceOptions.map((p) => p.id).sort().join(",");
+  // So are they when the user signs in or out of one with a feed of their own.
+  const sourceKey = sourceOptions
+    .map((p) => (p.capabilities.feed_login ? `${p.id}:${accountChanges[p.id] ?? 0}` : p.id))
+    .sort()
+    .join(",");
   const lastSourceKey = useRef(sourceKey);
   useEffect(() => {
     if (lastSourceKey.current === sourceKey) return;

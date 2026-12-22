@@ -9,12 +9,12 @@ import {
   installMarketplaceExtension,
   installYtdlpEngine,
   listPlugins,
-  openExternalUrl,
   setPluginEnabled,
   uninstallMarketplaceExtension,
 } from "../api";
 import { setPref } from "../prefs";
 import { applyCustomThemeVars, applyTheme, isCustomThemeApplied, loadTheme } from "../theme";
+import { AccountCard } from "./AccountCard";
 import { MarkdownView } from "./MarkdownView";
 import { ExtensionLogs } from "./ExtensionLogs";
 import { ExtensionSettings } from "./ExtensionSettings";
@@ -129,7 +129,6 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const [detailTab, setDetailTab] = useState<"details" | "features" | "changelog" | "logs" | "settings">("details");
   const [installedOpen, setInstalledOpen] = useState(true);
   const [marketOpen, setMarketOpen] = useState(true);
-  const [extCookies, setExtCookies] = useState<string>("default");
   const [justInstalledId, setJustInstalledId] = useState<string>("");
   // On unless the user turned it off ("0"); see `auto_update_extensions`.
   const [autoUpdate, setAutoUpdate] = useState(true);
@@ -150,24 +149,6 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
       })
       .catch(() => {
         if (alive) setAutoUpdate(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [selectedId]);
-
-  useEffect(() => {
-    if (!selectedId || selectedId === "local") {
-      setExtCookies("default");
-      return;
-    }
-    let alive = true;
-    void getSetting(`plugin.${selectedId}.cookies_browser`)
-      .then((v) => {
-        if (alive) setExtCookies(v || "default");
-      })
-      .catch(() => {
-        if (alive) setExtCookies("default");
       });
     return () => {
       alive = false;
@@ -586,15 +567,6 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             <span>{busyId === id ? "..." : t("ext.uninstall")}</span>
                           </button>
                         )}
-                        {loginUrl && (
-                          <button
-                            className="btn"
-                            onClick={() => void openExternalUrl(loginUrl).catch((e) => setStatusMsg(String(e)))}
-                          >
-                            <GlobeIcon size={14} />
-                            <span>{t("ext.openLoginPage")}</span>
-                          </button>
-                        )}
                         {kind === "theme" && themeVars && (
                           <>
                             <button
@@ -690,64 +662,13 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                 {detailTab === "details" ? (
                   <>
                     {isInst && loginUrl && (
-                      <div className="ext-auth-card">
-                        <div className="ext-auth-head">
-                          <div>
-                            <div className="setting-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                              <span>{t("ext.accountTitle")}</span>
-                              {caps.browser_cookies && (
-                                <span className="pill-tag">
-                                  {extCookies !== "default" && extCookies !== "none"
-                                    ? t("ext.linkedAs", { browser: extCookies[0].toUpperCase() + extCookies.slice(1) })
-                                    : t("ext.notLinked")}
-                                </span>
-                              )}
-                            </div>
-                            <div className="setting-desc">
-                              {justInstalledId === id ? t("ext.justInstalledAuth") : t("ext.accountHint")}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="ext-auth-controls">
-                          <button
-                            className="btn accent"
-                            onClick={() => void openExternalUrl(loginUrl).catch((e) => setStatusMsg(String(e)))}
-                          >
-                            <GlobeIcon size={14} />
-                            <span>{t("ext.openLoginPage")}</span>
-                          </button>
-                          {caps.browser_cookies && (
-                            <select
-                              className="setting-select"
-                              value={extCookies}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                setExtCookies(v);
-                                setPref(`plugin.${id}.cookies_browser`, v);
-                                if (justInstalledId === id) setJustInstalledId("");
-                              }}
-                            >
-                              <option value="default">{t("ext.useDefaultBrowser")}</option>
-                              <option value="none">{t("ext.cookiesNone")}</option>
-                              <option value="edge">Microsoft Edge</option>
-                              <option value="chrome">Google Chrome</option>
-                              <option value="brave">Brave</option>
-                              <option value="firefox">Firefox</option>
-                            </select>
-                          )}
-                          {caps.browser_cookies && extCookies !== "default" && extCookies !== "none" && (
-                            <button
-                              className="btn"
-                              onClick={() => {
-                                setExtCookies("none");
-                                setPref(`plugin.${id}.cookies_browser`, "none");
-                              }}
-                            >
-                              {t("ext.disconnect")}
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                      <AccountCard
+                        id={id}
+                        name={name}
+                        loginUrl={loginUrl}
+                        inApp={!!selected.plugin.login_cookie}
+                        justInstalled={justInstalledId === id}
+                      />
                     )}
                     {themeVars && (
                       <div className="ext-detail-block" style={{ marginBottom: 18 }}>

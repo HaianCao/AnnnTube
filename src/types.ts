@@ -147,6 +147,8 @@ export interface PluginInfo {
   color_scheme?: "dark" | "light" | null;
   domains: string[];
   login_url?: string | null;
+  /** Set when the source can be signed in to in a window of the app. */
+  login_cookie?: string | null;
   icon_svg?: string | null;
   readme?: string | null;
   changelog?: string | null;
@@ -191,6 +193,8 @@ export interface PluginManifest {
   domains: string[];
   search_prefix?: string | null;
   login_url?: string | null;
+  /** Set when the source can be signed in to in a window of the app. */
+  login_cookie?: string | null;
   icon_svg?: string | null;
   readme?: string | null;
   changelog?: string | null;
@@ -294,6 +298,7 @@ export interface Capabilities {
   compress: boolean;
   external_engine: boolean;
   browser_cookies: boolean;
+  sign_in_window: boolean;
   reveal_in_folder: boolean;
   trash: boolean;
   folder_picker: boolean;

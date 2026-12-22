@@ -239,6 +239,19 @@ export const setPluginSettings = (id: string, values: Record<string, string | nu
   invoke<void>("set_plugin_settings", { id, values });
 /** Stops the download `id`, running or still waiting its turn. */
 export const cancelDownload = (id: string) => invoke("cancel_download", { id });
+/** Where a source's account stands; `waiting` for the user, or `checking` what they did. */
+export type AccountState = "signed_out" | "waiting" | "checking" | "signed_in";
+/** Sent as `account://update` whenever that changes. */
+export interface AccountUpdate {
+  id: string;
+  state: AccountState;
+  error?: string | null;
+}
+export const getAccount = (id: string) => invoke<AccountState>("plugin_account", { id });
+export const signIn = (id: string, title: string) => invoke<void>("plugin_sign_in", { id, title });
+export const cancelSignIn = (id: string) => invoke<void>("plugin_cancel_sign_in", { id });
+export const signOut = (id: string) => invoke<void>("plugin_sign_out", { id });
+
 /** Whether yt-dlp can read a browser's cookies, or why not. */
 export type BrowserCheck = "ok" | "locked" | "encrypted" | "missing" | "unknown";
 export const checkBrowserCookies = (browser: string) =>
