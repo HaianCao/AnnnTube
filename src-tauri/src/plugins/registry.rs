@@ -223,6 +223,14 @@ pub struct YtdlpOptions {
     /// lists nothing else, gets a search for its title instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub related_url_rule: Option<UrlRule>,
+    /// Turns a video's link into the page of its embedded player, for sites
+    /// that show the video's own page to signed-in users only. Used while the
+    /// user is not signed in, and when the video's own page fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed_url_rule: Option<UrlRule>,
+    /// The page that player says it is embedded in, for sites that check it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed_referer: Option<String>,
 }
 
 /// One `ytdlp.collection_search` page: `url_template` has `{query}`.
@@ -249,6 +257,17 @@ pub struct ThumbnailRule {
 pub struct UrlRule {
     pub pattern: String,
     pub replace: String,
+}
+
+impl UrlRule {
+    /// The link the rule makes of `url`, if it is about such links.
+    pub fn apply(&self, url: &str) -> Option<String> {
+        let pattern = compile_url_rule(&self.pattern)?;
+        let url = url.trim();
+        pattern
+            .is_match(url)
+            .then(|| pattern.replace(url, self.replace.as_str()).into_owned())
+    }
 }
 
 /// An extension's link pattern, with a cap on how much it may cost.
@@ -508,6 +527,27 @@ pub struct DynamicYtdlpAdapter {
     pub manifest: PluginManifest,
 }
 
+impl DynamicYtdlpAdapter {
+    /// The video's embedded player and how to ask for it, for a site that
+    /// shows the video's own page to signed-in users only.
+    fn embedded<'a>(
+        &self,
+        ctx: &PluginContext<'a>,
+        url: &str,
+    ) -> Option<(PluginContext<'a>, String)> {
+        let opts = self.manifest.ytdlp.as_ref()?;
+        let page = opts.embed_url_rule.as_ref()?.apply(url)?;
+        let mut ctx = ctx.clone();
+        ctx.cookies = super::Cookies::None;
+        ctx.referer = opts.embed_referer.clone();
+        Some((ctx, page))
+    }
+
+    fn format(&self) -> Option<&str> {
+        self.manifest.ytdlp.as_ref()?.format.as_deref()
+    }
+}
+
 impl SourcePlugin for DynamicYtdlpAdapter {
     fn info(&self) -> PluginInfo {
         manifest_info(&self.manifest)
@@ -569,14 +609,47 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         ctx: &super::PluginContext<'_>,
         url: &str,
     ) -> Result<super::RemoteStreamInfo, String> {
-        let format = self
-            .manifest
-            .ytdlp
-            .as_ref()
-            .and_then(|o| o.format.as_deref());
-        let mut info = super::default_ytdlp_resolve(ctx, &self.manifest.id, url, format)?;
+        let id = &self.manifest.id;
+        let own_page = || super::default_ytdlp_resolve(ctx, id, url, self.format());
+        let mut info = match self.embedded(ctx, url) {
+            None => own_page()?,
+            Some((embed_ctx, page)) => {
+                let embedded = || {
+                    let mut info =
+                        super::default_ytdlp_resolve(&embed_ctx, id, &page, self.format())?;
+                    info.webpage_url = url.to_string();
+                    Ok(info)
+                };
+                if ctx.cookies.any() {
+                    // The cookies may be of someone not signed in to this site.
+                    own_page().or_else(|e| embedded().map_err(|_: String| e))?
+                } else {
+                    embedded()?
+                }
+            }
+        };
         info.stream_headers = with_manifest_headers(&self.manifest, info.stream_headers);
         Ok(info)
+    }
+
+    fn download(
+        &self,
+        ctx: &PluginContext<'_>,
+        url: &str,
+        dest_dir: &Path,
+        title: Option<&str>,
+    ) -> Result<String, String> {
+        match self.embedded(ctx, url) {
+            // A failed download shows as failed, so what works is found first.
+            Some((embed_ctx, page))
+                if !ctx.cookies.any()
+                    || super::default_ytdlp_resolve(ctx, &self.manifest.id, url, self.format())
+                        .is_err() =>
+            {
+                super::default_ytdlp_download(&embed_ctx, &page, dest_dir, title)
+            }
+            _ => super::default_ytdlp_download(ctx, url, dest_dir, title),
+        }
     }
 
     fn collection(
@@ -653,12 +726,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         limit: u32,
     ) -> Result<Vec<RemoteVideoItem>, String> {
         let opts = self.manifest.ytdlp.clone().unwrap_or_default();
-        let page = opts.related_url_rule.as_ref().and_then(|r| {
-            let pattern = compile_url_rule(&r.pattern)?;
-            pattern
-                .is_match(url.trim())
-                .then(|| pattern.replace(url.trim(), r.replace.as_str()).into_owned())
-        });
+        let page = opts.related_url_rule.as_ref().and_then(|r| r.apply(url));
         if let Some(page) = page {
             let (items, _) = super::providers::ytdlp_list(
                 ctx,
@@ -992,6 +1060,19 @@ fn validate_id_template(field: &str, t: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
+/// Whether `url` is a plain https link to one of the source's domains.
+fn on_own_domains(m: &PluginManifest, url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        let host = u.host_str().unwrap_or("");
+        u.scheme() == "https"
+            && u.username().is_empty()
+            && u.password().is_none()
+            && m.domains
+                .iter()
+                .any(|d| host == d || host.ends_with(&format!(".{d}")))
+    })
+}
+
 fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
     let Some(o) = &m.ytdlp else {
         return Ok(());
@@ -1022,6 +1103,21 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
     if let Some(f) = &o.format {
         validate_format(f)?;
     }
+    if let Some(rule) = &o.embed_url_rule {
+        validate_url_rules(std::slice::from_ref(rule))
+            .map_err(|_| "Invalid ytdlp.embed_url_rule".to_string())?;
+        if !on_own_domains(m, &rule.replace.replace('$', "")) {
+            return Err("ytdlp.embed_url_rule must point to one of its domains".into());
+        }
+    }
+    if let Some(r) = &o.embed_referer {
+        if o.embed_url_rule.is_none() || !is_short_token(r, 200) || !on_own_domains(m, r) {
+            return Err(
+                "ytdlp.embed_referer must be an https page of its domains and needs an embed_url_rule"
+                    .into(),
+            );
+        }
+    }
     if let Some(n) = o.shorts_hashtag_tries {
         let uses_hashtag = o
             .shorts_url_template
@@ -1038,16 +1134,7 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
         let ok = if let Some(name) = feed.strip_prefix(':') {
             !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_alphanumeric())
         } else {
-            is_short_token(feed, 300)
-                && reqwest::Url::parse(feed).is_ok_and(|u| {
-                    let host = u.host_str().unwrap_or("");
-                    u.scheme() == "https"
-                        && u.username().is_empty()
-                        && u.password().is_none()
-                        && m.domains
-                            .iter()
-                            .any(|d| host == d || host.ends_with(&format!(".{d}")))
-                })
+            is_short_token(feed, 300) && on_own_domains(m, feed)
         };
         if !ok {
             return Err(
@@ -2046,6 +2133,38 @@ mod tests {
             .map(|b| format!("{b:02x}"))
             .collect();
         assert!(!signed(text.as_bytes(), &other));
+    }
+
+    #[test]
+    fn a_source_may_have_an_embedded_player() {
+        let m = source_manifest(serde_json::json!({
+            "embed_url_rule": {
+                "pattern": r"^https://www\.example\.com/(\d+)$",
+                "replace": "https://player.example.com/video/$1",
+            },
+            "embed_referer": "https://www.example.com/",
+        }));
+        assert!(registry::validate_manifest(&m).is_ok());
+        let rule = m.ytdlp.as_ref().unwrap().embed_url_rule.clone().unwrap();
+        assert_eq!(
+            rule.apply("https://www.example.com/42").as_deref(),
+            Some("https://player.example.com/video/42")
+        );
+        assert_eq!(rule.apply("https://www.example.com/user/42"), None);
+
+        for bad in [
+            serde_json::json!({ "embed_referer": "https://www.example.com/" }),
+            serde_json::json!({ "embed_url_rule": {
+                "pattern": "^(.+)$", "replace": "https://evil.com/$1" } }),
+            serde_json::json!({ "embed_url_rule": {
+                "pattern": "^(.+)$", "replace": "https://example.com/$1" },
+                "embed_referer": "https://evil.com/" }),
+        ] {
+            assert!(
+                registry::validate_manifest(&source_manifest(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

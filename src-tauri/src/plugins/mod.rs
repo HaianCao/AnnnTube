@@ -463,12 +463,15 @@ pub struct RemoteStreamInfo {
     pub stream_session: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct PluginContext<'a> {
     pub app: &'a AppHandle,
     pub ytdlp_bin: PathBuf,
     pub cookies: Cookies,
     /// Extra yt-dlp options for this attempt (see `ResolvePolicy`).
     pub extra_args: Vec<String>,
+    /// The page the link is asked from, for sites that check it.
+    pub referer: Option<String>,
     /// What a search or recommendation is for.
     pub want: WantKind,
     /// The user's language and region, for sources that tailor results to
@@ -484,6 +487,7 @@ impl<'a> PluginContext<'a> {
             ytdlp_bin,
             cookies,
             extra_args: Vec::new(),
+            referer: None,
             want: WantKind::Any,
             locale: current_locale(),
         }

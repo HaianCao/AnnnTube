@@ -40,6 +40,9 @@ pub fn apply_extra_args(cmd: &mut std::process::Command, ctx: &PluginContext<'_>
             cmd.arg(arg);
         }
     }
+    if let Some(referer) = &ctx.referer {
+        cmd.args(["--referer", referer]);
+    }
 }
 
 pub(super) fn extract_stream_urls(v: &serde_json::Value) -> Option<(String, Option<String>)> {
