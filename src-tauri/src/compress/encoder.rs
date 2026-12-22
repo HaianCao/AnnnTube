@@ -166,13 +166,38 @@ pub(super) fn target_bitrate_kbps(preset: &str, width: u32, height: u32) -> u32 
     (base * scale).clamp(150.0, 4000.0) as u32
 }
 
-/// Audio codecs an MP4 container can hold as-is; anything else is re-encoded to AAC.
-pub(super) fn audio_args(codec: Option<&str>) -> Vec<&'static str> {
-    match codec {
-        None => vec!["-an"],
-        Some("aac" | "mp3" | "opus" | "ac3" | "eac3" | "flac" | "alac") => vec!["-c:a", "copy"],
-        Some(_) => vec!["-c:a", "aac", "-b:a", "160k"],
+/// Takes every audio track of the source, given their codecs: those an MP4 can
+/// hold as they are, the others re-encoded to AAC. One ffmpeg does not know
+/// (an empty name) cannot be read, so it is left out.
+pub(super) fn audio_args(tracks: &[String]) -> Vec<String> {
+    let mut args = Vec::new();
+    let known = tracks.iter().enumerate().filter(|(_, c)| !c.is_empty());
+    for (n, (track, codec)) in known.enumerate() {
+        args.extend(["-map".into(), format!("0:a:{track}"), format!("-c:a:{n}")]);
+        match codec.as_str() {
+            "aac" | "mp3" | "opus" | "ac3" | "eac3" | "flac" | "alac" => args.push("copy".into()),
+            _ => args.extend(["aac".into(), format!("-b:a:{n}"), "160k".into()]),
+        }
     }
+    args
+}
+
+/// Which subtitle tracks, by number, an MP4 can hold: the ones made of text.
+/// The others (`false` in the pair) are pictures, as on DVD and Blu-ray.
+pub(super) fn text_subtitles(tracks: &[String]) -> (Vec<usize>, bool) {
+    let text: Vec<usize> = tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            matches!(
+                c.as_str(),
+                "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text"
+            )
+        })
+        .map(|(n, _)| n)
+        .collect();
+    let all = text.len() == tracks.len();
+    (text, all)
 }
 
 #[cfg(test)]
@@ -192,17 +217,33 @@ mod tests {
 
     #[test]
     fn audio_is_copied_only_when_mp4_can_hold_it() {
-        assert_eq!(audio_args(Some("aac")), vec!["-c:a", "copy"]);
-        assert_eq!(audio_args(Some("opus")), vec!["-c:a", "copy"]);
+        let args = |codecs: &[&str]| {
+            let tracks: Vec<String> = codecs.iter().map(|c| c.to_string()).collect();
+            audio_args(&tracks).join(" ")
+        };
+        assert_eq!(args(&["aac"]), "-map 0:a:0 -c:a:0 copy");
+        assert_eq!(args(&["vorbis"]), "-map 0:a:0 -c:a:0 aac -b:a:0 160k");
         assert_eq!(
-            audio_args(Some("vorbis")),
-            vec!["-c:a", "aac", "-b:a", "160k"]
+            args(&["opus", "", "pcm_s16le"]),
+            "-map 0:a:0 -c:a:0 copy -map 0:a:2 -c:a:1 aac -b:a:1 160k",
+            "every track that can be read"
         );
+        assert_eq!(args(&[]), "");
+    }
+
+    #[test]
+    fn only_text_subtitles_fit_in_an_mp4() {
+        let subs = |codecs: &[&str]| {
+            let tracks: Vec<String> = codecs.iter().map(|c| c.to_string()).collect();
+            text_subtitles(&tracks)
+        };
+        assert_eq!(subs(&[]), (vec![], true));
+        assert_eq!(subs(&["ass", "subrip"]), (vec![0, 1], true));
         assert_eq!(
-            audio_args(Some("pcm_s16le")),
-            vec!["-c:a", "aac", "-b:a", "160k"]
+            subs(&["hdmv_pgs_subtitle", "subrip"]),
+            (vec![1], false),
+            "pictures stay behind"
         );
-        assert_eq!(audio_args(None), vec!["-an"]);
     }
 
     #[test]

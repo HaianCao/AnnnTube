@@ -30,6 +30,12 @@ pub struct MediaInfo {
     pub height: Option<u32>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
+    /// The codec of every audio and subtitle track, in order; empty when
+    /// unknown. Only a fresh probe has them: the library does not keep them.
+    #[serde(skip)]
+    pub audio_tracks: Vec<String>,
+    #[serde(skip)]
+    pub subtitle_tracks: Vec<String>,
 }
 
 /// Reads technical metadata from a media file.
@@ -78,7 +84,11 @@ pub fn parse_ffprobe_json(raw: &str) -> MediaInfo {
                 info.width = px("width");
                 info.height = px("height");
             }
-            Some("audio") if info.audio_codec.is_none() => info.audio_codec = codec,
+            Some("audio") => {
+                info.audio_tracks.push(codec.clone().unwrap_or_default());
+                info.audio_codec = info.audio_codec.or(codec);
+            }
+            Some("subtitle") => info.subtitle_tracks.push(codec.unwrap_or_default()),
             _ => {}
         }
     }
@@ -443,13 +453,17 @@ mod tests {
         let raw = r#"{"streams":[
             {"codec_name":"mjpeg","codec_type":"video","width":600,"height":600,"disposition":{"attached_pic":1}},
             {"codec_name":"h264","codec_type":"video","width":720,"height":1280,"disposition":{"attached_pic":0}},
-            {"codec_name":"aac","codec_type":"audio","disposition":{"attached_pic":0}}],
+            {"codec_name":"aac","codec_type":"audio","disposition":{"attached_pic":0}},
+            {"codec_name":"ass","codec_type":"subtitle"},
+            {"codec_type":"audio"}],
             "format":{"duration":"59.861000"}}"#;
         let i = parse_ffprobe_json(raw);
         assert!((i.duration - 59.861).abs() < 1e-6);
         assert_eq!((i.width, i.height), (Some(720), Some(1280)));
         assert_eq!(i.video_codec.as_deref(), Some("h264"));
         assert_eq!(i.audio_codec.as_deref(), Some("aac"));
+        assert_eq!(i.audio_tracks, ["aac", ""]);
+        assert_eq!(i.subtitle_tracks, ["ass"]);
 
         let audio = parse_ffprobe_json(
             r#"{"streams":[{"codec_name":"mp3","codec_type":"audio"}],"format":{"duration":"N/A"}}"#,

@@ -2,8 +2,8 @@
 //!
 //! One job runs at a time. The video is encoded in parts of a few minutes, kept
 //! in a hidden folder next to it, so a stopped job carries on where it was. Only
-//! once the parts are joined into a file as long as the original does the
-//! original go to the trash.
+//! once the parts are joined into a smaller file as long as the original does
+//! the original go to the trash.
 
 mod encoder;
 mod process;
@@ -11,14 +11,16 @@ mod process;
 use crate::db::DbState;
 use crate::platform;
 use crate::utils::{ffmpeg_path, is_audio_only_path, now_ms, silent_cmd};
-use encoder::{audio_args, detect_av1_encoder, encoder_args, target_bitrate_kbps, video_filter};
+use encoder::{
+    audio_args, detect_av1_encoder, encoder_args, target_bitrate_kbps, text_subtitles, video_filter,
+};
 use process::{
     is_our_ffmpeg, kill_pid, parse_time_to_secs, pump_progress, suspend_proc, PumpOutcome,
 };
 use rusqlite::params;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -29,6 +31,9 @@ const COMPRESSED_SUFFIX: &str = ".annntube.mp4";
 const WORK_DIR: &str = ".annntube-work";
 /// File in a job's folder saying which video and settings its parts are for.
 const MARKER: &str = "job.txt";
+
+/// Changed whenever parts are made in a way that does not join with older ones.
+const PART_FORMAT: u32 = 2;
 
 /// Length of one part.
 const SEG_SECS: f64 = 300.0;
@@ -251,7 +256,7 @@ fn marker_of(src: &Path, preset: &str) -> std::io::Result<String> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    Ok(format!("{} {modified} {preset}", meta.len()))
+    Ok(format!("{PART_FORMAT} {} {modified} {preset}", meta.len()))
 }
 
 /// Opens the job's folder, emptying it first unless its parts match `marker`.
@@ -302,7 +307,26 @@ struct EncodePlan<'a> {
     src_str: &'a str,
     duration: f64,
     bitrate_kbps: u32,
-    audio: Vec<&'static str>,
+    audio: Vec<String>,
+}
+
+/// Starts ffmpeg for the running job, once it is not paused. Done while
+/// holding the job, so that a pause, a cancel or the app closing either comes
+/// before and keeps it from starting, or finds its process.
+fn start_when_allowed(cmd: &mut Command) -> Result<Child, JobEnd> {
+    loop {
+        wait_while_paused();
+        let mut current = active();
+        let Some(job) = current.as_mut().filter(|a| a.stop.is_none()) else {
+            return Err(JobEnd::Stopped);
+        };
+        if job.paused {
+            continue;
+        }
+        let child = cmd.spawn().map_err(|e| err!("ffmpeg.start", e = e))?;
+        job.pid = Some(child.id());
+        return Ok(child);
+    }
 }
 
 fn encode_segment(
@@ -317,6 +341,7 @@ fn encode_segment(
     cmd.args([
         "-y",
         "-hide_banner",
+        "-nostdin",
         "-loglevel",
         "error",
         "-nostats",
@@ -325,7 +350,10 @@ fn encode_segment(
         "-i",
     ])
     .arg(plan.src)
-    .args(["-t", &format!("{SEG_SECS:.3}")]);
+    // "V" is a video track that is not a cover picture. Chapters and
+    // subtitles are taken from the original when the parts are joined.
+    .args(["-t", &format!("{SEG_SECS:.3}"), "-map", "0:V:0"])
+    .args(["-map_chapters", "-1"]);
     if let Some(vf) = video_filter(enc) {
         cmd.args(["-vf", vf]);
     }
@@ -336,10 +364,7 @@ fn encode_segment(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd.spawn().map_err(|e| err!("ffmpeg.start", e = e))?;
-    if let Some(a) = active().as_mut() {
-        a.pid = Some(child.id());
-    }
+    let mut child = start_when_allowed(&mut cmd)?;
     set_job_pid(app, plan.src_str, Some(child.id()));
     let err_buf: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let err_reader = child.stderr.take().map(|err| {
@@ -407,8 +432,15 @@ fn encode_segment(
     Ok(())
 }
 
-/// Joins the parts of a job into one file in its folder.
-fn join_segments(work_dir: &Path, n_segs: u32, dur: f64) -> Result<PathBuf, JobEnd> {
+/// Joins the parts of a job into one file in its folder, with the subtitle
+/// tracks `subtitles` (by number), the chapters and the title of `src`.
+fn join_segments(
+    src: &Path,
+    subtitles: &[usize],
+    work_dir: &Path,
+    n_segs: u32,
+    dur: f64,
+) -> Result<PathBuf, JobEnd> {
     let list_path = work_dir.join("list.txt");
     let list: String = (0..n_segs)
         .map(|i| format!("file 'seg-{i:04}.mp4'\n"))
@@ -419,6 +451,7 @@ fn join_segments(work_dir: &Path, n_segs: u32, dur: f64) -> Result<PathBuf, JobE
         .args([
             "-y",
             "-hide_banner",
+            "-nostdin",
             "-loglevel",
             "error",
             "-f",
@@ -428,7 +461,16 @@ fn join_segments(work_dir: &Path, n_segs: u32, dur: f64) -> Result<PathBuf, JobE
             "-i",
         ])
         .arg(&list_path)
-        .args(["-c", "copy", "-movflags", "+faststart"])
+        .arg("-i")
+        .arg(src)
+        .args(["-map", "0:v", "-map", "0:a?"])
+        .args(
+            subtitles
+                .iter()
+                .flat_map(|n| ["-map".into(), format!("1:s:{n}")]),
+        )
+        .args(["-map_metadata", "1", "-map_chapters", "1"])
+        .args(["-c", "copy", "-c:s", "mov_text", "-movflags", "+faststart"])
         .arg(&joined)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -464,8 +506,22 @@ fn save_output(joined: &Path, out: &Path) -> Result<(), JobEnd> {
     Ok(())
 }
 
-/// Encodes `src` next to itself and returns the path of the copy.
-fn compress_file(app: &AppHandle, src: &Path, preset: &str) -> Result<PathBuf, JobEnd> {
+/// Whether `bytes` lasting `duration` seconds already take no more than a
+/// video of `bitrate_kbps` would.
+fn is_small_already(bytes: u64, duration: f64, bitrate_kbps: u32) -> bool {
+    bytes as f64 * 8.0 / 1000.0 / duration <= f64::from(bitrate_kbps)
+}
+
+/// A finished compressed copy.
+struct Compressed {
+    path: PathBuf,
+    /// It holds everything the original does. Not so when that has subtitles
+    /// made of pictures, which an MP4 cannot hold.
+    whole: bool,
+}
+
+/// Encodes `src` next to itself.
+fn compress_file(app: &AppHandle, src: &Path, preset: &str) -> Result<Compressed, JobEnd> {
     let src_str = src.to_string_lossy();
     let info = platform::get().probe.info(src);
     if info.duration <= 0.0 {
@@ -477,8 +533,13 @@ fn compress_file(app: &AppHandle, src: &Path, preset: &str) -> Result<PathBuf, J
         src_str: &src_str,
         duration: info.duration,
         bitrate_kbps: target_bitrate_kbps(preset, w, h),
-        audio: audio_args(info.audio_codec.as_deref()),
+        audio: audio_args(&info.audio_tracks),
     };
+    let src_bytes = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    if is_small_already(src_bytes, plan.duration, plan.bitrate_kbps) {
+        return Err(err!("compress.noGain").into());
+    }
+    let (subtitles, whole) = text_subtitles(&info.subtitle_tracks);
     let work_dir = work_dir_of(src);
     marker_of(src, preset)
         .and_then(|marker| prepare_work_dir(&work_dir, &marker))
@@ -502,14 +563,19 @@ fn compress_file(app: &AppHandle, src: &Path, preset: &str) -> Result<PathBuf, J
 
     wait_while_paused();
     set_job(app, &src_str, "running", 99.0, None);
-    let joined = join_segments(&work_dir, n_segs, plan.duration)?;
+    let joined = join_segments(src, &subtitles, &work_dir, n_segs, plan.duration)?;
     if stop_request().is_some() {
         return Err(JobEnd::Stopped);
+    }
+    // Replacing the original by a file as big would only cost quality.
+    if std::fs::metadata(&joined).is_ok_and(|m| m.len() >= src_bytes) {
+        remove_work_dir(&work_dir);
+        return Err(err!("compress.noGain").into());
     }
     let out = output_path(src);
     save_output(&joined, &out)?;
     remove_work_dir(&work_dir);
-    Ok(out)
+    Ok(Compressed { path: out, whole })
 }
 
 /// Moves what the app remembers about the original (place reached, details,
@@ -532,8 +598,8 @@ fn run_compress(app: &AppHandle, src: &Path, preset: &str) {
     let guard = ActiveGuard;
     let src_str = src.to_string_lossy().to_string();
     set_job(app, &src_str, "running", 0.0, None);
-    let out = match compress_file(app, src, preset) {
-        Ok(out) => out.to_string_lossy().to_string(),
+    let (out, whole) = match compress_file(app, src, preset) {
+        Ok(c) => (c.path.to_string_lossy().to_string(), c.whole),
         Err(JobEnd::Stopped) if stop_request() == Some(Stop::Discard) => {
             // While it still holds the slot, so no new job of this file can
             // have its parts removed.
@@ -552,7 +618,7 @@ fn run_compress(app: &AppHandle, src: &Path, preset: &str) {
             return;
         }
     };
-    let trashed = platform::get().storage.move_to_trash(src);
+    let trashed = whole && platform::get().storage.move_to_trash(src);
     move_records(app, &src_str, &out);
     // The uninstaller offers to delete the files the app added. The copy of a
     // video that was the user's own is still the user's own.
@@ -562,9 +628,13 @@ fn run_compress(app: &AppHandle, src: &Path, preset: &str) {
             crate::db::remove_managed_file(app, &src_str);
         }
     }
-    // When only the clean-up of the original failed (often because it is open
+    // When the original stays (for what only it holds, or because it is open
     // in the player), say so instead of silently keeping both.
-    let note = (!trashed).then(|| err!("compress.trashOriginal"));
+    let note = if !whole {
+        Some(err!("compress.keptOriginal"))
+    } else {
+        (!trashed).then(|| err!("compress.trashOriginal"))
+    };
     drop(guard);
     set_job(app, &src_str, "done", 100.0, note.as_deref());
 }
@@ -745,6 +815,66 @@ mod tests {
         // Long videos get a little more room: 2 h may be 14.4 s off.
         assert!(lasts_as_long(7190.0, 7200.0));
         assert!(!lasts_as_long(7180.0, 7200.0));
+    }
+
+    #[test]
+    fn a_video_already_at_the_target_is_not_compressed() {
+        // 10 minutes at 400 kbps are 30 MB.
+        assert!(is_small_already(29_000_000, 600.0, 400));
+        assert!(!is_small_already(31_000_000, 600.0, 400));
+    }
+
+    #[test]
+    fn joining_keeps_every_track_the_chapters_and_the_title() {
+        if !crate::utils::check_ffmpeg_available() {
+            eprintln!("ffmpeg not found; skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("annn-tracks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ffmpeg = |args: &str| {
+            let ok = silent_cmd(ffmpeg_path())
+                .current_dir(&dir)
+                .args(["-y", "-v", "error"])
+                .args(args.split(' '))
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "ffmpeg {args}");
+        };
+        let srt = "1\n00:00:01,000 --> 00:00:03,000\nXin chào\n";
+        std::fs::write(dir.join("s.srt"), srt).unwrap();
+        let meta = ";FFMETADATA1\ntitle=Phim\n[CHAPTER]\nTIMEBASE=1/1\nSTART=0\nEND=4\n";
+        std::fs::write(dir.join("m.txt"), meta).unwrap();
+        ffmpeg(
+            "-f lavfi -i testsrc2=s=128x128:d=4 -f lavfi -i sine=440:d=4 -f lavfi -i sine=880:d=4 \
+             -i s.srt -i m.txt -map 0 -map 1 -map 2 -map 3 -map_metadata 4 -map_chapters 4 \
+             -c:v mpeg4 -c:a:0 aac -c:a:1 flac -c:s ass src.mkv",
+        );
+        let src = dir.join("src.mkv");
+        let info = platform::get().probe.info(&src);
+        for (i, start) in [0, 2].iter().enumerate() {
+            let audio = audio_args(&info.audio_tracks).join(" ");
+            ffmpeg(&format!(
+                "-ss {start} -i src.mkv -t 2 -map 0:V:0 -map_chapters -1 -c:v mpeg4 {audio} seg-{i:04}.mp4"
+            ));
+        }
+        let (subs, whole) = text_subtitles(&info.subtitle_tracks);
+        assert!(whole);
+        let Ok(joined) = join_segments(&src, &subs, &dir, 2, 4.0) else {
+            panic!("could not join the parts");
+        };
+        let got = platform::get().probe.info(&joined);
+        assert_eq!(got.audio_tracks, ["aac", "flac"]);
+        assert_eq!(got.subtitle_tracks, ["mov_text"]);
+        let details = silent_cmd(ffmpeg_path())
+            .args(["-hide_banner", "-i"])
+            .arg(&joined)
+            .output()
+            .unwrap();
+        let details = String::from_utf8_lossy(&details.stderr).into_owned();
+        assert!(details.contains("Chapter #0:0"), "{details}");
+        assert!(details.contains(": Phim"), "{details}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
