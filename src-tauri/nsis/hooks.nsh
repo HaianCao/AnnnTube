@@ -34,8 +34,16 @@ Var AnnTubePromptMsg
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  ; Never prompt or delete user videos during silent uninstalls or app updates
+  ; Never prompt or delete user videos during silent uninstalls or app updates.
+  ; An installer that replaces an older version runs this uninstaller in place
+  ; (`_?=`), from the install folder; a user's own uninstall runs a copy of it
+  ; in the temporary folder.
   IfSilent annn_keep_managed
+  ${If} $PassiveMode = 1
+  ${OrIf} $UpdateMode = 1
+  ${OrIf} $EXEDIR == $INSTDIR
+    Goto annn_keep_managed
+  ${EndIf}
 
   ${If} $AnnTubeHasManagedList == "1"
     ; LCID 1066 (0x042A) = Vietnamese

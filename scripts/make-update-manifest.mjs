@@ -86,6 +86,9 @@ if (!url || !url.startsWith("https://")) {
 const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : {};
 const notesFile = opt("--notes");
 const notes = notesFile ? JSON.parse(readFileSync(notesFile, "utf8")) : (previous.notes ?? {});
+if (!notesFile && previous.version && previous.version !== version) {
+  console.warn(`Warning: no --notes, so ${version} carries the notes of ${previous.version}.`);
+}
 
 const manifest = {
   version,

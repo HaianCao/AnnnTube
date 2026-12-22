@@ -17,6 +17,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync } from "node:cry
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const DEFAULT_KEY = join(homedir(), ".annntube", "update-signing-key.pem");
 
@@ -35,7 +36,7 @@ export function loadKey(file = DEFAULT_KEY) {
   return key;
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, "/").replace(/^\//, "")}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const i = args.indexOf("--key");
   const file = i >= 0 ? args[i + 1] : DEFAULT_KEY;

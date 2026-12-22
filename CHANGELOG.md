@@ -17,7 +17,9 @@ What users notice in each version. Versions follow
 ### Changed
 
 - Clearing the history and uninstalling an extension ask first.
-- A search that finds nothing says so.
+- A search or filter that finds nothing says so, and a filter can be cleared from there.
+- Continue Watching shows what was watched last first.
+- Uninstalling a theme or language extension goes back to the look or language used before it.
 
 ### Fixed
 
@@ -27,7 +29,13 @@ What users notice in each version. Versions follow
 - Shortcuts with Ctrl, Alt or Cmd no longer trigger the player.
 - A cancelled download stays cancelled while its source is still being asked.
 - Some descriptions could freeze the page, and some dates could close the app.
-- A compressed video keeps its subtitles.
+- A compressed video keeps its subtitles, chapters and every audio track, and a video that would not get smaller is left as it is.
+- An online video whose link expires goes on from the same place.
+- A damaged video file says so instead of showing nothing.
+- A subtitle that is replaced goes to the trash, and a subtitle turned off stays off.
+- A search or another page closes what is playing instead of opening behind it.
+- The window's buttons stay in reach at the smallest window size.
+- Updating never offers to delete your videos.
 - Sources whose streams need cookies or are encrypted, such as Niconico, play.
 
 ## 0.2.0 (beta) - 2026-12-20
