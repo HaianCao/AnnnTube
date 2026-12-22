@@ -48,6 +48,7 @@ pub fn run() {
             }
             app.manage(db::DbState(Mutex::new(conn)));
             plugins::clear_cookie_files(app.handle());
+            plugins::prepare_engine_temp(app.handle());
             compress::reconcile_jobs(app.handle());
             Ok(())
         })

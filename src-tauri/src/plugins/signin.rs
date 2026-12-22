@@ -414,7 +414,7 @@ pub async fn plugin_check_browser(app: AppHandle, browser: String) -> Result<Str
     }
     let bin = ytdlp_path(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut cmd = silent_cmd(&bin);
+        let (mut cmd, _temp) = engine_cmd(&bin);
         cmd.args(["--cookies-from-browser", &b])
             .args(["--socket-timeout", "3", "--retries", "0"])
             .args(["--extractor-retries", "0", "--simulate"])

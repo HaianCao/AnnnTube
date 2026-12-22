@@ -19,7 +19,8 @@ pub(super) fn ytdlp_supports(ytdlp: &Path, option: &str) -> bool {
     {
         return help.contains(option);
     }
-    let help = silent_cmd(ytdlp)
+    let (mut cmd, _temp) = engine_cmd(ytdlp);
+    let help = cmd
         .arg("--help")
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -151,7 +152,7 @@ pub fn default_ytdlp_resolve(
     format: Option<&str>,
 ) -> Result<RemoteStreamInfo, String> {
     let run = || {
-        let mut cmd = silent_cmd(&ctx.ytdlp_bin);
+        let (mut cmd, _temp) = engine_cmd(&ctx.ytdlp_bin);
         cmd.args([
             "-f",
             format.unwrap_or(STREAM_FORMAT),

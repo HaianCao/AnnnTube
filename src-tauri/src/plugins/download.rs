@@ -285,7 +285,7 @@ fn run_ytdlp(
     let emit =
         |status: &str, progress: f64, extra: serde_json::Value| job.emit(status, progress, extra);
 
-    let mut cmd = silent_cmd(&ctx.ytdlp_bin);
+    let (mut cmd, _temp) = engine_cmd(&ctx.ytdlp_bin);
     cmd.args([
         "-f",
         "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",

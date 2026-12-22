@@ -1,9 +1,10 @@
+use super::engine_cmd;
 use super::registry::{fill_id_template, YtdlpOptions};
 use super::{
     classify_media_kind, details, PluginCapabilities, PluginContext, PluginInfo, RemoteVideoItem,
     ShortMarkers, SourcePlugin,
 };
-use crate::utils::{run_output_with_timeout, silent_cmd};
+use crate::utils::run_output_with_timeout;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -150,7 +151,7 @@ pub fn ytdlp_list_all(
     let start = offset.saturating_add(1);
     let end = offset.saturating_add(limit);
     let run = |locale_args: Option<&str>| {
-        let mut cmd = silent_cmd(&ctx.ytdlp_bin);
+        let (mut cmd, _temp) = engine_cmd(&ctx.ytdlp_bin);
         cmd.args([
             "--dump-json",
             "--flat-playlist",

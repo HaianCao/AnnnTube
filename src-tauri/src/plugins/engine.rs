@@ -43,7 +43,8 @@ pub fn ytdlp_path(app: &AppHandle) -> PathBuf {
 #[tauri::command(async)]
 pub fn plugin_engine_status(app: AppHandle) -> EngineStatus {
     let bin = ytdlp_path(&app);
-    let out = silent_cmd(&bin)
+    let (mut cmd, _temp) = engine_cmd(&bin);
+    let out = cmd
         .arg("--version")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -166,7 +167,8 @@ pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String>
         let mut progress = crate::utils::ProgressEmitter::new(&app, "engine-update");
         progress.update(0, None);
         let bin = ytdlp_path(&app);
-        let result = silent_cmd(&bin)
+        let (mut cmd, _temp) = engine_cmd(&bin);
+        let result = cmd
             .arg("-U")
             .stdout(Stdio::null())
             .stderr(Stdio::null())

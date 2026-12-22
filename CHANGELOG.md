@@ -27,6 +27,7 @@ What users notice in each version. Versions follow
 
 ### Fixed
 
+- Searches that were stopped no longer leave files behind in the system's temporary folder.
 - Compressing never overwrites a file, keeps the original unless the copy lasts as long, and resumes after a crash; cancelling one video leaves the others alone.
 - The place reached in a video is saved under that video when switching to another.
 - A Short no longer starts over when more are loaded behind it.
