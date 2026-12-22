@@ -1,6 +1,6 @@
 //! Running, watching, pausing and killing the ffmpeg processes of a job.
 
-use crate::utils::silent_cmd;
+use crate::utils::{ffmpeg_path, silent_cmd};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -110,35 +110,33 @@ pub(super) fn kill_pid(pid: u32) {
         .status();
 }
 
-pub(super) fn is_ffmpeg_pid_alive(pid: u32) -> bool {
+/// Whether `pid` still is the ffmpeg this app ships. A process id left in the
+/// database by a crash may by now belong to another program, or to an ffmpeg
+/// the user runs themselves; neither may be touched.
+pub(super) fn is_our_ffmpeg(pid: u32) -> bool {
+    let ours = ffmpeg_path();
     #[cfg(windows)]
-    {
-        let Ok(out) = silent_cmd("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!("(Get-Process -Id {pid} -ErrorAction SilentlyContinue).ProcessName"),
-            ])
-            .output()
-        else {
-            return false;
-        };
-        String::from_utf8_lossy(&out.stdout).trim().to_lowercase() == "ffmpeg"
-    }
+    let out = silent_cmd("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("(Get-Process -Id {pid} -ErrorAction SilentlyContinue).Path"),
+        ])
+        .output();
     #[cfg(unix)]
-    {
-        let Ok(out) = silent_cmd("ps")
-            .args(["-p", &pid.to_string(), "-o", "comm="])
-            .output()
-        else {
-            return false;
-        };
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .to_lowercase()
-            .contains("ffmpeg")
-    }
+    let out = silent_cmd("ps")
+        .args(["-p", &pid.to_string(), "-o", "args="])
+        .output();
+    let Ok(out) = out else { return false };
+    is_command_of(&String::from_utf8_lossy(&out.stdout), &ours)
+}
+
+/// Whether the program path or command line `running` starts `program`.
+fn is_command_of(running: &str, program: &std::path::Path) -> bool {
+    let running = running.trim().to_lowercase();
+    let program = program.to_string_lossy().to_lowercase();
+    program.contains(['/', '\\']) && running.starts_with(&program)
 }
 
 #[cfg(test)]
@@ -201,5 +199,16 @@ mod tests {
         let _ = child.wait();
         assert!(matches!(out, PumpOutcome::Finished));
         assert_eq!(seen, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    #[test]
+    fn only_the_shipped_ffmpeg_counts_as_ours() {
+        let ours = std::path::Path::new("C:/App/ffmpeg.exe");
+        assert!(is_command_of("c:/app/ffmpeg.exe\r\n", ours));
+        assert!(is_command_of("C:/App/ffmpeg.exe -y -i a.mkv", ours));
+        assert!(!is_command_of("C:/Other/ffmpeg.exe", ours));
+        assert!(!is_command_of("", ours));
+        // Not knowing the full path, no process can be told apart.
+        assert!(!is_command_of("ffmpeg", std::path::Path::new("ffmpeg")));
     }
 }

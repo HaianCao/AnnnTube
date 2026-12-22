@@ -1,30 +1,36 @@
+//! Re-encoding library videos to AV1 to save disk space.
+//!
+//! One job runs at a time. The video is encoded in parts of a few minutes, kept
+//! in a hidden folder next to it, so a stopped job carries on where it was. Only
+//! once the parts are joined into a file as long as the original does the
+//! original go to the trash.
+
 mod encoder;
 mod process;
 
 use crate::db::DbState;
 use crate::platform;
 use crate::utils::{ffmpeg_path, is_audio_only_path, now_ms, silent_cmd};
+use encoder::{audio_args, detect_av1_encoder, encoder_args, target_bitrate_kbps, video_filter};
+use process::{
+    is_our_ffmpeg, kill_pid, parse_time_to_secs, pump_progress, suspend_proc, PumpOutcome,
+};
 use rusqlite::params;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use encoder::{audio_args, detect_av1_encoder, encoder_args, target_bitrate_kbps, video_filter};
-use process::{
-    is_ffmpeg_pid_alive, kill_pid, parse_time_to_secs, pump_progress, suspend_proc, PumpOutcome,
-};
+/// How a compressed file is named after its original.
+const COMPRESSED_SUFFIX: &str = ".annntube.mp4";
+/// Folder, next to the video, holding the parts of unfinished jobs.
+const WORK_DIR: &str = ".annntube-work";
+/// File in a job's folder saying which video and settings its parts are for.
+const MARKER: &str = "job.txt";
 
-static COMPRESS_CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
-static COMPRESS_RUNNING: AtomicBool = AtomicBool::new(false);
-static COMPRESS_CANCELLED: AtomicBool = AtomicBool::new(false);
-static COMPRESS_PAUSED: AtomicBool = AtomicBool::new(false);
-static COMPRESS_PID: Mutex<Option<u32>> = Mutex::new(None);
-static COMPRESS_WIPED: AtomicBool = AtomicBool::new(false);
-
+/// Length of one part.
 const SEG_SECS: f64 = 300.0;
 /// A tail shorter than this is not worth its own segment (and an encoder fed an
 /// empty input can hang instead of exiting).
@@ -61,14 +67,66 @@ pub fn segment_count(dur: f64) -> u32 {
     (n as u32).max(1)
 }
 
-pub fn is_compress_running() -> bool {
-    COMPRESS_RUNNING.load(Ordering::SeqCst)
+/// Why the running job was told to stop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// The app is closing: keep the finished parts for later.
+    Keep,
+    /// The user cancelled: remove the parts and the job.
+    Discard,
 }
 
-struct CompressRunningGuard;
-impl Drop for CompressRunningGuard {
+/// The job being worked on.
+struct Active {
+    path: String,
+    /// The ffmpeg running for it, if any (none between two parts).
+    pid: Option<u32>,
+    paused: bool,
+    stop: Option<Stop>,
+}
+
+static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+
+fn active() -> MutexGuard<'static, Option<Active>> {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Clears the running job however its thread ends.
+struct ActiveGuard;
+impl Drop for ActiveGuard {
     fn drop(&mut self) {
-        COMPRESS_RUNNING.store(false, Ordering::SeqCst);
+        *active() = None;
+    }
+}
+
+pub fn is_compress_running() -> bool {
+    active().is_some()
+}
+
+fn stop_request() -> Option<Stop> {
+    active().as_ref().and_then(|a| a.stop)
+}
+
+fn is_paused() -> bool {
+    active().as_ref().is_some_and(|a| a.paused)
+}
+
+/// Waits while the job is paused; returns early when it is told to stop.
+fn wait_while_paused() {
+    while is_paused() && stop_request().is_none() {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Why a job did not finish.
+enum JobEnd {
+    Stopped,
+    Failed(String),
+}
+
+impl From<String> for JobEnd {
+    fn from(e: String) -> Self {
+        JobEnd::Failed(e)
     }
 }
 
@@ -176,18 +234,85 @@ fn err_tail(buf: &Arc<Mutex<Vec<String>>>) -> String {
         .unwrap_or_default()
 }
 
+/// The folder holding the parts of a job. Named by a hash of the path, so two
+/// videos never share one however alike their titles are.
+fn work_dir_of(src: &Path) -> PathBuf {
+    let key = crate::plugins::js::sha256_hex(src.to_string_lossy().as_bytes());
+    src.with_file_name(WORK_DIR).join(&key[..16])
+}
+
+/// Describes what the parts of a job are made from. Parts made from another
+/// version of the file or with other settings must not be joined with new ones.
+fn marker_of(src: &Path, preset: &str) -> std::io::Result<String> {
+    let meta = std::fs::metadata(src)?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    Ok(format!("{} {modified} {preset}", meta.len()))
+}
+
+/// Opens the job's folder, emptying it first unless its parts match `marker`.
+fn prepare_work_dir(dir: &Path, marker: &str) -> std::io::Result<()> {
+    let marker_file = dir.join(MARKER);
+    if dir.exists() && std::fs::read_to_string(&marker_file).ok().as_deref() != Some(marker) {
+        std::fs::remove_dir_all(dir)?;
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(marker_file, marker)
+}
+
+fn remove_work_dir(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir);
+    // The parent goes too once no other job uses it (fails while not empty).
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
+/// Where the compressed copy of `src` goes: a name no file has yet, so
+/// `a.mkv` and `a.mp4` in one folder do not overwrite each other's copy.
+fn output_path(src: &Path) -> PathBuf {
+    let stem = src
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "video".to_string());
+    let first = src.with_file_name(format!("{stem}{COMPRESSED_SUFFIX}"));
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|n| src.with_file_name(format!("{stem} ({n}){COMPRESSED_SUFFIX}")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
+}
+
+/// Whether the part `seg` left by an earlier run holds all its `expected` seconds.
+fn part_is_complete(seg: &Path, expected: f64) -> bool {
+    let big_enough = std::fs::metadata(seg).is_ok_and(|m| m.len() > 10 * 1024);
+    let min = (expected - duration_tolerance(expected)).max(expected * 0.5);
+    big_enough && probe_duration(seg) >= min
+}
+
+/// What every part of a job is encoded with.
+struct EncodePlan<'a> {
+    src: &'a Path,
+    src_str: &'a str,
+    duration: f64,
+    bitrate_kbps: u32,
+    audio: Vec<&'static str>,
+}
+
 fn encode_segment(
     app: &AppHandle,
-    src: &Path,
+    plan: &EncodePlan<'_>,
     seg_out: &Path,
     start: f64,
-    total_dur: f64,
-    bitrate_kbps: u32,
-    audio: &[&str],
-) -> Result<(), String> {
+) -> Result<(), JobEnd> {
     use std::io::{BufRead, BufReader};
     let enc = detect_av1_encoder();
-    let enc_args = encoder_args(enc, bitrate_kbps);
     let mut cmd = silent_cmd(ffmpeg_path());
     cmd.args([
         "-y",
@@ -199,270 +324,98 @@ fn encode_segment(
         &format!("{start:.3}"),
         "-i",
     ])
-    .arg(src)
+    .arg(plan.src)
     .args(["-t", &format!("{SEG_SECS:.3}")]);
     if let Some(vf) = video_filter(enc) {
         cmd.args(["-vf", vf]);
     }
-    cmd.args(&enc_args)
-        .args(audio)
+    cmd.args(encoder_args(enc, plan.bitrate_kbps))
+        .args(&plan.audio)
         .args(["-progress", "pipe:1"])
         .arg(seg_out)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let child = cmd.spawn().map_err(|e| err!("ffmpeg.start", e = e))?;
-    let pid = child.id();
-    {
-        let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(pid);
+    let mut child = cmd.spawn().map_err(|e| err!("ffmpeg.start", e = e))?;
+    if let Some(a) = active().as_mut() {
+        a.pid = Some(child.id());
     }
-    set_job_pid(app, &src.to_string_lossy(), Some(pid));
-    {
-        let mut guard = COMPRESS_CHILD.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(child);
-    }
+    set_job_pid(app, plan.src_str, Some(child.id()));
     let err_buf: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    {
-        let mut guard = COMPRESS_CHILD.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ch) = guard.as_mut() {
-            if let Some(mut err) = ch.stderr.take() {
-                let buf = err_buf.clone();
-                std::thread::spawn(move || {
-                    let reader = BufReader::new(&mut err);
-                    for line in reader.lines() {
-                        let Ok(line) = line else { break };
-                        let t = line.trim().to_string();
-                        if t.is_empty() {
-                            continue;
-                        }
-                        if let Ok(mut v) = buf.lock() {
-                            v.push(t);
-                            if v.len() > 200 {
-                                v.remove(0);
-                            }
-                        }
-                    }
-                });
-            }
-        }
-    }
-    let mut took_child: Option<std::process::Child> = {
-        let mut guard = COMPRESS_CHILD.lock().unwrap_or_else(|e| e.into_inner());
-        guard.take()
-    };
-    let Some(child_ref) = took_child.as_mut() else {
-        return Err(err!("ffmpeg.process"));
-    };
-    let path_str = src.to_string_lossy().to_string();
-    let outcome = pump_progress(
-        child_ref,
-        STALL_TIMEOUT,
-        &|| COMPRESS_CANCELLED.load(Ordering::SeqCst),
-        &|| COMPRESS_PAUSED.load(Ordering::SeqCst),
-        |line| {
-            if let Some(secs) = line
-                .strip_prefix("out_time=")
-                .and_then(|t| parse_time_to_secs(t.trim()))
-            {
-                if total_dur > 0.0 {
-                    // Leave the last percent for joining, so 100% means finished.
-                    let pct = ((start + secs) / total_dur * 100.0).clamp(0.0, 99.0);
-                    set_job(app, &path_str, "running", pct, None);
+    let err_reader = child.stderr.take().map(|err| {
+        let buf = err_buf.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                let t = line.trim().to_string();
+                if t.is_empty() {
+                    continue;
                 }
+                if let Ok(mut v) = buf.lock() {
+                    v.push(t);
+                    if v.len() > 200 {
+                        v.remove(0);
+                    }
+                }
+            }
+        })
+    });
+    let outcome = pump_progress(
+        &mut child,
+        STALL_TIMEOUT,
+        &|| stop_request().is_some(),
+        &is_paused,
+        |line| {
+            let secs = line
+                .strip_prefix("out_time=")
+                .and_then(|t| parse_time_to_secs(t.trim()));
+            // Lines still in the pipe when the job was paused must not show it
+            // as running again.
+            if let Some(secs) = secs.filter(|_| !is_paused()) {
+                // Leave the last percent for joining, so 100% means finished.
+                let pct = ((start + secs) / plan.duration * 100.0).clamp(0.0, 99.0);
+                set_job(app, plan.src_str, "running", pct, None);
             }
         },
     );
-    let stalled = matches!(outcome, PumpOutcome::Stalled);
-    let status = child_ref.wait();
-    {
-        let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = None;
+    if matches!(outcome, PumpOutcome::Cancelled) {
+        let _ = child.kill();
     }
-    set_job_pid(app, &src.to_string_lossy(), None);
-    COMPRESS_PAUSED.store(false, Ordering::SeqCst);
-    if COMPRESS_CANCELLED.load(Ordering::SeqCst) {
-        return Err("cancelled".to_string());
+    let status = child.wait();
+    if let Some(a) = active().as_mut() {
+        a.pid = None;
     }
-    if stalled {
-        return Err(err!("compress.stalled", seconds = STALL_TIMEOUT.as_secs()));
+    set_job_pid(app, plan.src_str, None);
+    if stop_request().is_some() {
+        let _ = std::fs::remove_file(seg_out);
+        return Err(JobEnd::Stopped);
     }
-    std::thread::sleep(Duration::from_millis(120));
+    if matches!(outcome, PumpOutcome::Stalled) {
+        return Err(err!("compress.stalled", seconds = STALL_TIMEOUT.as_secs()).into());
+    }
     if !matches!(status, Ok(s) if s.success()) {
-        let tail = err_tail(&err_buf);
-        let t: String = tail.chars().take(300).collect();
-        return Err(if t.trim().is_empty() {
+        if let Some(reader) = err_reader {
+            let _ = reader.join();
+        }
+        let tail: String = err_tail(&err_buf).chars().take(300).collect();
+        return Err(if tail.trim().is_empty() {
             err!("compress.ffmpegFailed")
         } else {
-            format!("ffmpeg: {t}")
-        });
+            format!("ffmpeg: {tail}")
+        }
+        .into());
     }
     Ok(())
 }
 
-fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
-    let _running_guard = CompressRunningGuard;
-    let src_str = src.to_string_lossy().to_string();
-    let stem = src
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "video".to_string());
-    let dir = src
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    let out = dir.join(format!("{stem}.annntube.mp4"));
-
-    COMPRESS_CANCELLED.store(false, Ordering::SeqCst);
-    COMPRESS_WIPED.store(false, Ordering::SeqCst);
-    {
-        let mut guard = COMPRESS_CHILD.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = None;
-    }
-    set_job(&app, &src_str, "running", 0.0, None);
-
-    let info = platform::get().probe.info(&src);
-    let dur = info.duration;
-    if dur <= 0.0 {
-        set_job(
-            &app,
-            &src_str,
-            "error",
-            0.0,
-            Some(&err!("compress.noDuration")),
-        );
-        return;
-    }
-    let (w, h) = (info.width.unwrap_or(1280), info.height.unwrap_or(720));
-    let kbps = target_bitrate_kbps(&preset, w, h);
-    let n_segs = segment_count(dur);
-    let audio = audio_args(info.audio_codec.as_deref());
-
-    let work_key: String = stem
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let work_dir = dir.join(".annntube-work").join(&work_key);
-    if let Err(e) = std::fs::create_dir_all(&work_dir) {
-        set_job(
-            &app,
-            &src_str,
-            "error",
-            0.0,
-            Some(&err!("compress.tempDir", e = e)),
-        );
-        return;
-    }
-
-    for i in 0..n_segs {
-        if COMPRESS_WIPED.load(Ordering::SeqCst) {
-            return;
-        }
-        if COMPRESS_CANCELLED.load(Ordering::SeqCst) {
-            set_job(
-                &app,
-                &src_str,
-                "cancelled",
-                (i as f64 / n_segs as f64) * 100.0,
-                Some(&err!("compress.stopped")),
-            );
-            return;
-        }
-        let seg = work_dir.join(format!("seg-{i:04}.mp4"));
-        let expected_dur = (dur - i as f64 * SEG_SECS).min(SEG_SECS);
-        // A part left by an earlier run is kept only if it is all there.
-        let min_valid_dur =
-            (expected_dur - duration_tolerance(expected_dur)).max(expected_dur * 0.5);
-        if seg.exists() && probe_duration(&seg) < min_valid_dur {
-            let _ = std::fs::remove_file(&seg);
-        }
-        let done = seg.exists()
-            && std::fs::metadata(&seg)
-                .map(|m| m.len() > 10 * 1024)
-                .unwrap_or(false)
-            && probe_duration(&seg) >= min_valid_dur;
-        if done {
-            let pct = ((i + 1) as f64 / n_segs as f64) * 100.0;
-            set_job(&app, &src_str, "running", pct.min(100.0), None);
-            continue;
-        }
-        let pid = {
-            let guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
-            *guard
-        };
-        if let Some(pid) = pid {
-            if COMPRESS_PAUSED.load(Ordering::SeqCst) {
-                let _ = suspend_proc(false, pid);
-                COMPRESS_PAUSED.store(false, Ordering::SeqCst);
-                let deadline = std::time::Instant::now() + Duration::from_secs(120);
-                while std::time::Instant::now() < deadline {
-                    let still = {
-                        let guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
-                        *guard
-                    };
-                    if still.is_none() || COMPRESS_CANCELLED.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(300));
-                }
-                if seg.exists()
-                    && std::fs::metadata(&seg)
-                        .map(|m| m.len() > 10 * 1024)
-                        .unwrap_or(false)
-                    && probe_duration(&seg) >= min_valid_dur
-                {
-                    let pct = ((i + 1) as f64 / n_segs as f64) * 100.0;
-                    set_job(&app, &src_str, "running", pct.min(100.0), None);
-                    continue;
-                }
-            }
-        }
-        let start = i as f64 * SEG_SECS;
-        match encode_segment(&app, &src, &seg, start, dur, kbps, &audio) {
-            Ok(()) => {}
-            Err(e) if e == "cancelled" => {
-                let _ = std::fs::remove_file(&seg);
-                set_job(
-                    &app,
-                    &src_str,
-                    "cancelled",
-                    (i as f64 / n_segs as f64) * 100.0,
-                    Some(&err!("compress.stopped")),
-                );
-                return;
-            }
-            Err(e) => {
-                set_job(
-                    &app,
-                    &src_str,
-                    "error",
-                    (i as f64 / n_segs as f64) * 100.0,
-                    Some(&e),
-                );
-                return;
-            }
-        }
-    }
-
-    set_job(&app, &src_str, "running", 99.0, None);
+/// Joins the parts of a job into one file in its folder.
+fn join_segments(work_dir: &Path, n_segs: u32, dur: f64) -> Result<PathBuf, JobEnd> {
     let list_path = work_dir.join("list.txt");
-    let mut list = String::new();
-    for i in 0..n_segs {
-        list.push_str(&format!("file 'seg-{i:04}.mp4'\n"));
-    }
-    if std::fs::write(&list_path, &list).is_err() {
-        set_job(
-            &app,
-            &src_str,
-            "error",
-            99.0,
-            Some(&err!("compress.concatList")),
-        );
-        return;
-    }
-    let tmp_out = work_dir.join("joined.mp4");
-    let mut cmd = silent_cmd(ffmpeg_path());
-    let mux = cmd
+    let list: String = (0..n_segs)
+        .map(|i| format!("file 'seg-{i:04}.mp4'\n"))
+        .collect();
+    std::fs::write(&list_path, &list).map_err(|_| err!("compress.concatList"))?;
+    let joined = work_dir.join("joined.mp4");
+    let status = silent_cmd(ffmpeg_path())
         .args([
             "-y",
             "-hide_banner",
@@ -476,304 +429,284 @@ fn run_compress(app: AppHandle, src: PathBuf, preset: String) {
         ])
         .arg(&list_path)
         .args(["-c", "copy", "-movflags", "+faststart"])
-        .arg(&tmp_out)
+        .arg(&joined)
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .status();
-    let joined_dur = probe_duration(&tmp_out);
-    if !matches!(mux, Ok(s) if s.success()) || joined_dur <= 0.0 {
-        set_job(
-            &app,
-            &src_str,
-            "error",
-            99.0,
-            Some(&err!("compress.joinFailed")),
-        );
-        return;
+    let got = probe_duration(&joined);
+    if !matches!(status, Ok(s) if s.success()) || got <= 0.0 {
+        return Err(err!("compress.joinFailed").into());
     }
     // The original goes to the trash next: only for a file that is all of it.
-    if !lasts_as_long(joined_dur, dur) {
-        let _ = std::fs::remove_file(&tmp_out);
-        set_job(
-            &app,
-            &src_str,
-            "error",
-            99.0,
-            Some(&err!(
-                "compress.wrongLength",
-                got = format!("{joined_dur:.1}"),
-                want = format!("{dur:.1}")
-            )),
-        );
-        return;
+    if !lasts_as_long(got, dur) {
+        let _ = std::fs::remove_file(&joined);
+        return Err(err!(
+            "compress.wrongLength",
+            got = format!("{got:.1}"),
+            want = format!("{dur:.1}")
+        )
+        .into());
     }
-    if std::fs::rename(&tmp_out, &out).is_err() {
-        if let Err(e) = std::fs::copy(&tmp_out, &out) {
-            set_job(
-                &app,
-                &src_str,
-                "error",
-                99.0,
-                Some(&err!("compress.saveFailed", e = e)),
-            );
-            return;
+    Ok(joined)
+}
+
+/// Moves the joined file to its place next to the original.
+fn save_output(joined: &Path, out: &Path) -> Result<(), JobEnd> {
+    if std::fs::rename(joined, out).is_err() {
+        if let Err(e) = std::fs::copy(joined, out) {
+            let _ = std::fs::remove_file(out);
+            return Err(err!("compress.saveFailed", e = e).into());
         }
-        let _ = std::fs::remove_file(&tmp_out);
     }
     if !out.exists() {
-        set_job(
-            &app,
-            &src_str,
-            "error",
-            99.0,
-            Some(&err!("compress.noOutput")),
-        );
+        return Err(err!("compress.noOutput").into());
+    }
+    Ok(())
+}
+
+/// Encodes `src` next to itself and returns the path of the copy.
+fn compress_file(app: &AppHandle, src: &Path, preset: &str) -> Result<PathBuf, JobEnd> {
+    let src_str = src.to_string_lossy();
+    let info = platform::get().probe.info(src);
+    if info.duration <= 0.0 {
+        return Err(err!("compress.noDuration").into());
+    }
+    let (w, h) = (info.width.unwrap_or(1280), info.height.unwrap_or(720));
+    let plan = EncodePlan {
+        src,
+        src_str: &src_str,
+        duration: info.duration,
+        bitrate_kbps: target_bitrate_kbps(preset, w, h),
+        audio: audio_args(info.audio_codec.as_deref()),
+    };
+    let work_dir = work_dir_of(src);
+    marker_of(src, preset)
+        .and_then(|marker| prepare_work_dir(&work_dir, &marker))
+        .map_err(|e| err!("compress.tempDir", e = e))?;
+
+    let n_segs = segment_count(plan.duration);
+    for i in 0..n_segs {
+        wait_while_paused();
+        if stop_request().is_some() {
+            return Err(JobEnd::Stopped);
+        }
+        let start = i as f64 * SEG_SECS;
+        let seg = work_dir.join(format!("seg-{i:04}.mp4"));
+        if part_is_complete(&seg, (plan.duration - start).min(SEG_SECS)) {
+            let pct = ((i + 1) as f64 / n_segs as f64 * 100.0).min(99.0);
+            set_job(app, &src_str, "running", pct, None);
+            continue;
+        }
+        encode_segment(app, &plan, &seg, start)?;
+    }
+
+    wait_while_paused();
+    set_job(app, &src_str, "running", 99.0, None);
+    let joined = join_segments(&work_dir, n_segs, plan.duration)?;
+    if stop_request().is_some() {
+        return Err(JobEnd::Stopped);
+    }
+    let out = output_path(src);
+    save_output(&joined, &out)?;
+    remove_work_dir(&work_dir);
+    Ok(out)
+}
+
+/// Moves what the app remembers about the original (place reached, details,
+/// history) to the compressed copy that takes its place.
+fn move_records(app: &AppHandle, from: &str, to: &str) {
+    let Some(db) = app.try_state::<DbState>() else {
         return;
+    };
+    let Ok(conn) = db.0.lock() else { return };
+    for sql in [
+        "UPDATE OR IGNORE media_meta SET uri=?2 WHERE uri=?1",
+        "UPDATE OR IGNORE progress SET path=?2 WHERE path=?1",
+        "UPDATE history SET path=?2 WHERE path=?1",
+    ] {
+        let _ = conn.execute(sql, params![from, to]);
     }
-    let _ = std::fs::remove_dir_all(&work_dir);
-    // Drops `.annntube-work` too once no other job uses it (fails while not empty).
-    if let Some(parent) = work_dir.parent() {
-        let _ = std::fs::remove_dir(parent);
-    }
-    let trashed = platform::get().storage.move_to_trash(&src);
-    let out_str = out.to_string_lossy().to_string();
-    if let Some(db) = app.try_state::<DbState>() {
-        if let Ok(conn) = db.0.lock() {
-            let _ = conn.execute(
-                "UPDATE OR IGNORE media_meta SET uri=?2 WHERE uri=?1",
-                params![src_str, out_str],
-            );
-            let _ = conn.execute(
-                "UPDATE OR IGNORE progress SET path=?2 WHERE path=?1",
-                params![src_str, out_str],
-            );
-            let _ = conn.execute(
-                "UPDATE history SET path=?2 WHERE path=?1",
-                params![src_str, out_str],
-            );
+}
+
+fn run_compress(app: &AppHandle, src: &Path, preset: &str) {
+    let guard = ActiveGuard;
+    let src_str = src.to_string_lossy().to_string();
+    set_job(app, &src_str, "running", 0.0, None);
+    let out = match compress_file(app, src, preset) {
+        Ok(out) => out.to_string_lossy().to_string(),
+        Err(JobEnd::Stopped) if stop_request() == Some(Stop::Discard) => {
+            // While it still holds the slot, so no new job of this file can
+            // have its parts removed.
+            discard_job(app, src);
+            return;
+        }
+        Err(end) => {
+            // Free the slot first: the queue starts its next job on this news.
+            drop(guard);
+            let pct = job_progress_of(app, &src_str);
+            let (status, note) = match end {
+                JobEnd::Stopped => ("cancelled", err!("compress.stopped")),
+                JobEnd::Failed(e) => ("error", e),
+            };
+            set_job(app, &src_str, status, pct, Some(&note));
+            return;
+        }
+    };
+    let trashed = platform::get().storage.move_to_trash(src);
+    move_records(app, &src_str, &out);
+    // The uninstaller offers to delete the files the app added. The copy of a
+    // video that was the user's own is still the user's own.
+    if crate::db::is_managed_file(app, &src_str) {
+        crate::db::record_managed_file(app, &out);
+        if trashed {
+            crate::db::remove_managed_file(app, &src_str);
         }
     }
-    crate::db::record_managed_file(&app, &out_str);
-    if trashed {
-        crate::db::remove_managed_file(&app, &src_str);
-        set_job(&app, &src_str, "done", 100.0, None);
-    } else {
-        // The copy is saved; only the clean-up of the original failed (often because
-        // it is open in the player). Say so instead of silently keeping both.
-        set_job(
-            &app,
-            &src_str,
-            "done",
-            100.0,
-            Some(&err!("compress.trashOriginal")),
-        );
-    }
+    // When only the clean-up of the original failed (often because it is open
+    // in the player), say so instead of silently keeping both.
+    let note = (!trashed).then(|| err!("compress.trashOriginal"));
+    drop(guard);
+    set_job(app, &src_str, "done", 100.0, note.as_deref());
 }
 
 #[tauri::command]
 pub fn start_compress(app: AppHandle, path: String, preset: String) -> Result<(), String> {
     platform::require(platform::capabilities().compress, "compress")?;
-    if path.to_lowercase().ends_with(".annntube.mp4") {
+    if path.to_lowercase().ends_with(COMPRESSED_SUFFIX) {
         return Err(err!("compress.already"));
     }
     let src = PathBuf::from(&path);
     if is_audio_only_path(&src) {
         return Err(err!("compress.audio"));
     }
-    if COMPRESS_RUNNING.swap(true, Ordering::SeqCst) {
-        return Err(err!("compress.busy"));
-    }
     if !src.exists() {
-        COMPRESS_RUNNING.store(false, Ordering::SeqCst);
         return Err(err!("compress.sourceGone"));
     }
-    set_job(&app, &path, "queued", 0.0, None);
-    let app2 = app.clone();
-    std::thread::spawn(move || {
-        run_compress(app2, src, preset);
-    });
-    Ok(())
-}
-
-fn resume_live_pid(app: &AppHandle, path: &str) -> Option<u32> {
     {
-        let guard = COMPRESS_PID.lock().ok()?;
-        if let Some(pid) = *guard {
-            return Some(pid);
+        let mut current = active();
+        if current.is_some() {
+            return Err(err!("compress.busy"));
         }
+        *current = Some(Active {
+            path: path.clone(),
+            pid: None,
+            paused: false,
+            stop: None,
+        });
     }
-    let db = app.try_state::<DbState>()?;
-    let conn = db.0.lock().ok()?;
-    let pid: Option<i64> = conn
-        .query_row("SELECT pid FROM jobs WHERE path=?1", params![path], |r| {
-            r.get(0)
-        })
-        .ok()?;
-    let pid = pid? as u32;
-    if is_ffmpeg_pid_alive(pid) {
-        Some(pid)
-    } else {
-        None
-    }
+    set_job(&app, &path, "queued", 0.0, None);
+    std::thread::spawn(move || run_compress(&app, &src, &preset));
+    Ok(())
 }
 
 fn mark_interrupted(app: &AppHandle, path: &str, note: &str) {
     let pct = job_progress_of(app, path);
     set_job_pid(app, path, None);
-    COMPRESS_PAUSED.store(false, Ordering::SeqCst);
-    {
-        let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = None;
-    }
     set_job(app, path, "cancelled", pct, Some(note));
 }
 
-#[tauri::command]
-pub fn pause_compress(app: AppHandle, path: String) -> Result<(), String> {
-    let Some(pid) = resume_live_pid(&app, &path) else {
-        mark_interrupted(&app, &path, &err!("compress.interrupted"));
-        return Ok(());
-    };
-    if !suspend_proc(true, pid) {
-        mark_interrupted(&app, &path, &err!("compress.ended"));
-        return Ok(());
-    }
-    COMPRESS_PAUSED.store(true, Ordering::SeqCst);
-    let pct = job_progress_of(&app, &path);
-    set_job(&app, &path, "paused", pct, None);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn resume_compress(app: AppHandle, path: String) -> Result<(), String> {
-    let Some(pid) = resume_live_pid(&app, &path) else {
-        mark_interrupted(&app, &path, &err!("compress.interrupted"));
-        return Ok(());
-    };
-    if !suspend_proc(false, pid) {
-        mark_interrupted(&app, &path, &err!("compress.ended"));
-        return Ok(());
-    }
-    COMPRESS_PAUSED.store(false, Ordering::SeqCst);
-    let pct = job_progress_of(&app, &path);
-    set_job(&app, &path, "running", pct, None);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn cancel_compress(app: AppHandle, path: String, db: State<'_, DbState>) -> Result<(), String> {
-    COMPRESS_WIPED.store(true, Ordering::SeqCst);
-    COMPRESS_CANCELLED.store(true, Ordering::SeqCst);
-    COMPRESS_PAUSED.store(false, Ordering::SeqCst);
+/// Pauses or continues the job of `path`, which must be the running one.
+fn set_paused(app: &AppHandle, path: &str, paused: bool) {
     let pid = {
-        let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
-        guard.take()
+        let mut current = active();
+        let Some(a) = current.as_mut().filter(|a| a.path == path) else {
+            drop(current);
+            mark_interrupted(app, path, &err!("compress.interrupted"));
+            return;
+        };
+        a.paused = paused;
+        a.pid
     };
+    // Between two parts there is no process: the job waits before the next one.
     if let Some(pid) = pid {
-        let _ = suspend_proc(false, pid);
-        kill_pid(pid);
+        suspend_proc(paused, pid);
     }
-    for _ in 0..20 {
-        if !COMPRESS_RUNNING.load(Ordering::SeqCst) {
-            break;
+    let status = if paused { "paused" } else { "running" };
+    set_job(app, path, status, job_progress_of(app, path), None);
+}
+
+// The commands below are off the UI thread: they start processes and wait.
+
+#[tauri::command(async)]
+pub fn pause_compress(app: AppHandle, path: String) {
+    set_paused(&app, &path, true);
+}
+
+#[tauri::command(async)]
+pub fn resume_compress(app: AppHandle, path: String) {
+    set_paused(&app, &path, false);
+}
+
+/// Removes a job, with the parts it made so far. A finished compressed file
+/// is never touched.
+fn discard_job(app: &AppHandle, src: &Path) {
+    remove_work_dir(&work_dir_of(src));
+    let path = src.to_string_lossy().to_string();
+    if let Some(db) = app.try_state::<DbState>() {
+        if let Ok(conn) = db.0.lock() {
+            let _ = conn.execute("DELETE FROM jobs WHERE path=?1", params![path]);
         }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let src_path = PathBuf::from(&path);
-    let dir = src_path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    let stem = src_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let work_key: String = stem
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let work_dir = dir.join(".annntube-work").join(&work_key);
-    let _ = std::fs::remove_dir_all(&work_dir);
-    // Drops `.annntube-work` too once no other job uses it (fails while not empty).
-    if let Some(parent) = work_dir.parent() {
-        let _ = std::fs::remove_dir(parent);
-    }
-    let out = dir.join(format!("{stem}.annntube.mp4"));
-    if out.exists() {
-        let done =
-            db.0.lock()
-                .ok()
-                .and_then(|c| {
-                    c.query_row(
-                        "SELECT status FROM jobs WHERE path=?1",
-                        params![path],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .ok()
-                })
-                .map(|s| s == "done")
-                .unwrap_or(false);
-        if !done {
-            let _ = std::fs::remove_file(&out);
-        }
-    }
-    if let Ok(conn) = db.0.lock() {
-        let _ = conn.execute("DELETE FROM jobs WHERE path=?1", params![path]);
     }
     let _ = app.emit(
         "job://update",
         serde_json::json!({"path": path, "status": "wiped", "progress": 0.0, "error": null}),
     );
-    Ok(())
 }
 
+/// Stops the job of `path` if it is the running one, or drops it from the list.
+#[tauri::command(async)]
+pub fn cancel_compress(app: AppHandle, path: String) {
+    let is_active = || active().as_ref().is_some_and(|a| a.path == path);
+    if let Some(a) = active().as_mut().filter(|a| a.path == path) {
+        a.stop = Some(Stop::Discard);
+    }
+    // The job's own thread ends its ffmpeg and cleans up after it.
+    for _ in 0..200 {
+        if !is_active() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !is_active() {
+        discard_job(&app, Path::new(&path));
+    }
+}
+
+/// At startup: jobs that were running when the app last ended did not finish.
+/// Their parts are kept, so starting them again carries on from there.
 pub fn reconcile_jobs(app: &AppHandle) {
-    let Some(db) = app.try_state::<DbState>() else {
-        return;
-    };
-    let stuck: Vec<(String, Option<i64>, String, f64)> = {
-        let Ok(conn) = db.0.lock() else { return };
-        let Ok(mut stmt) = conn.prepare(
-            "SELECT path, pid, status, progress FROM jobs WHERE status IN ('queued','running','paused')",
-        ) else {
+    let stuck: Vec<(String, Option<i64>)> = {
+        let Some(db) = app.try_state::<DbState>() else {
             return;
         };
-        let Ok(rows) = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<i64>>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, f64>(3)?,
-            ))
-        }) else {
+        let Ok(conn) = db.0.lock() else { return };
+        let Ok(mut stmt) = conn
+            .prepare("SELECT path, pid FROM jobs WHERE status IN ('queued','running','paused')")
+        else {
+            return;
+        };
+        let Ok(rows) = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))) else {
             return;
         };
         rows.flatten().collect()
     };
-
-    for (path, pid, _status, pct) in stuck {
-        match pid {
-            Some(pid) if resume_live_pid(app, &path) == Some(pid as u32) => {
-                let mut guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
-                *guard = Some(pid as u32);
-                COMPRESS_PAUSED.store(true, Ordering::SeqCst);
-                set_job(app, &path, "paused", pct, None);
-            }
-            _ => {
-                mark_interrupted(app, &path, &err!("compress.stoppedMidway"));
+    for (path, pid) in stuck {
+        // After a crash its ffmpeg may still run (or hang, if it was paused).
+        if let Some(pid) = pid.and_then(|p| u32::try_from(p).ok()) {
+            if is_our_ffmpeg(pid) {
+                kill_pid(pid);
             }
         }
+        mark_interrupted(app, &path, &err!("compress.stoppedMidway"));
     }
 }
 
 pub fn kill_active_ffmpeg_on_exit() {
-    COMPRESS_CANCELLED.store(true, Ordering::SeqCst);
-    let pid = {
-        let guard = COMPRESS_PID.lock().unwrap_or_else(|e| e.into_inner());
-        *guard
-    };
+    let pid = active().as_mut().and_then(|a| {
+        a.stop.get_or_insert(Stop::Keep);
+        a.pid
+    });
     if let Some(pid) = pid {
-        let _ = suspend_proc(false, pid);
         kill_pid(pid);
     }
 }
@@ -812,5 +745,57 @@ mod tests {
         // Long videos get a little more room: 2 h may be 14.4 s off.
         assert!(lasts_as_long(7190.0, 7200.0));
         assert!(!lasts_as_long(7180.0, 7200.0));
+    }
+
+    #[test]
+    fn videos_with_similar_titles_do_not_share_parts() {
+        let a = work_dir_of(Path::new("v/Tập một.mp4"));
+        let b = work_dir_of(Path::new("v/Tạp mọt.mp4"));
+        assert_ne!(a, b);
+        assert_eq!(a, work_dir_of(Path::new("v/Tập một.mp4")));
+        assert_eq!(a.parent(), Some(Path::new("v/.annntube-work")));
+        assert_ne!(
+            work_dir_of(Path::new("v/a.mkv")),
+            work_dir_of(Path::new("v/a.mp4"))
+        );
+    }
+
+    #[test]
+    fn parts_are_reused_only_for_the_same_file_and_settings() {
+        let root = std::env::temp_dir().join(format!("annn-compress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("a.mkv");
+        std::fs::write(&src, b"one").unwrap();
+        let dir = work_dir_of(&src);
+        let seg = dir.join("seg-0000.mp4");
+
+        prepare_work_dir(&dir, &marker_of(&src, "light").unwrap()).unwrap();
+        std::fs::write(&seg, b"part").unwrap();
+        prepare_work_dir(&dir, &marker_of(&src, "light").unwrap()).unwrap();
+        assert!(seg.exists(), "carries on with the parts already made");
+
+        prepare_work_dir(&dir, &marker_of(&src, "quality").unwrap()).unwrap();
+        assert!(!seg.exists(), "other settings start over");
+
+        std::fs::write(&seg, b"part").unwrap();
+        std::fs::write(&src, b"another video").unwrap();
+        prepare_work_dir(&dir, &marker_of(&src, "quality").unwrap()).unwrap();
+        assert!(!seg.exists(), "a replaced file starts over");
+
+        remove_work_dir(&dir);
+        assert!(!root.join(WORK_DIR).exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_copy_never_takes_the_name_of_an_existing_file() {
+        let root = std::env::temp_dir().join(format!("annn-compress-out-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("a.mkv");
+        assert_eq!(output_path(&src), root.join("a.annntube.mp4"));
+        std::fs::write(root.join("a.annntube.mp4"), b"x").unwrap();
+        assert_eq!(output_path(&src), root.join("a (2).annntube.mp4"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

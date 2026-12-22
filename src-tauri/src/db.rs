@@ -664,6 +664,22 @@ pub fn record_managed_file(app: &AppHandle, path_str: &str) {
     sync_managed_files_txt(app, &conn);
 }
 
+/// Whether the app added this file to the library (downloaded or imported).
+pub fn is_managed_file(app: &AppHandle, path_str: &str) -> bool {
+    let Some(db) = app.try_state::<DbState>() else {
+        return false;
+    };
+    let Ok(conn) = db.0.lock() else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT 1 FROM managed_files WHERE path=?1",
+        params![path_str.trim()],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
 pub fn remove_managed_file(app: &AppHandle, path_str: &str) {
     let p = path_str.trim();
     if p.is_empty() {
