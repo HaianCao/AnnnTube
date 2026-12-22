@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { useEffect, type KeyboardEvent } from "react";
 
 /** Props that make an element that is clicked (a card, a thumbnail) work as
  * a button too: reached with Tab, pressed with Enter or Space, and named for
@@ -19,6 +19,18 @@ export function pressable(onPress: () => void, label?: string) {
       }
     },
   };
+}
+
+/** Escape runs `onEscape`, while there is one. */
+export function useEscape(onEscape: (() => void) | undefined) {
+  useEffect(() => {
+    if (!onEscape) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") onEscape();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onEscape]);
 }
 
 /** Up and Down go through a menu's entries (round), Home and End to its ends. */

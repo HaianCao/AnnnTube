@@ -18,6 +18,22 @@ function parseTimestampSec(raw: string): number {
   return NaN;
 }
 
+/** Saved with a library video whose subtitles were taken off, as the file
+ * beside it would otherwise be picked up again. */
+export const NO_SUBTITLE = "none";
+
+/** Text of a subtitle file, read as the app's server reads them: UTF-8, or
+ * UTF-16 when marked so, else the encoding of old Windows subtitles. */
+export function decodeSubtitle(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
 /** The cues of a WebVTT or SRT file, as plain text. */
 export function parseVttCues(rawText: string): SubtitleCue[] {
   const clean = rawText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -38,10 +54,11 @@ export function parseVttCues(rawText: string): SubtitleCue[] {
         l
           .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
           .replace(/<\/?[^>]+>/g, "")
-          .replace(/&amp;/g, "&")
           .replace(/&lt;/g, "<")
           .replace(/&gt;/g, ">")
           .replace(/&nbsp;/g, " ")
+          // Last, so an escaped "&amp;lt;" stays the text "&lt;".
+          .replace(/&amp;/g, "&")
           .trim(),
       )
       .filter(Boolean);

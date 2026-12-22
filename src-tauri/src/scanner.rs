@@ -22,6 +22,8 @@ pub struct VideoItem {
     pub subtitle_path: Option<String>,
     pub progress: f64,
     pub watched: bool,
+    /// When its place was last saved (milliseconds since 1970), if it was played.
+    pub watched_at: Option<i64>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub video_codec: Option<String>,
@@ -179,11 +181,14 @@ fn sibling_subtitle(video: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The place reached in each video: position, length and when it was saved.
+type Places = HashMap<String, (f64, f64, i64)>;
+
 /// Everything the library shows about one file, plus the entry to remember in
 /// the probe cache when the file had to be read again.
 fn read_video(
     file: MediaFile,
-    progress: &HashMap<String, (f64, f64)>,
+    progress: &Places,
     cache: &ProbeCache,
     app_data: &Path,
 ) -> (VideoItem, Option<ProbeEntry>) {
@@ -204,7 +209,8 @@ fn read_video(
         .map(|(_, _, info)| info.clone());
     let probed = cached.is_none();
     let info = cached.unwrap_or_else(|| platform::get().probe.info(&file.path));
-    let (pos, dur) = progress.get(&path).copied().unwrap_or((0.0, 0.0));
+    let place = progress.get(&path).copied();
+    let (pos, dur, _) = place.unwrap_or((0.0, 0.0, 0));
     let ratio = if dur > 1.0 && pos > 0.0 {
         (pos / dur).clamp(0.0, 1.0)
     } else {
@@ -221,6 +227,7 @@ fn read_video(
         subtitle_path: sibling_subtitle(&file.path).map(|p| p.to_string_lossy().to_string()),
         progress: ratio,
         watched: ratio >= 0.95,
+        watched_at: place.map(|(_, _, at)| at),
         width: info.width,
         height: info.height,
         video_codec: info.video_codec.clone(),
@@ -244,19 +251,20 @@ pub async fn scan_videos(
         .unwrap_or(Path::new("."))
         .to_path_buf();
 
-    let progress: HashMap<String, (f64, f64)> = {
+    let progress: Places = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         let mut m = HashMap::new();
-        if let Ok(mut stmt) = conn.prepare("SELECT path, pos, dur FROM progress") {
+        if let Ok(mut stmt) = conn.prepare("SELECT path, pos, dur, updated_at FROM progress") {
             if let Ok(rows) = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, f64>(1)?,
                     r.get::<_, f64>(2)?,
+                    r.get::<_, i64>(3)?,
                 ))
             }) {
                 for row in rows.flatten() {
-                    m.insert(row.0, (row.1, row.2));
+                    m.insert(row.0, (row.1, row.2, row.3));
                 }
             }
         }
@@ -399,15 +407,17 @@ pub fn clear_work_cache(root: String) -> Result<(), String> {
 }
 
 /// Result of an import: what ended up in the library and what was left out.
-#[derive(Serialize, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Debug, Default)]
 pub struct ImportReport {
     /// Library paths of the imported videos (already-in-library files included).
     pub imported: Vec<String>,
     /// Those of `imported` that were copied into the library by this import.
     #[serde(skip)]
     pub copied: Vec<String>,
-    /// File names that were skipped (unsupported type or unreadable).
+    /// File names that were skipped (unsupported type or missing).
     pub skipped: Vec<String>,
+    /// Why each video that could not be copied was not.
+    pub failed: Vec<String>,
 }
 
 fn canonical(p: &Path) -> PathBuf {
@@ -471,7 +481,8 @@ fn copy_atomic(src: &Path, dest: &Path) -> Result<(), String> {
 /// - Folders are imported recursively into `root/<folder name>/...`, keeping
 ///   their structure.
 /// - Files already inside `root` are kept where they are instead of copied again.
-/// - Unsupported files are reported in `skipped` instead of failing the import.
+/// - Unsupported files are reported in `skipped`, and files that could not be
+///   copied in `failed`, instead of failing the import.
 pub fn import_videos_inner(paths: Vec<String>, root: String) -> Result<ImportReport, String> {
     let root_path = PathBuf::from(&root);
     std::fs::create_dir_all(&root_path).map_err(|e| err!("folder.create", e = e))?;
@@ -499,6 +510,11 @@ pub fn import_videos_inner(paths: Vec<String>, root: String) -> Result<ImportRep
                 .unwrap_or_else(|| "Imported".into());
             let base = root_path.join(folder_name);
             for f in platform::walk_media_files(&src) {
+                // The folder may hold the library itself: that stays as it is.
+                if canonical(&f.path).starts_with(&root_canon) {
+                    report.imported.push(f.path.to_string_lossy().to_string());
+                    continue;
+                }
                 let rel_parent = f
                     .path
                     .parent()
@@ -525,15 +541,23 @@ pub fn import_videos_inner(paths: Vec<String>, root: String) -> Result<ImportRep
     }
 
     for (src, dir) in jobs {
-        std::fs::create_dir_all(&dir).map_err(|e| err!("folder.create", e = e))?;
         let Some(file_name) = src.file_name() else {
             continue;
         };
-        let dest = unique_dest(&dir, file_name);
-        copy_atomic(&src, &dest)?;
-        let dest = dest.to_string_lossy().to_string();
-        report.copied.push(dest.clone());
-        report.imported.push(dest);
+        let copied = std::fs::create_dir_all(&dir)
+            .map_err(|e| err!("folder.create", e = e))
+            .and_then(|_| {
+                let dest = unique_dest(&dir, file_name);
+                copy_atomic(&src, &dest).map(|_| dest)
+            });
+        match copied {
+            Ok(dest) => {
+                let dest = dest.to_string_lossy().to_string();
+                report.copied.push(dest.clone());
+                report.imported.push(dest);
+            }
+            Err(e) => report.failed.push(e),
+        }
     }
     let mut seen = std::collections::HashSet::new();
     report
@@ -585,19 +609,59 @@ pub fn import_subtitle(
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "subtitle".into());
     let dest = dir.join(format!("{stem}.{ext}"));
-    if src != dest {
-        // Choosing another subtitle replaces the file, but the old one may be
-        // the user's own work: it goes to the trash, not away.
-        if dest.exists() {
-            let _ = platform::get().storage.move_to_trash(&dest);
-        }
-        std::fs::copy(&src, &dest).map_err(|e| err!("subtitle.copy", e = e))?;
-    }
     let dest_str = dest.to_string_lossy().to_string();
-    if src != dest {
+    if put_subtitle(&src, &dest, &|p| platform::get().storage.move_to_trash(p))? {
         crate::db::record_managed_file(&app, &dest_str);
     }
     Ok(dest_str)
+}
+
+/// Copies the subtitle `src` to `dest`; whether it had to: it may be that very
+/// file. One already there may be the user's own work, so it goes to the trash,
+/// and is left alone when it cannot.
+fn put_subtitle(src: &Path, dest: &Path, trash: &dyn Fn(&Path) -> bool) -> Result<bool, String> {
+    if dest.exists() {
+        // By where they are: the same path can be written in many ways.
+        if canonical(src) == canonical(dest) {
+            return Ok(false);
+        }
+        if !trash(dest) {
+            return Err(err!("subtitle.replace", file = dest.display()));
+        }
+    }
+    copy_atomic(src, dest).map(|_| true)
+}
+
+/// The videos given the subtitle `sub` by hand.
+fn videos_given(conn: &rusqlite::Connection, sub: &str) -> Vec<String> {
+    conn.prepare("SELECT uri FROM media_meta WHERE subtitle_path=?1")
+        .and_then(|mut st| {
+            let rows = st.query_map(params![sub], |r| r.get(0))?;
+            Ok(rows.flatten().collect())
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a video other than `deleted` shows the subtitle `sub`: an original
+/// and its compressed copy share one, and so do the videos `given` it.
+fn subtitle_in_use(given: &[String], sub: &Path, deleted: &Path) -> bool {
+    let given = given.iter().map(Path::new);
+    let picked = given.filter(|v| *v != deleted).any(|v| v.is_file());
+    let next_to_it = || {
+        let Some(Ok(entries)) = sub.parent().map(std::fs::read_dir) else {
+            return false;
+        };
+        entries.flatten().map(|e| e.path()).any(|p| {
+            p != deleted && is_supported_media(&p) && sibling_subtitle(&p).as_deref() == Some(sub)
+        })
+    };
+    picked || next_to_it()
+}
+
+/// Whether `p` is a video file: the only thing `delete_video` may put in the
+/// trash, whatever path it is given.
+fn is_video_file(p: &Path) -> bool {
+    p.is_file() && is_supported_media(p)
 }
 
 // Off the UI thread: touches the disk or spawns a process.
@@ -606,16 +670,16 @@ pub fn delete_video(path: String, app: AppHandle, db: State<'_, DbState>) -> Res
     let p = PathBuf::from(&path);
     if p.exists() {
         platform::require(platform::capabilities().trash, "trash")?;
-        if !platform::get().storage.move_to_trash(&p) {
+        if !is_video_file(&p) || !platform::get().storage.move_to_trash(&p) {
             return Err(err!("video.delete"));
         }
     }
     if let Some(thumbs) = db_path(&app).parent().map(|d| d.join("thumbs")) {
         remove_thumbnail(&thumbs, &p);
     }
-    let subtitle: Option<String> = {
+    let subtitle: Option<(String, Vec<String>)> = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
-        let sub = conn
+        let sub: Option<String> = conn
             .query_row(
                 "SELECT subtitle_path FROM media_meta WHERE uri=?1",
                 params![path],
@@ -627,15 +691,21 @@ pub fn delete_video(path: String, app: AppHandle, db: State<'_, DbState>) -> Res
             let _ = conn.execute(&format!("DELETE FROM {table} WHERE path=?1"), params![path]);
         }
         let _ = conn.execute("DELETE FROM media_meta WHERE uri=?1", params![path]);
-        sub
+        sub.map(|s| {
+            let given = videos_given(&conn, &s);
+            (s, given)
+        })
     };
     // Without holding the database: the trash can take a while.
-    let deleted_sub = subtitle.filter(|sub| {
+    let deleted_sub = subtitle.filter(|(sub, given)| {
         let sub = Path::new(sub);
-        sub.is_file() && sub.parent() == p.parent() && platform::get().storage.move_to_trash(sub)
+        sub.is_file()
+            && sub.parent() == p.parent()
+            && !subtitle_in_use(given, sub, &p)
+            && platform::get().storage.move_to_trash(sub)
     });
     crate::db::remove_managed_file(&app, &path);
-    if let Some(sub) = deleted_sub {
+    if let Some((sub, _)) = deleted_sub {
         crate::db::remove_managed_file(&app, &sub);
     }
     Ok(())
@@ -651,6 +721,20 @@ pub fn reveal_in_folder(app: AppHandle, path: String) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::utils::now_ms;
+
+    #[test]
+    fn only_a_video_file_can_be_deleted() {
+        let dir = std::env::temp_dir().join(format!("annntube-deletable-{}", now_ms()));
+        // A folder may be called like a video.
+        std::fs::create_dir_all(dir.join("folder.mp4")).unwrap();
+        std::fs::write(dir.join("a.mp4"), b"x").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        assert!(is_video_file(&dir.join("a.mp4")));
+        assert!(!is_video_file(&dir.join("notes.txt")));
+        assert!(!is_video_file(&dir.join("folder.mp4")));
+        assert!(!is_video_file(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn names(paths: &[String], root: &Path) -> Vec<String> {
         let mut v: Vec<String> = paths
@@ -769,6 +853,100 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_copied_does_not_stop_the_others() {
+        let tmp = std::env::temp_dir().join(format!("annntube_import_fail_{}", now_ms()));
+        let (src, lib) = (tmp.join("src"), tmp.join("lib"));
+        std::fs::create_dir_all(src.join("Album")).unwrap();
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(src.join("Album").join("a.mp4"), b"a").unwrap();
+        std::fs::write(src.join("b.mp4"), b"b").unwrap();
+        // A file where the album's folder has to go.
+        std::fs::write(lib.join("Album"), b"x").unwrap();
+        let arg = |p: PathBuf| p.to_string_lossy().to_string();
+        let r = import_videos_inner(
+            vec![arg(src.join("Album")), arg(src.join("b.mp4"))],
+            arg(lib.clone()),
+        )
+        .unwrap();
+        assert_eq!(names(&r.copied, &lib), vec!["b.mp4"]);
+        assert_eq!(r.failed.len(), 1);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_folder_holding_the_library_does_not_copy_it_into_itself() {
+        let tmp = std::env::temp_dir().join(format!("annntube_import_outer_{}", now_ms()));
+        let lib = tmp.join("Videos").join("AnnnTube");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("mine.mp4"), b"a").unwrap();
+        std::fs::write(tmp.join("Videos").join("new.mp4"), b"b").unwrap();
+        let r = import_videos_inner(
+            vec![tmp.join("Videos").to_string_lossy().to_string()],
+            lib.to_string_lossy().to_string(),
+        )
+        .unwrap();
+        assert_eq!(names(&r.copied, &lib), vec!["Videos/new.mp4"]);
+        assert_eq!(crate::platform::walk_media_files(&lib).len(), 2);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_subtitle_is_replaced_only_by_another_and_once_the_old_is_safe() {
+        let dir = std::env::temp_dir().join(format!("annntube_put_sub_{}", now_ms()));
+        std::fs::create_dir_all(dir.join("x")).unwrap();
+        let (new, dest) = (dir.join("new.srt"), dir.join("a.srt"));
+        std::fs::write(&new, b"new").unwrap();
+        std::fs::write(&dest, b"old").unwrap();
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        let never = |_: &Path| -> bool { panic!("nothing to put in the trash") };
+
+        let same = dir.join("x").join("..").join("a.srt");
+        assert_eq!(put_subtitle(&same, &dest, &never), Ok(false));
+        assert!(put_subtitle(&new, &dest, &|_| false).is_err());
+        assert_eq!(read(&dest), "old", "not in the trash, so not replaced");
+        let remove = |p: &Path| std::fs::remove_file(p).is_ok();
+        assert_eq!(put_subtitle(&new, &dest, &remove), Ok(true));
+        assert_eq!(read(&dest), "new");
+        assert_eq!(put_subtitle(&new, &dir.join("b.srt"), &never), Ok(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_subtitle_another_video_shows_is_in_use() {
+        let dir = std::env::temp_dir().join(format!("annntube_sub_use_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::db::init_db_at(&dir.join("t.db")).unwrap();
+        let (video, copy, sub) = (
+            dir.join("a.mkv"),
+            dir.join("a.annntube.mp4"),
+            dir.join("a.srt"),
+        );
+        std::fs::write(&sub, b"1").unwrap();
+        std::fs::write(&video, b"1").unwrap();
+        let in_use = |deleted: &Path| {
+            subtitle_in_use(&videos_given(&conn, &sub.to_string_lossy()), &sub, deleted)
+        };
+        assert!(!in_use(&video), "only by itself");
+        std::fs::write(&copy, b"1").unwrap();
+        assert!(in_use(&video), "by its copy");
+        assert!(in_use(&copy), "by the original");
+        std::fs::remove_file(&copy).unwrap();
+
+        let other = dir.join("other.mp4");
+        conn.execute(
+            "INSERT INTO media_meta(uri,source_id,title,subtitle_path,updated_at) \
+             VALUES(?1,'local','t',?2,1)",
+            params![other.to_string_lossy(), sub.to_string_lossy()],
+        )
+        .unwrap();
+        assert!(!in_use(&video), "that video is gone");
+        std::fs::write(&other, b"1").unwrap();
+        assert!(in_use(&video));
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

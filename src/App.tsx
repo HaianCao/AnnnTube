@@ -19,6 +19,7 @@ import { RemoteCard } from "./components/RemoteCard";
 import { detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
 import { applyTheme, loadTheme, restoreCustomThemeVars, THEMES, type ThemeId } from "./theme";
 import { restorePrefs, THEME_KEY } from "./prefs";
+import { NO_SUBTITLE } from "./subtitles";
 import { isErrorCode, LANG_KEY, useI18n, type Lang } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
@@ -662,7 +663,7 @@ export default function App() {
         name: m.title || v.name,
         description: m.description ?? undefined,
         tagsText: m.tags ?? undefined,
-        subtitlePath: m.subtitle_path ?? autoSub,
+        subtitlePath: m.subtitle_path === NO_SUBTITLE ? undefined : (m.subtitle_path ?? autoSub),
       };
     });
   }, [videos, remoteMedia]);

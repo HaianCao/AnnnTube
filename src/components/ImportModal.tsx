@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { useEscape } from "../a11y";
 import { open } from "@tauri-apps/plugin-dialog";
 import { importSubtitle, importVideos, upsertMediaMeta } from "../api";
-import { useI18n } from "../i18n";
+import { errorText, useI18n } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import type { VideoItem } from "../types";
 import { isInsideLibrary } from "../paths";
+import { NO_SUBTITLE } from "../subtitles";
 import { CloseIcon, FolderIcon, PlusIcon } from "./Icons";
 
 interface Props {
@@ -12,9 +14,13 @@ interface Props {
   initialPaths?: string[];
   editItem?: VideoItem | null;
   onClose: () => void;
-  /** `imported` lists the library paths of newly imported videos (empty when editing). */
-  onCompleted: (msg: string, imported: string[]) => void;
+  /** `imported` lists the library paths of newly imported videos (empty when
+   * editing); `withFailures`: `msg` also says what went wrong. */
+  onCompleted: (msg: string, imported: string[], withFailures?: boolean) => void;
 }
+
+/** A file's name without its folder and extension. */
+const baseName = (path: string) => path.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
 
 const MEDIA_EXTS = [
   "mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "3gp",
@@ -38,7 +44,7 @@ export function ImportModal({
   const [title, setTitle] = useState(() => {
     if (editItem?.name) return editItem.name;
     if (initVideos.length === 1) {
-      return initVideos[0].split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
+      return baseName(initVideos[0]);
     }
     return "";
   });
@@ -47,6 +53,9 @@ export function ImportModal({
   const [subPath, setSubPath] = useState(editItem?.subtitlePath ?? initSub);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // Copying goes on until it ends; leaving meanwhile would hide how it went.
+  const close = busy ? undefined : onClose;
+  useEscape(close);
 
   const pickVideoFiles = async () => {
     const picked = await open({
@@ -56,8 +65,7 @@ export function ImportModal({
     if (Array.isArray(picked) && picked.length > 0) {
       setPaths(picked);
       if (picked.length === 1 && !title) {
-        const name = picked[0].split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
-        setTitle(name);
+        setTitle(baseName(picked[0]));
       }
     }
   };
@@ -97,6 +105,7 @@ export function ImportModal({
         if (isLocal && savedSub && savedSub !== editItem.subtitlePath) {
           savedSub = await importSubtitle(savedSub, editItem.path);
         }
+        if (isLocal && !savedSub && editItem.subtitle_path) savedSub = NO_SUBTITLE;
         await upsertMediaMeta(
           editItem.mediaKey ?? editItem.path,
           editItem.sourceId ?? "local",
@@ -130,22 +139,33 @@ export function ImportModal({
 
       const report = await importVideos(paths, destDir.trim());
       const copied = report.imported;
+      const failed =
+        report.failed.length > 0
+          ? t("import.failedMsg", { n: report.failed.length, err: errorText(report.failed[0]) })
+          : "";
       if (copied.length === 0) {
         setErr(
-          report.skipped.length > 0
-            ? `${t("import.errNothingImported")} (${report.skipped.slice(0, 5).join(", ")})`
-            : t("import.errNothingImported"),
+          failed ||
+            (report.skipped.length > 0
+              ? `${t("import.errNothingImported")} (${report.skipped.slice(0, 5).join(", ")})`
+              : t("import.errNothingImported")),
         );
         setBusy(false);
         return;
       }
-      for (let i = 0; i < copied.length; i++) {
-        const destVideo = copied[i];
-        const fallbackName = destVideo.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ?? "Video";
+      // The videos are in the library by now: what goes wrong from here on is
+      // told, but must not have them imported a second time.
+      let subFailed = "";
+      for (const destVideo of copied) {
+        const fallbackName = baseName(destVideo) || "Video";
         const itemTitle = copied.length === 1 && title.trim() ? title.trim() : fallbackName;
         let savedSub: string | null = null;
         if (copied.length === 1 && subPath.trim()) {
-          savedSub = await importSubtitle(subPath.trim(), destVideo);
+          try {
+            savedSub = await importSubtitle(subPath.trim(), destVideo);
+          } catch (e) {
+            subFailed = t("import.subFailedMsg", { err: String(e) });
+          }
         }
         if (itemTitle !== fallbackName || description.trim() || tags.trim() || savedSub) {
           await upsertMediaMeta(
@@ -160,11 +180,11 @@ export function ImportModal({
           );
         }
       }
-      const msg = t("import.importedMsg", { n: copied.length });
-      onCompleted(
-        report.skipped.length > 0 ? `${msg} · ${t("import.skippedMsg", { n: report.skipped.length })}` : msg,
-        copied,
-      );
+      const parts = [t("import.importedMsg", { n: copied.length })];
+      if (report.skipped.length > 0) parts.push(t("import.skippedMsg", { n: report.skipped.length }));
+      if (failed) parts.push(failed);
+      if (subFailed) parts.push(subFailed);
+      onCompleted(parts.join(" · "), copied, !!(failed || subFailed));
     } catch (e) {
       setErr(String(e));
       setBusy(false);
@@ -172,11 +192,11 @@ export function ImportModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={close}>
       <div className="modal-card" role="dialog" aria-modal="true" aria-label={isEdit ? t("import.editTitle") : t("import.addTitle")} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>{isEdit ? t("import.editTitle") : t("import.addTitle")}</h3>
-          <button className="ghost-btn icon-only" onClick={onClose} title={t("import.cancel")}>
+          <button className="ghost-btn icon-only" onClick={close} disabled={busy} title={t("import.cancel")}>
             <CloseIcon size={16} />
           </button>
         </div>
@@ -224,8 +244,9 @@ export function ImportModal({
 
           {(isEdit || paths.length <= 1) && (
             <div className="field-group">
-              <label>{t("import.titleLabel")}</label>
+              <label htmlFor="import-title">{t("import.titleLabel")}</label>
               <input
+                id="import-title"
                 className="field-input"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -235,8 +256,9 @@ export function ImportModal({
           )}
 
           <div className="field-group">
-            <label>{t("import.descLabel")}</label>
+            <label htmlFor="import-desc">{t("import.descLabel")}</label>
             <textarea
+              id="import-desc"
               className="field-input"
               rows={2}
               value={description}
@@ -246,8 +268,9 @@ export function ImportModal({
           </div>
 
           <div className="field-group">
-            <label>{t("import.tagsLabel")}</label>
+            <label htmlFor="import-tags">{t("import.tagsLabel")}</label>
             <input
+              id="import-tags"
               className="field-input"
               value={tags}
               onChange={(e) => setTags(e.target.value)}

@@ -8,6 +8,8 @@ export interface VideoItem {
   thumbnail: string | null;
   progress: number; // 0..1
   watched: boolean;
+  /** When its place was last saved (milliseconds since 1970), if it was played. */
+  watched_at?: number | null;
   audioSrc?: string;
   subtitles?: RemoteSubtitle[];
   description?: string;
@@ -280,6 +282,8 @@ export interface ImportReport {
   imported: string[];
   /** File names left out (unsupported type or missing). */
   skipped: string[];
+  /** Why each file that could not be copied failed, as coded messages. */
+  failed: string[];
 }
 
 /** What the current device supports (from the Rust `get_capabilities` command). */

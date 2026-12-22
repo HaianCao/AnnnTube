@@ -390,6 +390,21 @@ pub fn upsert_media_meta(
     Ok(())
 }
 
+/// What was saved of the videos: every library video's (its title, notes and
+/// subtitles must not depend on how many others there are) and the online ones
+/// watched last.
+const SAVED_MEDIA_SQL: &str =
+    "SELECT m.uri, m.source_id, m.title, m.description, m.tags, m.subtitle_path,
+            m.thumbnail, m.duration, COALESCE(p.pos, 0), COALESCE(p.dur, m.duration), m.updated_at,
+            m.details, m.media_kind
+     FROM media_meta m
+     LEFT JOIN progress p ON p.path = m.uri
+     WHERE m.source_id = 'local' OR m.uri IN (
+         SELECT uri FROM media_meta WHERE source_id <> 'local'
+         ORDER BY updated_at DESC LIMIT ?1)
+     ORDER BY m.updated_at DESC";
+const MAX_ONLINE_MEDIA: u32 = 2000;
+
 #[tauri::command]
 pub fn list_remote_media(
     app: tauri::AppHandle,
@@ -399,19 +414,9 @@ pub fn list_remote_media(
     // the source's extension as installed now.
     let rules = crate::plugins::short_rules(&app);
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT m.uri, m.source_id, m.title, m.description, m.tags, m.subtitle_path,
-                    m.thumbnail, m.duration, COALESCE(p.pos, 0), COALESCE(p.dur, m.duration), m.updated_at,
-                    m.details, m.media_kind
-             FROM media_meta m
-             LEFT JOIN progress p ON p.path = m.uri
-             ORDER BY m.updated_at DESC
-             LIMIT 2000",
-        )
-        .map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(SAVED_MEDIA_SQL).map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map([MAX_ONLINE_MEDIA], |r| {
             let dur: f64 = r.get(7)?;
             let pos: f64 = r.get(8)?;
             let pdur: f64 = r.get(9)?;
@@ -525,6 +530,10 @@ pub fn set_setting(
 // Off the UI thread: touches the disk or spawns a process.
 #[tauri::command(async)]
 pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), String> {
+    // Its job would come back into the emptied list, without its record.
+    if crate::compress::is_compress_running() {
+        return Err(err!("compress.running"));
+    }
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -946,6 +955,28 @@ mod tests {
 
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn library_videos_keep_their_titles_however_many_online_ones_there_are() {
+        let conn = init_db_at(Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO media_meta(uri,source_id,title,updated_at) VALUES
+               ('D:\\v\\a.mp4', 'local', 'Renamed long ago', 1),
+               ('D:\\v\\b.mp4', 'local', 'Renamed too', 2),
+               ('https://s.example/1', 'yt', 'One', 10),
+               ('https://s.example/2', 'yt', 'Two', 20),
+               ('https://s.example/3', 'yt', 'Three', 30);",
+        )
+        .unwrap();
+        let titles: Vec<String> = conn
+            .prepare(SAVED_MEDIA_SQL)
+            .unwrap()
+            .query_map([2], |r| r.get(2))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(titles, ["Three", "Two", "Renamed too", "Renamed long ago"]);
     }
 
     #[test]
