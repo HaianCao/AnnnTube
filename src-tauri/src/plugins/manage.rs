@@ -342,6 +342,10 @@ pub fn uninstall_marketplace_extension(
 ) -> Result<(), String> {
     let dir = registry::plugins_dir(&app);
     registry::remove_manifest_from(&dir, &id)?;
+    // Its account goes with it. The extension is gone either way.
+    if let Err(e) = sign_out(&app, &id) {
+        eprintln!("[plugins] forgetting the account of {id} failed: {e}");
+    }
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     for key in [
         enabled_key(&id),

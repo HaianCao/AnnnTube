@@ -74,6 +74,11 @@ pub struct PluginManifest {
     pub search_prefix: Option<String>,
     #[serde(default)]
     pub login_url: Option<String>,
+    /// The cookie the site sets once the user is signed in, e.g. `sessionid`.
+    /// With it the app can open `login_url` in a window of its own and tell
+    /// when the user is done; without it they sign in in their browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_cookie: Option<String>,
     #[serde(default)]
     pub icon_svg: Option<String>,
     #[serde(default)]
@@ -446,6 +451,7 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
         color_scheme: m.color_scheme.clone(),
         domains: m.domains.clone(),
         login_url: m.login_url.clone(),
+        login_cookie: m.login_cookie.clone(),
         icon_svg: m.icon_svg.clone(),
         readme: m.readme.clone(),
         changelog: m.changelog.clone(),
@@ -892,6 +898,15 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     }
     if m.kind == "source" && (m.domains.is_empty() || m.domains.len() > 10) {
         return Err("A source must list 1–10 valid domains".into());
+    }
+    if let Some(name) = &m.login_cookie {
+        let ok = (1..=64).contains(&name.len())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if !ok || m.login_url.is_none() {
+            return Err("login_cookie must be a cookie name and needs a login_url".into());
+        }
     }
     for d in &m.domains {
         let dl = d.trim();
@@ -1670,6 +1685,7 @@ mod tests {
             domains: vec!["bad.com".into()],
             search_prefix: None,
             login_url: None,
+            login_cookie: None,
             icon_svg: None,
             readme: None,
             changelog: None,
@@ -1714,6 +1730,7 @@ mod tests {
             domains: vec!["example.com".into()],
             search_prefix: Some("yt; rm -rf".into()),
             login_url: None,
+            login_cookie: None,
             icon_svg: None,
             readme: None,
             changelog: None,
@@ -1759,6 +1776,7 @@ mod tests {
             domains: vec!["twitch.tv".into()],
             search_prefix: None,
             login_url: Some("https://www.twitch.tv/login".into()),
+            login_cookie: Some("auth-token".into()),
             icon_svg: None,
             readme: None,
             changelog: None,
@@ -2136,14 +2154,16 @@ mod tests {
     }
 
     #[test]
-    fn a_source_may_have_an_embedded_player() {
-        let m = source_manifest(serde_json::json!({
+    fn a_source_may_be_signed_in_to_and_have_an_embedded_player() {
+        let mut m = source_manifest(serde_json::json!({
             "embed_url_rule": {
                 "pattern": r"^https://www\.example\.com/(\d+)$",
                 "replace": "https://player.example.com/video/$1",
             },
             "embed_referer": "https://www.example.com/",
         }));
+        m.login_url = Some("https://www.example.com/login".into());
+        m.login_cookie = Some("auth-token".into());
         assert!(registry::validate_manifest(&m).is_ok());
         let rule = m.ytdlp.as_ref().unwrap().embed_url_rule.clone().unwrap();
         assert_eq!(
@@ -2152,6 +2172,11 @@ mod tests {
         );
         assert_eq!(rule.apply("https://www.example.com/user/42"), None);
 
+        m.login_cookie = Some("a=b; c".into());
+        assert!(registry::validate_manifest(&m).is_err(), "not a name");
+        m.login_cookie = Some("auth-token".into());
+        m.login_url = None;
+        assert!(registry::validate_manifest(&m).is_err(), "no login_url");
         for bad in [
             serde_json::json!({ "embed_referer": "https://www.example.com/" }),
             serde_json::json!({ "embed_url_rule": {

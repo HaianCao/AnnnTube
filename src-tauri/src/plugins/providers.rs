@@ -134,7 +134,7 @@ pub fn ytdlp_list(
             "--playlist-end",
             &end.to_string(),
         ]);
-        ctx.cookies.apply(&mut cmd);
+        let _cookies = ctx.cookies.apply(ctx.app, &mut cmd);
         if let Some(args) = locale_args {
             cmd.args(["--extractor-args", args]);
         }
@@ -317,6 +317,7 @@ impl SourcePlugin for LocalPlugin {
             color_scheme: None,
             domains: vec![],
             login_url: None,
+            login_cookie: None,
             icon_svg: None,
             readme: None,
             changelog: None,

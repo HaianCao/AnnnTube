@@ -132,6 +132,10 @@ pub struct Platform {
     pub storage: Box<dyn Storage>,
 }
 
+/// Whether sources can be signed in to in a window of the app. It needs a
+/// browser profile per window, tried on Windows only so far.
+pub const SIGN_IN_WINDOW: bool = cfg!(windows);
+
 /// What the current device can do; sent to the frontend as-is.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Capabilities {
@@ -146,6 +150,8 @@ pub struct Capabilities {
     pub external_engine: bool,
     /// yt-dlp can reuse a desktop browser's login session.
     pub browser_cookies: bool,
+    /// Sources can be signed in to in a window of the app.
+    pub sign_in_window: bool,
     pub reveal_in_folder: bool,
     pub trash: bool,
     pub folder_picker: bool,

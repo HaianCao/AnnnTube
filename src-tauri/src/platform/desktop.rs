@@ -128,6 +128,7 @@ pub fn capabilities() -> Capabilities {
         compress: ffmpeg,
         external_engine: true,
         browser_cookies: true,
+        sign_in_window: super::SIGN_IN_WINDOW,
         reveal_in_folder: true,
         trash: true,
         folder_picker: true,

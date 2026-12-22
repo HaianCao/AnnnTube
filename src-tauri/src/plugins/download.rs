@@ -313,7 +313,7 @@ fn run_ytdlp(
         "--print",
         dlsize::PRINT_SIZES[1],
     ]);
-    ctx.cookies.apply(&mut cmd);
+    let _cookies = ctx.cookies.apply(ctx.app, &mut cmd);
     apply_extra_args(&mut cmd, ctx);
     let ff = ffmpeg_path();
     if let Some(dir) = ff.parent().filter(|p| !p.as_os_str().is_empty()) {

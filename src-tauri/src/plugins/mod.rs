@@ -189,6 +189,8 @@ pub struct PluginInfo {
     pub color_scheme: Option<String>,
     pub domains: Vec<String>,
     pub login_url: Option<String>,
+    /// See `PluginManifest::login_cookie`.
+    pub login_cookie: Option<String>,
     pub icon_svg: Option<String>,
     pub readme: Option<String>,
     pub changelog: Option<String>,
@@ -715,6 +717,7 @@ mod tests {
                 domains: vec!["youtube.com".into(), "youtu.be".into()],
                 search_prefix: Some("ytsearch".into()),
                 login_url: None,
+                login_cookie: None,
                 icon_svg: None,
                 readme: None,
                 changelog: None,

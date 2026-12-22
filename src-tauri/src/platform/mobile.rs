@@ -53,6 +53,7 @@ pub fn capabilities() -> Capabilities {
         compress: false,
         external_engine: false,
         browser_cookies: false,
+        sign_in_window: super::SIGN_IN_WINDOW,
         reveal_in_folder: false,
         trash: false,
         folder_picker: false,

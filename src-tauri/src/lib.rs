@@ -47,10 +47,18 @@ pub fn run() {
                 eprintln!("[db] pruning online video details failed: {e}");
             }
             app.manage(db::DbState(Mutex::new(conn)));
+            plugins::clear_cookie_files(app.handle());
             compress::reconcile_jobs(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            // A source's sign-in window: closing it leaves the app running.
+            _ if window.label() != "main" => {}
+            // Nor does such a window keep the app running.
+            tauri::WindowEvent::Destroyed => {
+                plugins::close_sign_in_popups();
+                window.app_handle().exit(0);
+            }
             tauri::WindowEvent::CloseRequested { .. } => {
                 compress::kill_active_ffmpeg_on_exit();
                 let _ = plugins::cancel_download(None);
@@ -117,6 +125,10 @@ pub fn run() {
             plugins::cancel_download,
             plugins::logs::plugin_logs,
             plugins::logs::clear_plugin_logs,
+            plugins::plugin_account,
+            plugins::plugin_sign_in,
+            plugins::plugin_cancel_sign_in,
+            plugins::plugin_sign_out,
             plugins::plugin_check_browser,
             plugins::settings::plugin_settings,
             plugins::settings::set_plugin_settings,

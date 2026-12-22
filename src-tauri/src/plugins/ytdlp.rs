@@ -159,7 +159,7 @@ pub fn default_ytdlp_resolve(
             "--no-warnings",
             "--dump-single-json",
         ]);
-        ctx.cookies.apply(&mut cmd);
+        let _cookies = ctx.cookies.apply(ctx.app, &mut cmd);
         apply_extra_args(&mut cmd, ctx);
         // Last, after "--": a link can never be read as an option.
         cmd.args(["--", url]);
