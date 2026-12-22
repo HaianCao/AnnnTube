@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { pressable } from "../a11y";
 import { useI18n, type I18nKey } from "../i18n";
 import type { CollectionKind, RemoteVideoItem } from "../types";
-import { cardThumbnail } from "../mediaFormat";
+import { cardThumbnail, sourceLine } from "../mediaFormat";
 import { CardTitle } from "./CardTitle";
 import { GridIcon } from "./Icons";
 
@@ -23,7 +23,7 @@ export function CollectionCard({ item, onOpen }: { item: RemoteVideoItem; onOpen
   const label = t(collectionKindLabel(kind));
   return (
     <div className={`card collection-card kind-${kind}`}>
-      <div className="thumb-wrap collection-thumb" {...pressable(onOpen, t("coll.openNamed", { title: item.title }))}>
+      <div className="thumb-wrap" {...pressable(onOpen, t("coll.openNamed", { title: item.title }))}>
         {item.thumbnail ? (
           <img className="thumb-img" src={cardThumbnail(item.thumbnail, false) ?? undefined} alt="" loading="lazy" referrerPolicy="no-referrer" />
         ) : (
@@ -41,7 +41,7 @@ export function CollectionCard({ item, onOpen }: { item: RemoteVideoItem; onOpen
       </div>
       <div className="card-meta">
         <CardTitle text={item.title} />
-        <div className="card-sub">{item.uploader ? `${item.plugin_name} · ${item.uploader}` : item.plugin_name}</div>
+        <div className="card-sub">{sourceLine(item.plugin_name, item.uploader)}</div>
         <div className="remote-card-actions">
           <button className="btn accent" onClick={onOpen}>
             <GridIcon size={12} />

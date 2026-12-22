@@ -638,20 +638,6 @@ export default function App() {
     };
   }, [root, refreshKey]);
 
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setCtxMenu(null);
-    };
-    window.addEventListener("click", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [ctxMenu]);
-
   const localWithMeta = useMemo(() => {
     const metaByUri = new Map(remoteMedia.map((m) => [m.uri, m]));
     return videos.map((v) => {

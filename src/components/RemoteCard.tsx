@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { moveMenuFocus, pressable } from "../a11y";
+import { useState, type ReactNode } from "react";
+import { pressable } from "../a11y";
 import { fmtDuration } from "../api";
 import { useI18n } from "../i18n";
 import { cardThumbnail } from "../mediaFormat";
 import type { MediaDetails } from "../types";
 import { CardTitle } from "./CardTitle";
+import { ContextMenu } from "./ContextMenu";
 import { DownloadIcon, FilmIcon, MoreIcon, PlaySolidIcon } from "./Icons";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 
@@ -29,51 +30,6 @@ export interface CardMenuItem {
   label: string;
   icon?: ReactNode;
   onClick: () => void;
-}
-
-/** A card's menu at x, y; any click elsewhere or Escape closes it. */
-function CardMenu({ x, y, items, onClose }: { x: number; y: number; items: CardMenuItem[]; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("click", onClose);
-    window.addEventListener("contextmenu", onClose);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("click", onClose);
-      window.removeEventListener("contextmenu", onClose);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
-  }, []);
-  return (
-    <div
-      ref={ref}
-      className="ctx-menu"
-      role="menu"
-      onKeyDown={moveMenuFocus}
-      style={{ left: Math.min(x, window.innerWidth - 260), top: Math.min(y, window.innerHeight - 50 * items.length - 20) }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      {items.map((it) => (
-        <button
-          key={it.label}
-          role="menuitem"
-          onClick={() => {
-            onClose();
-            it.onClick();
-          }}
-        >
-          {it.icon}
-          <span>{it.label}</span>
-        </button>
-      ))}
-    </div>
-  );
 }
 
 export function RemoteCard({
@@ -165,7 +121,23 @@ export function RemoteCard({
           </div>
         )}
       </div>
-      {menuAt && menu && <CardMenu x={menuAt.x} y={menuAt.y} items={menu} onClose={() => setMenuAt(null)} />}
+      {menuAt && menu && (
+        <ContextMenu x={menuAt.x} y={menuAt.y} onClose={() => setMenuAt(null)}>
+          {menu.map((it) => (
+            <button
+              key={it.label}
+              role="menuitem"
+              onClick={() => {
+                setMenuAt(null);
+                it.onClick();
+              }}
+            >
+              {it.icon}
+              <span>{it.label}</span>
+            </button>
+          ))}
+        </ContextMenu>
+      )}
     </div>
   );
 }

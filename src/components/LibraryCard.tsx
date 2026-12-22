@@ -4,7 +4,7 @@ import { CardTitle } from "./CardTitle";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 import { CheckIcon, FilmIcon, PlaySolidIcon } from "./Icons";
 import { fmtDuration, fmtSize, thumbUrl } from "../api";
-import { cardThumbnail, fmtDate } from "../mediaFormat";
+import { cardThumbnail, fmtDate, sourceLine } from "../mediaFormat";
 import { sourceLabel } from "../media/adapter";
 import { useI18n } from "../i18n";
 import type { VideoItem } from "../types";
@@ -20,9 +20,11 @@ export function Thumb({ item }: { item: VideoItem }) {
     let alive = true;
     setLocalUrl("");
     if (thumb && !isRemote) {
-      void thumbUrl(thumb).then((u) => {
-        if (alive) setLocalUrl(u);
-      });
+      void thumbUrl(thumb)
+        .then((u) => {
+          if (alive) setLocalUrl(u);
+        })
+        .catch(() => undefined);
     }
     return () => {
       alive = false;
@@ -89,7 +91,7 @@ export function Card({
         {isRemote ? (
           <>
             <div className="card-sub">
-              {item.uploader ? `${sourceLabel(item.sourceId!)} · ${item.uploader}` : sourceLabel(item.sourceId!)}
+              {sourceLine(sourceLabel(item.sourceId!), item.uploader)}
               <VerifiedMark details={details} />
             </div>
             <StatsLine details={details} />

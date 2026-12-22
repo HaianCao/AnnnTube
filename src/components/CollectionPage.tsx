@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { pressable } from "../a11y";
 import { useI18n } from "../i18n";
+import { sourceLine } from "../mediaFormat";
 import type { CollectionKind, RemoteVideoItem } from "../types";
 import { CollectionCard, collectionKindLabel } from "./CollectionCard";
 import { ArrowLeftIcon, RefreshIcon } from "./Icons";
@@ -79,9 +80,7 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
               <RemoteCard
                 key={r.webpage_url}
                 title={r.title}
-                subtitle={[r.episode ? t("coll.episode", { n: r.episode }) : r.plugin_name, r.uploader]
-                  .filter(Boolean)
-                  .join(" · ")}
+                subtitle={sourceLine(r.episode ? t("coll.episode", { n: r.episode }) : r.plugin_name, r.uploader)}
                 thumbnail={r.thumbnail}
                 duration={r.duration}
                 isShort={r.media_kind === "short"}

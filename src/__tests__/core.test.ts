@@ -18,6 +18,7 @@ import { domainsOverlap, sharedDomains } from "../extensionDomains";
 import { pressable } from "../a11y";
 import { isInsideLibrary } from "../paths";
 import { fmtCount, sourceLine } from "../mediaFormat";
+import { menuOffset } from "../components/ContextMenu";
 import { outputSize } from "../webglCas";
 import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
@@ -508,6 +509,14 @@ describe("the enhanced picture's size", () => {
     expect(outputSize(2880, 2160, 1920, 1080)).toEqual({ width: 1920, height: 1440 });
     // A box not laid out yet.
     expect(outputSize(640, 360, 0, 0)).toEqual({ width: 640, height: 360 });
+  });
+});
+
+describe("context menus", () => {
+  it("stay inside the window", () => {
+    expect(menuOffset(100, 200, 800)).toBe(100);
+    expect(menuOffset(700, 200, 800)).toBe(592);
+    expect(menuOffset(700, 900, 800)).toBe(8);
   });
 });
 

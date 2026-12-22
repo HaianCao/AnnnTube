@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from "react";
 import { planRecBlocks, type RecBlock } from "../homeLayout";
 import { useI18n } from "../i18n";
+import { sourceLine } from "../mediaFormat";
 import type { RemoteVideoItem } from "../types";
 import { CollectionShelf } from "./CollectionCard";
 import { RefreshIcon, SearchIcon, ShortsIcon } from "./Icons";
@@ -79,9 +80,8 @@ export function HomeFeed({
       )}
       {loading && items.length === 0 && <CardSkeletons cols={cols.video} />}
       {(() => {
-        const visibleRecs = items;
-        const recVideos = visibleRecs.filter((r) => r.media_kind !== "short");
-        const recShorts = visibleRecs.filter((r) => r.media_kind === "short");
+        const recVideos = items.filter((r) => r.media_kind !== "short");
+        const recShorts = items.filter((r) => r.media_kind === "short");
         const sections: ReactNode[] = [];
         const key = `${cols.video}|${cols.short}|${layoutKey}`;
         const shownBlocks = layoutRef.current?.key === key ? layoutRef.current.blocks : [];
@@ -97,66 +97,61 @@ export function HomeFeed({
         layoutRef.current = { key, blocks };
         for (const b of blocks) {
           if (b.kind === "videos") {
-            const vSlice = recVideos.slice(b.start, b.start + b.count);
-          sections.push(
-            <VirtualGrid
-              key={`rv-${b.start}`}
-              className="grid"
-              cols={cols.video}
-              style={b.start > 0 ? { marginTop: 22 } : undefined}
-              items={vSlice}
-              render={(r) => (
-                <RemoteCard
-                  key={r.webpage_url}
-                  title={r.title}
-                  subtitle={r.uploader ? `${r.plugin_name} · ${r.uploader}` : r.plugin_name}
-                  thumbnail={r.thumbnail}
-                  duration={r.duration}
-                  details={r}
-                  resolving={resolvingUrl === r.webpage_url}
-                  canDownload
-                  onPlay={() => onPlayUrl(r.webpage_url, r.title)}
-                  onDownload={() => onDownload(r.webpage_url, r.title)}
-                  menu={menuFor(r)}
-                />
-              )}
-            />,
-          );
-          } else {
-            const sSlice = recShorts.slice(b.start, b.start + b.count);
-          const baseIdx = b.start;
-          sections.push(
-            <div key={`rs-${b.start}`} style={{ marginTop: 22 }}>
-              <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <ShortsIcon size={15} />
-                <span>{t("lib.treeShorts")}</span>
-              </h4>
+            sections.push(
               <VirtualGrid
-                className="grid shorts-grid"
-                cols={cols.short}
-                estimateRowHeight={330}
-                items={sSlice}
-                render={(r, i) => (
+                key={`rv-${b.start}`}
+                className="grid"
+                cols={cols.video}
+                style={b.start > 0 ? { marginTop: 22 } : undefined}
+                items={recVideos.slice(b.start, b.start + b.count)}
+                render={(r) => (
                   <RemoteCard
                     key={r.webpage_url}
                     title={r.title}
-                    subtitle={r.plugin_name}
+                    subtitle={sourceLine(r.plugin_name, r.uploader)}
                     thumbnail={r.thumbnail}
                     duration={r.duration}
                     details={r}
-                    isShort
                     resolving={resolvingUrl === r.webpage_url}
                     canDownload
-                    onPlay={() =>
-                      onOpenShort(baseIdx + i)
-                    }
+                    onPlay={() => onPlayUrl(r.webpage_url, r.title)}
                     onDownload={() => onDownload(r.webpage_url, r.title)}
                     menu={menuFor(r)}
                   />
                 )}
-              />
-            </div>,
-          );
+              />,
+            );
+          } else {
+            sections.push(
+              <div key={`rs-${b.start}`} style={{ marginTop: 22 }}>
+                <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <ShortsIcon size={15} />
+                  <span>{t("lib.treeShorts")}</span>
+                </h4>
+                <VirtualGrid
+                  className="grid shorts-grid"
+                  cols={cols.short}
+                  estimateRowHeight={330}
+                  items={recShorts.slice(b.start, b.start + b.count)}
+                  render={(r, i) => (
+                    <RemoteCard
+                      key={r.webpage_url}
+                      title={r.title}
+                      subtitle={r.plugin_name}
+                      thumbnail={r.thumbnail}
+                      duration={r.duration}
+                      details={r}
+                      isShort
+                      resolving={resolvingUrl === r.webpage_url}
+                      canDownload
+                      onPlay={() => onOpenShort(b.start + i)}
+                      onDownload={() => onDownload(r.webpage_url, r.title)}
+                      menu={menuFor(r)}
+                    />
+                  )}
+                />
+              </div>,
+            );
           }
         }
         return sections;
