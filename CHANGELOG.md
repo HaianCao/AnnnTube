@@ -22,7 +22,7 @@ What users notice in each version. Versions follow
 - A search or filter that finds nothing says so, and a filter can be cleared from there.
 - Continue Watching shows what was watched last first.
 - Home shows its videos without waiting for Shorts and playlists; the row of playlists is under the first videos and shows the last one at once.
-- Recommendations favor the sources you watch most, topic by topic, and leave room for the others.
+- Recommendations favor the sources you watch most, topic by topic, learn from how much of a video you watch rather than only from opening it, and keep trying other sources and new topics.
 - Uninstalling a theme or language extension goes back to the look or language used before it.
 
 ### Fixed

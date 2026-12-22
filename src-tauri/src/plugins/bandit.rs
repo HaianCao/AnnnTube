@@ -3,7 +3,8 @@
 //! Every recommendation belongs to a few "arms": how its source found it (its
 //! own recommendations, like a video the user watched, a topic, an explore
 //! topic), its channel, and the query that found it. An arm keeps how many of
-//! its videos were shown and how many of those the user then opened, both
+//! its videos were shown and how many of those the user then watched, one
+//! opened and left counting for a fraction of one watched to the end, both
 //! fading with a half-life so that a taste can change.
 //!
 //! For each page, every arm draws a likely open rate from its Beta posterior.
@@ -21,6 +22,13 @@ const HALF_LIFE_MS: f64 = 21.0 * 86_400_000.0;
 /// opened, as sure as ten showings.
 pub(super) const PRIOR_RATE: f64 = 0.1;
 const PRIOR_WEIGHT: f64 = 10.0;
+/// Opening a video counts this much by itself, and watching it adds the more
+/// of it is watched: a title that is opened and left at once says little.
+const OPEN_REWARD: f64 = 0.2;
+const WATCH_REWARD: f64 = 1.3;
+/// How much more of a video must have been watched to count it again; the
+/// place in it is saved every few seconds.
+const WATCH_STEP: f64 = 0.1;
 /// Opening a Short counts this much: the Shorts player moves on to the next
 /// by itself and with a swipe, so watching one says less than a click.
 const SHORT_REWARD: f64 = 0.3;
@@ -231,7 +239,7 @@ pub(super) fn record_shown(conn: &rusqlite::Connection, shown: &[(String, Vec<St
             continue;
         }
         let _ = tx.execute(
-            "INSERT OR REPLACE INTO rec_shown(link,arms,at) VALUES(?1,?2,?3)",
+            "INSERT OR REPLACE INTO rec_shown(link,arms,at,credited) VALUES(?1,?2,?3,NULL)",
             rusqlite::params![key, arms.join("\n"), now],
         );
         for arm in arms {
@@ -243,32 +251,72 @@ pub(super) fn record_shown(conn: &rusqlite::Connection, shown: &[(String, Vec<St
     let _ = tx.commit();
 }
 
-/// The arms a shown video belongs to, taken off the shown list.
-fn take_shown(conn: &rusqlite::Connection, url: &str) -> Vec<String> {
-    let key = link(url);
-    let arms: Option<String> = conn
-        .query_row("SELECT arms FROM rec_shown WHERE link=?1", [&key], |r| {
-            r.get(0)
-        })
-        .ok();
-    let _ = conn.execute("DELETE FROM rec_shown WHERE link=?1", [&key]);
-    arms.map(|a| a.lines().map(str::to_string).collect())
-        .unwrap_or_default()
+/// The arms a shown video belongs to, and what they were credited for it,
+/// `None` when it was not opened.
+fn shown_arms(conn: &rusqlite::Connection, key: &str) -> Option<(Vec<String>, Option<f64>)> {
+    conn.query_row(
+        "SELECT arms, credited FROM rec_shown WHERE link=?1",
+        [key],
+        |r| {
+            let arms: String = r.get(0)?;
+            Ok((arms.lines().map(str::to_string).collect(), r.get(1)?))
+        },
+    )
+    .ok()
 }
 
-/// A video was played: if the feed had shown it, its arms are credited, once.
+/// Brings what the arms of a shown video are credited for it up to `reward`.
+fn credit(conn: &rusqlite::Connection, key: &str, reward: f64, now: i64) {
+    let Some((arms, had)) = shown_arms(conn, key) else {
+        return;
+    };
+    let more = reward - had.unwrap_or(0.0);
+    if more <= 0.0 {
+        return;
+    }
+    let _ = conn.execute(
+        "UPDATE rec_shown SET credited=?2 WHERE link=?1",
+        rusqlite::params![key, reward],
+    );
+    for arm in arms {
+        bump(conn, &arm, 0.0, more, now);
+    }
+}
+
+/// A video was opened: if the feed had shown it, its arms are credited, once.
 /// `short`: played in the Shorts player.
 pub fn credit_recommendation(conn: &rusqlite::Connection, path: &str, short: bool, now: i64) {
-    let reward = if short { SHORT_REWARD } else { 1.0 };
-    for arm in take_shown(conn, path) {
-        bump(conn, &arm, 0.0, reward, now);
+    let reward = if short { SHORT_REWARD } else { OPEN_REWARD };
+    credit(conn, &link(path), reward, now);
+}
+
+/// `fraction` of a video has been watched: if it was opened from the feed,
+/// its arms are credited for that too.
+pub fn credit_watching(conn: &rusqlite::Connection, path: &str, fraction: f64, now: i64) {
+    if !fraction.is_finite() || !path.contains("://") {
+        return;
+    }
+    let key = link(path);
+    let Some((_, Some(had))) = shown_arms(conn, &key) else {
+        return;
+    };
+    // The credits at the end do not count as unwatched.
+    let watched = (fraction.clamp(0.0, 1.0) / 0.95).min(1.0);
+    let reward = OPEN_REWARD + WATCH_REWARD * watched;
+    if reward - had >= WATCH_REWARD * WATCH_STEP || (watched >= 1.0 && reward > had) {
+        credit(conn, &key, reward, now);
     }
 }
 
 /// A recommended video was hidden: its arms count it as shown several times
 /// and never opened.
 pub(super) fn penalize_hidden(conn: &rusqlite::Connection, url: &str, now: i64) {
-    for arm in take_shown(conn, url) {
+    let key = link(url);
+    let Some((arms, _)) = shown_arms(conn, &key) else {
+        return;
+    };
+    let _ = conn.execute("DELETE FROM rec_shown WHERE link=?1", [&key]);
+    for arm in arms {
         bump(conn, &arm, HIDE_PENALTY, 0.0, now);
     }
 }
@@ -326,27 +374,41 @@ mod tests {
         );
         credit_recommendation(&conn, "http://www.site.com/v/1/", false, 10 * day);
         credit_recommendation(&conn, "https://site.com/v/1", false, 10 * day);
+        credit_watching(&conn, "https://site.com/v/2", 0.9, 10 * day);
         penalize_hidden(&conn, "https://site.com/v/2", 10 * day);
         let now = Arms::read(&conn, 10 * day);
         assert_eq!(
             now.get("src:yt:topic"),
             ArmStat {
                 shown: 1.0,
-                won: 1.0
+                won: OPEN_REWARD
             },
             "credited once"
         );
+        // Watching it counts as it goes on, up to its end, and no more after.
+        let won = |at: i64| Arms::read(&conn, at).get("src:yt:topic").won;
+        let watch = |f: f64| credit_watching(&conn, "https://site.com/v/1", f, 10 * day);
+        watch(0.01);
+        assert_eq!(won(10 * day), OPEN_REWARD, "too little to count");
+        watch(0.475);
+        assert!((won(10 * day) - OPEN_REWARD - WATCH_REWARD / 2.0).abs() < 1e-9);
+        watch(0.2);
+        watch(0.96);
+        watch(1.0);
+        watch(f64::NAN);
+        let full = OPEN_REWARD + WATCH_REWARD;
+        assert!((won(10 * day) - full).abs() < 1e-9);
         assert_eq!(now.get("src:yt:feed").shown, 1.0 + HIDE_PENALTY);
         assert_eq!(
             now.get("ch:yt:chan"),
             ArmStat {
                 shown: 2.0 + HIDE_PENALTY,
-                won: 1.0
+                won: OPEN_REWARD
             }
         );
         let later = Arms::read(&conn, 31 * day);
         assert!(
-            (later.get("src:yt:topic").won - 0.5).abs() < 1e-9,
+            (later.get("src:yt:topic").won - full / 2.0).abs() < 1e-9,
             "half after the half-life"
         );
         let _ = std::fs::remove_dir_all(&dir);

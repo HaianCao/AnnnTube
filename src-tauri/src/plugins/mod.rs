@@ -28,7 +28,7 @@ mod ytdlp;
 mod bandit;
 mod rank;
 
-pub use bandit::credit_recommendation;
+pub use bandit::{credit_recommendation, credit_watching};
 pub use collections::*;
 pub use download::*;
 pub use engine::*;

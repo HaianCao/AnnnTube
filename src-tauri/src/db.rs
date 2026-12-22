@@ -70,7 +70,7 @@ pub fn init_db_at(path: &Path) -> Result<Connection, String> {
 }
 
 /// The schema version this build writes, kept in SQLite's `user_version`.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// Brings an older database up to `SCHEMA_VERSION`, one step at a time, each
 /// step in a transaction with the version it reaches. A database from a newer
@@ -151,6 +151,20 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 at INTEGER NOT NULL
              );
              PRAGMA user_version = 3;
+             COMMIT;",
+        )
+        .map_err(|e| {
+            let _ = conn.execute_batch("ROLLBACK;");
+            err!("db.upgrade", e = e)
+        })?;
+    }
+    if version < 4 {
+        // What a recommended video was credited for once opened, which grows
+        // as it is watched; null until then.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE rec_shown ADD COLUMN credited REAL;
+             PRAGMA user_version = 4;
              COMMIT;",
         )
         .map_err(|e| {
@@ -252,6 +266,7 @@ pub fn save_progress(
         params![path, pos, dur, now_ms()],
     )
     .map_err(|e| e.to_string())?;
+    crate::plugins::credit_watching(&conn, &path, pos / dur, now_ms());
     Ok(())
 }
 
@@ -286,6 +301,7 @@ pub fn mark_watched(path: String, dur: f64, db: State<'_, DbState>) -> Result<()
         params![path, d, d, now_ms()],
     )
     .map_err(|e| e.to_string())?;
+    crate::plugins::credit_watching(&conn, &path, 1.0, now_ms());
     Ok(())
 }
 

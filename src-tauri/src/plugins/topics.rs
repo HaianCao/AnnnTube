@@ -560,8 +560,21 @@ pub(super) fn pick_page_queries(
             explore: false,
         })
         .collect();
+    // Every other page takes the explore topic most opened of late, or one
+    // hardly tried; the pages between go through them all in turn, so that
+    // none is given up for good.
+    let by_turn = topics[page_idx % topics.len()];
+    let topic = if page_idx.is_multiple_of(2) {
+        by_turn
+    } else {
+        topics
+            .iter()
+            .map(|t| (*t, draw(&query_arm(t))))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(by_turn, |(t, _)| t)
+    };
     out.push(explore(
-        topics[page_idx % topics.len()],
+        topic,
         (page / topics.len()) as u32 * RECS_PAGE_STEP,
     ));
     out
@@ -874,10 +887,10 @@ mod tests {
             rare_at_all += own.iter().filter(|q| *q == "rare").count();
             assert_eq!(own.len(), 2);
             assert_ne!(own[0], own[1]);
-            assert_eq!(
-                explore,
-                [EXPLORE_TOPICS_EN[seeded_page(page, 7) as usize % EXPLORE_TOPIC_COUNT]]
-            );
+            let turn = seeded_page(page, 7) as usize;
+            if turn.is_multiple_of(2) {
+                assert_eq!(explore, [EXPLORE_TOPICS_EN[turn % EXPLORE_TOPIC_COUNT]]);
+            }
             *first.entry(own[0].clone()).or_insert(0) += 1;
         }
         assert!(
