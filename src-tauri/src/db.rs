@@ -16,7 +16,7 @@ pub fn db_path(app: &AppHandle) -> PathBuf {
     dir.join("annntube.db")
 }
 
-pub fn init_db_at(path: &PathBuf) -> Result<Connection, String> {
+pub fn init_db_at(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
@@ -464,17 +464,35 @@ pub fn clear_history(db: State<'_, DbState>) -> Result<(), String> {
     Ok(())
 }
 
+/// A stored setting; `None` when it was never set.
+pub fn setting(conn: &Connection, key: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT value FROM settings WHERE key=?1",
+        params![key],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+pub fn write_setting(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2",
+        params![key, value],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub fn remove_setting(conn: &Connection, key: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM settings WHERE key=?1", params![key])
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn get_setting(key: String, db: State<'_, DbState>) -> Result<String, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    let v: String = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key=?1",
-            params![key],
-            |r| r.get(0),
-        )
-        .unwrap_or_default();
-    Ok(v)
+    Ok(setting(&conn, &key).unwrap_or_default())
 }
 
 #[tauri::command]
@@ -490,11 +508,7 @@ pub fn set_setting(
     }
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2",
-            params![key, value],
-        )
-        .map_err(|e| e.to_string())?;
+        write_setting(&conn, &key, &value)?;
     }
     if key == "library_root" {
         sync_library_root_hint(&app, &value);
@@ -513,6 +527,7 @@ pub fn set_setting(
 pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), String> {
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         for t in [
             "progress",
             "history",
@@ -523,8 +538,10 @@ pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), Stri
             "rec_arm",
             "rec_shown",
         ] {
-            let _ = conn.execute(&format!("DELETE FROM {t}"), []);
+            tx.execute(&format!("DELETE FROM {t}"), [])
+                .map_err(|e| e.to_string())?;
         }
+        tx.commit().map_err(|e| e.to_string())?;
     }
     if let Some(d) = db_path(&app).parent().map(|p| p.join("thumbs")) {
         let _ = std::fs::remove_dir_all(&d);
@@ -549,14 +566,7 @@ pub fn app_paths(app: AppHandle, db: State<'_, DbState>) -> Result<AppPaths, Str
     let active_root =
         db.0.lock()
             .ok()
-            .and_then(|conn| {
-                conn.query_row(
-                    "SELECT value FROM settings WHERE key='library_root'",
-                    [],
-                    |r| r.get::<_, String>(0),
-                )
-                .ok()
-            })
+            .and_then(|conn| setting(&conn, "library_root"))
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| default_str.clone());
     sync_library_root_hint(&app, &active_root);

@@ -1199,18 +1199,6 @@ fn is_valid_host(d: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
 }
 
-/// Local development servers may serve unsigned scripts over plain http.
-fn is_local_dev_url(u: &str) -> bool {
-    [
-        "http://127.0.0.1:",
-        "http://127.0.0.1/",
-        "http://localhost:",
-        "http://localhost/",
-    ]
-    .iter()
-    .any(|p| u.starts_with(p))
-}
-
 fn validate_js_fields(m: &PluginManifest) -> Result<(), String> {
     for p in &m.permissions {
         if !super::js::KNOWN_PERMISSIONS.contains(&p.as_str()) {
@@ -1246,7 +1234,7 @@ fn validate_js_fields(m: &PluginManifest) -> Result<(), String> {
     if u.len() > 500 || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("Invalid main_url".into());
     }
-    if is_local_dev_url(u) {
+    if crate::utils::is_local_http(u) {
         return Ok(());
     }
     if !u.starts_with("https://") {
@@ -1447,7 +1435,7 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
         .unwrap_or(trimmed);
     // Plain http only for a local test server: on the network anyone in the
     // middle could change a script's address and checksum together.
-    if trimmed.starts_with("http://") && !is_local_dev_url(trimmed) {
+    if trimmed.starts_with("http://") && !crate::utils::is_local_http(trimmed) {
         return Err(err!("registry.https"));
     }
     let get = |url: &str| -> Result<Vec<u8>, String> {

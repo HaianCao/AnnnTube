@@ -14,7 +14,17 @@ use tauri::Manager;
 
 pub fn run() {
     server::start_server();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First of all plugins: a second copy only brings the first one's window up
+    // and ends. Two running copies would clean up each other's unfinished work.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -25,18 +35,10 @@ pub fn run() {
                 server::set_thumbs_dir(thumbs);
             }
             let conn = db::init_db_at(&db_file).map_err(std::io::Error::other)?;
-            if let Ok(v) = conn.query_row(
-                "SELECT value FROM settings WHERE key=?1",
-                [plugins::providers::SEARCH_LIMIT_KEY],
-                |r| r.get::<_, String>(0),
-            ) {
+            if let Some(v) = db::setting(&conn, plugins::providers::SEARCH_LIMIT_KEY) {
                 plugins::providers::set_search_limit(&v);
             }
-            if let Ok(v) = conn.query_row(
-                "SELECT value FROM settings WHERE key=?1",
-                [plugins::UI_LANG_KEY],
-                |r| r.get::<_, String>(0),
-            ) {
+            if let Some(v) = db::setting(&conn, plugins::UI_LANG_KEY) {
                 plugins::set_ui_language(&v);
             }
             // Details of online videos nothing refers to any more.

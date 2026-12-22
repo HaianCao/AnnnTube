@@ -1,48 +1,42 @@
 //! Installed extensions: the list, turning them on and off, the marketplace and updates.
 
 use super::*;
+use crate::db::{remove_setting, setting, write_setting};
+
+/// Settings kept for one extension.
+fn enabled_key(id: &str) -> String {
+    format!("plugin.{id}.enabled")
+}
+
+fn cookies_browser_key(id: &str) -> String {
+    format!("plugin.{id}.cookies_browser")
+}
 
 pub(super) fn get_plugin_enabled(db: &DbState, id: &str, default_val: bool) -> bool {
     let Ok(conn) = db.0.lock() else {
         return default_val;
     };
-    let key = format!("plugin.{id}.enabled");
-    conn.query_row(
-        "SELECT value FROM settings WHERE key=?1",
-        params![key],
-        |r| r.get::<_, String>(0),
-    )
-    .map(|v| v == "1" || v == "true")
-    .unwrap_or(default_val)
+    setting(&conn, &enabled_key(id))
+        .map(|v| v == "1" || v == "true")
+        .unwrap_or(default_val)
 }
 
 pub(super) fn get_cookies_browser(db: &DbState) -> String {
     let Ok(conn) = db.0.lock() else {
         return String::new();
     };
-    conn.query_row(
-        "SELECT value FROM settings WHERE key='plugin.cookies_browser'",
-        [],
-        |r| r.get::<_, String>(0),
-    )
-    .unwrap_or_default()
+    setting(&conn, "plugin.cookies_browser").unwrap_or_default()
 }
 
 pub(super) fn get_plugin_cookies_browser(db: &DbState, id: &str) -> String {
-    if let Ok(conn) = db.0.lock() {
-        let key = format!("plugin.{id}.cookies_browser");
-        if let Ok(val) = conn.query_row(
-            "SELECT value FROM settings WHERE key=?1",
-            params![key],
-            |r| r.get::<_, String>(0),
-        ) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() && trimmed != "default" {
-                return trimmed.to_string();
-            }
-        }
+    let own = match db.0.lock() {
+        Ok(conn) => setting(&conn, &cookies_browser_key(id)).unwrap_or_default(),
+        Err(_) => String::new(),
+    };
+    match own.trim() {
+        "" | "default" => get_cookies_browser(db),
+        browser => browser.to_string(),
     }
-    get_cookies_browser(db)
 }
 
 pub fn is_allowed_cookies_browser(browser: &str) -> bool {
@@ -67,13 +61,7 @@ pub fn list_plugins(app: AppHandle, db: State<'_, DbState>) -> Vec<PluginInfo> {
 
 pub(super) fn registry_url(db: &DbState) -> Result<String, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    Ok(conn
-        .query_row(
-            "SELECT value FROM settings WHERE key=?1",
-            params![REGISTRY_URL_KEY],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
+    Ok(setting(&conn, REGISTRY_URL_KEY)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| registry::DEFAULT_REGISTRY_URL.to_string()))
@@ -142,17 +130,10 @@ pub async fn set_registry_url(
     }
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     if url.is_empty() {
-        conn.execute(
-            "DELETE FROM settings WHERE key=?1",
-            params![REGISTRY_URL_KEY],
-        )
+        remove_setting(&conn, REGISTRY_URL_KEY)
     } else {
-        conn.execute(
-            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2",
-            params![REGISTRY_URL_KEY, url],
-        )
-    }
-    .map_err(|e| e.to_string())?;
+        write_setting(&conn, REGISTRY_URL_KEY, &url)
+    }?;
     Ok(true)
 }
 
@@ -213,13 +194,7 @@ pub async fn install_marketplace_extension(
         .ok_or_else(|| err!("ext.notInRegistry", id = id))?;
     let manifest = install_manifest(&app, manifest).await?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    let key = format!("plugin.{}.enabled", manifest.id);
-    conn.execute(
-        "INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",
-        params![key],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    write_setting(&conn, &enabled_key(&manifest.id), "1")
 }
 
 /// Downloads (for JS plugins) and saves an extension, showing its progress in
@@ -338,14 +313,7 @@ pub async fn auto_update_extensions(
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         installed
             .iter()
-            .filter(|m| {
-                conn.query_row(
-                    "SELECT value FROM settings WHERE key=?1",
-                    params![auto_update_key(&m.id)],
-                    |r| r.get::<_, String>(0),
-                )
-                .is_ok_and(|v| v.trim() == "0")
-            })
+            .filter(|m| setting(&conn, &auto_update_key(&m.id)).is_some_and(|v| v.trim() == "0"))
             .map(|m| m.id.clone())
             .collect()
     };
@@ -375,12 +343,13 @@ pub fn uninstall_marketplace_extension(
     let dir = registry::plugins_dir(&app);
     registry::remove_manifest_from(&dir, &id)?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    let key = format!("plugin.{id}.enabled");
-    let _ = conn.execute("DELETE FROM settings WHERE key=?1", params![key]);
-    let _ = conn.execute(
-        "DELETE FROM settings WHERE key=?1",
-        params![auto_update_key(&id)],
-    );
+    for key in [
+        enabled_key(&id),
+        auto_update_key(&id),
+        cookies_browser_key(&id),
+    ] {
+        remove_setting(&conn, &key)?;
+    }
     Ok(())
 }
 
@@ -390,14 +359,7 @@ pub fn set_plugin_enabled(db: State<'_, DbState>, id: String, enabled: bool) -> 
         return Err(err!("ext.cannotDisableLocal"));
     }
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    let key = format!("plugin.{id}.enabled");
-    let val = if enabled { "1" } else { "0" };
-    conn.execute(
-        "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2",
-        params![key, val],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    write_setting(&conn, &enabled_key(&id), if enabled { "1" } else { "0" })
 }
 
 #[cfg(test)]

@@ -231,12 +231,11 @@ fn file_sha256(path: &Path) -> Result<String, String> {
 /// (or a test server on this machine), and
 /// a well-formed hash, since the file will be run.
 fn validate_build(build: &PlatformBuild) -> Result<(), String> {
-    // Plain http only for a test server on this machine.
-    let url = reqwest::Url::parse(&build.url).map_err(|e| e.to_string())?;
-    let local_test = url.scheme() == "http"
-        && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
-        && url.username().is_empty();
-    if url.scheme() != "https" && !local_test {
+    let https = reqwest::Url::parse(&build.url)
+        .map_err(|e| e.to_string())?
+        .scheme()
+        == "https";
+    if !https && !crate::utils::is_local_http(&build.url) {
         return Err(err!("update.insecure"));
     }
     let hash_ok = build.sha256.len() == 64 && build.sha256.chars().all(|c| c.is_ascii_hexdigit());

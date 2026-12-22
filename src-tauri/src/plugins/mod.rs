@@ -41,8 +41,6 @@ use crate::db::DbState;
 
 use crate::utils::{ffmpeg_path, now_ms, run_output_with_timeout, silent_cmd};
 
-use rusqlite::params;
-
 use serde::{Deserialize, Serialize};
 
 use std::io::{BufRead, BufReader};

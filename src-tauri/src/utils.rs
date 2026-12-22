@@ -173,42 +173,16 @@ pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Ou
     })
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn stale_engine_copies_are_removed() {
-        let dir = std::env::temp_dir().join(format!("annntube-stale-{}", now_ms()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let dest = dir.join("yt-dlp.exe");
-        for name in [
-            "yt-dlp.exe",
-            "yt-dlp.exe.old-1",
-            "yt-dlp.exe.old-2",
-            "other.exe.old-1",
-        ] {
-            std::fs::write(dir.join(name), b"x").unwrap();
-        }
-        remove_stale_copies(&dest);
-        let mut left: Vec<String> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["other.exe.old-1", "yt-dlp.exe"]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    use super::*;
-
-    #[test]
-    fn audio_only_detection_distinguishes_audio_and_video() {
-        assert!(is_audio_only_path(Path::new("song.mp3")));
-        assert!(is_audio_only_path(Path::new("track.FLAC")));
-        assert!(is_audio_only_path(Path::new("podcast.m4a")));
-        assert!(!is_audio_only_path(Path::new("movie.mp4")));
-        assert!(!is_audio_only_path(Path::new("clip.mkv")));
-    }
+/// Whether `url` is a plain http link to a server on this machine, the only
+/// place http is accepted from: a developer's test server. Parsed rather than
+/// compared by prefix, as `http://localhost:@evil.com/` leads to evil.com.
+pub fn is_local_http(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "http"
+            && matches!(u.host_str(), Some("127.0.0.1" | "localhost"))
+            && u.username().is_empty()
+            && u.password().is_none()
+    })
 }
 
 /// Downloads `url` into `dest` through a temp file so a failed download never
@@ -222,7 +196,8 @@ pub fn download_to_file(
     use std::io::Write;
     let mut resp = http_client()
         .get(url)
-        .timeout(Duration::from_secs(600))
+        // An installer of tens of megabytes over a slow link.
+        .timeout(Duration::from_secs(3600))
         .send()
         .and_then(|r| r.error_for_status())
         .map_err(|e| e.to_string())?;
@@ -243,9 +218,10 @@ pub fn download_to_file(
             on_progress(got, total);
         }
         if total.is_some_and(|t| t != got) {
-            return Err(format!(
-                "tải thiếu dữ liệu ({got}/{} byte)",
-                total.unwrap_or(0)
+            return Err(err!(
+                "download.incomplete",
+                got = got,
+                total = total.unwrap_or(0)
             ));
         }
         drop(file);
@@ -354,5 +330,59 @@ impl ProgressEmitter {
                 label: self.label.clone(),
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_http_is_only_for_this_machine() {
+        assert!(is_local_http("http://127.0.0.1:8080/registry.json"));
+        assert!(is_local_http("http://localhost/main.js"));
+        for bad in [
+            "http://localhost:@evil.com/main.js",
+            "http://localhost:80@evil.com/",
+            "http://localhost.evil.com/",
+            "http://example.com/",
+            "https://localhost/",
+            "localhost",
+        ] {
+            assert!(!is_local_http(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn stale_engine_copies_are_removed() {
+        let dir = std::env::temp_dir().join(format!("annntube-stale-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("yt-dlp.exe");
+        for name in [
+            "yt-dlp.exe",
+            "yt-dlp.exe.old-1",
+            "yt-dlp.exe.old-2",
+            "other.exe.old-1",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        remove_stale_copies(&dest);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["other.exe.old-1", "yt-dlp.exe"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audio_only_detection_distinguishes_audio_and_video() {
+        assert!(is_audio_only_path(Path::new("song.mp3")));
+        assert!(is_audio_only_path(Path::new("track.FLAC")));
+        assert!(is_audio_only_path(Path::new("podcast.m4a")));
+        assert!(!is_audio_only_path(Path::new("movie.mp4")));
+        assert!(!is_audio_only_path(Path::new("clip.mkv")));
     }
 }
