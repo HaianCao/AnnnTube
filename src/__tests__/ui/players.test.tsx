@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, waitFor } from "@testing-library/react";
+import Player from "../../components/Player";
+import { ShortsPlayer } from "../../components/ShortsPlayer";
+import { I18nProvider } from "../../i18n";
+import { fromRemoteSearch } from "../../media/adapter";
+import { fakeBackend, renderApp } from "./harness";
+
+beforeEach(() => {
+  // jsdom plays nothing.
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+});
+
+const tick = () => act(() => new Promise((r) => setTimeout(r, 0)));
+
+describe("Player", () => {
+  const handlers = {
+    add_history: () => null,
+    save_progress: () => null,
+    get_progress: () => 0,
+  };
+  const video = (container: HTMLElement) => container.querySelector<HTMLVideoElement>(".player-box video")!;
+  const player = (key: string, path: string) => (
+    <I18nProvider>
+      <Player path={path} mediaKey={key} title={key} onClose={vi.fn()} />
+    </I18nProvider>
+  );
+
+  it("saves the place reached under the video that was playing", async () => {
+    const backend = fakeBackend(handlers);
+    const { container, rerender } = renderApp(null);
+    rerender(player("video-a", "http://127.0.0.1/a"));
+    await tick();
+    const v = video(container);
+    Object.defineProperty(v, "duration", { configurable: true, value: 100 });
+    v.currentTime = 42;
+    fireEvent.timeUpdate(v);
+    rerender(player("video-b", "http://127.0.0.1/b"));
+    await tick();
+    expect(backend.of("save_progress")).toEqual([{ path: "video-a", pos: 42, dur: 100 }]);
+  });
+
+  it("counts one watch, however often the stream is fetched again", async () => {
+    const backend = fakeBackend(handlers);
+    const { rerender } = renderApp(null);
+    rerender(player("video-a", "http://127.0.0.1/a?s=1"));
+    await tick();
+    rerender(player("video-a", "http://127.0.0.1/a?s=2"));
+    await tick();
+    expect(backend.of("add_history")).toHaveLength(1);
+    rerender(player("video-b", "http://127.0.0.1/b"));
+    await tick();
+    expect(backend.of("add_history")).toHaveLength(2);
+  });
+
+  it("leaves shortcuts with Ctrl to the window", async () => {
+    fakeBackend(handlers);
+    const { container, rerender } = renderApp(null);
+    rerender(player("video-a", "http://127.0.0.1/a"));
+    await tick();
+    const v = video(container);
+    fireEvent.keyDown(window, { key: "m", ctrlKey: true });
+    expect(v.muted).toBe(false);
+    fireEvent.keyDown(window, { key: "m" });
+    expect(v.muted).toBe(true);
+  });
+});
+
+describe("ShortsPlayer", () => {
+  const short = (id: string) =>
+    fromRemoteSearch({
+      id,
+      plugin_id: "demo",
+      plugin_name: "Demo",
+      title: id,
+      webpage_url: `https://example.com/${id}`,
+      thumbnail: null,
+      duration: 20,
+      uploader: null,
+      media_kind: "short",
+      tags: [],
+      score: 1,
+    });
+
+  it("does not start a Short over when more are loaded behind it", async () => {
+    const backend = fakeBackend({
+      add_history: () => null,
+      upsert_media_meta: () => null,
+      plugin_resolve: (a) => ({ webpage_url: a.url, plugin_id: "demo", title: "x", stream_url: "https://cdn/x", duration: 20 }),
+      remote_proxy_url: (a) => `http://127.0.0.1/remote?u=${String(a.url)}`,
+    });
+    const page = (ids: string[]) => (
+      <I18nProvider>
+        <ShortsPlayer items={ids.map(short)} initialIndex={0} onClose={vi.fn()} />
+      </I18nProvider>
+    );
+    const { rerender } = renderApp(null);
+    rerender(page(["a"]));
+    await waitFor(() => expect(backend.of("add_history")).toHaveLength(1));
+    rerender(page(["a", "b"]));
+    await tick();
+    rerender(page(["a", "b", "c"]));
+    await tick();
+    expect(backend.of("add_history")).toHaveLength(1);
+    expect(backend.of("plugin_resolve").map((c) => c.url)).toEqual(["https://example.com/a", "https://example.com/b"]);
+  });
+});

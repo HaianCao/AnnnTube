@@ -17,7 +17,8 @@ import { CollectionPage } from "./components/CollectionPage";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
 import { detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
-import { applyTheme, loadTheme, restoreCustomThemeVars, type ThemeId } from "./theme";
+import { applyTheme, loadTheme, restoreCustomThemeVars, THEMES, type ThemeId } from "./theme";
+import { restorePrefs, THEME_KEY } from "./prefs";
 import { isErrorCode, LANG_KEY, useI18n, type Lang } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
@@ -549,18 +550,10 @@ export default function App() {
 
   useEffect(() => {
     void checkFfmpeg().then((ok) => setFfmpegMissing(!ok)).catch(() => undefined);
-    // Hydrate preferences from SQLite if localStorage was cleared
-    for (const k of ["annntube_enhance", "annntube_volume", "annntube_muted", "annntube_compress_preset"]) {
-      void getSetting(k).then((v) => {
-        if (v) {
-          try { if (!localStorage.getItem(k)) localStorage.setItem(k, v); } catch { /* ignore */ }
-        }
-      }).catch(() => undefined);
-    }
-    void getSetting("annntube_theme").then((v) => {
-      if (v && ["annn-studio", "midnight-ocean", "sakura-night", "light", "warm-paper"].includes(v)) {
-        setTheme(v as ThemeId);
-      }
+    restorePrefs();
+    void getSetting(THEME_KEY).then((v) => {
+      const known = THEMES.find((x) => x.id === v);
+      if (known) setTheme(known.id);
     }).catch(() => undefined);
     (async () => {
       try {

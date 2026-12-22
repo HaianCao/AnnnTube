@@ -1,4 +1,4 @@
-import { setPref } from "./api";
+import { setPref, THEME_KEY } from "./prefs";
 
 export type ThemeId = "annn-studio" | "midnight-ocean" | "sakura-night" | "light" | "warm-paper";
 
@@ -60,7 +60,6 @@ export const THEMES: ThemeMeta[] = [
   },
 ];
 
-const THEME_KEY = "annntube_theme";
 const CUSTOM_THEME_KEY = "annntube_custom_theme_vars";
 const CUSTOM_SCHEME_KEY = "annntube_custom_theme_scheme";
 const appliedCustomKeys = new Set<string>();

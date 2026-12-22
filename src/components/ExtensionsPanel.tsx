@@ -10,9 +10,9 @@ import {
   listPlugins,
   openExternalUrl,
   setPluginEnabled,
-  setPref,
   uninstallMarketplaceExtension,
 } from "../api";
+import { setPref } from "../prefs";
 import { applyCustomThemeVars, clearCustomThemeVars } from "../theme";
 import { MarkdownView } from "./MarkdownView";
 import { ExtensionLogs } from "./ExtensionLogs";

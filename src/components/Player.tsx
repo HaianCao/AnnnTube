@@ -10,15 +10,14 @@ import {
   getProgress,
   openExternalUrl,
   saveProgress,
-  setPref,
-  storedVolume,
   streamUrl,
   subtitleUrl,
   thumbUrl,
-  VOLUME_KEY,
 } from "../api";
+import { ENHANCE_KEY, MUTED_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
 import type { MediaDetails, RemoteSubtitle } from "../types";
 import { fmtUploadDate, qualityLabel } from "../mediaFormat";
+import { parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
 import { VerifiedMark } from "./MediaBadges";
 import { WebGLCasRenderer, type CasParams } from "../webglCas";
 import type { WebGPUAnime4KRenderer } from "../webgpuAnime4k";
@@ -75,73 +74,12 @@ interface Props {
   onClose: () => void;
 }
 
-interface SubtitleCue {
-  start: number;
-  end: number;
-  text: string;
-}
-
-function parseTimestampSec(raw: string): number {
-  const parts = raw.trim().replace(",", ".").split(":");
-  if (parts.length === 3) {
-    return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
-  }
-  if (parts.length === 2) {
-    return Number(parts[0]) * 60 + Number(parts[1]);
-  }
-  return NaN;
-}
-
-function parseVttCues(rawText: string): SubtitleCue[] {
-  const clean = rawText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const blocks = clean.split(/\n{2,}/);
-  const cues: SubtitleCue[] = [];
-  for (const block of blocks) {
-    const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
-    const tsIdx = lines.findIndex((l) => l.includes("-->"));
-    if (tsIdx < 0) continue;
-    const [rawStart, rawEndRest] = lines[tsIdx].split("-->");
-    const rawEnd = (rawEndRest ?? "").trim().split(/\s+/)[0] ?? "";
-    const start = parseTimestampSec(rawStart);
-    const end = parseTimestampSec(rawEnd);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-    const textLines = lines
-      .slice(tsIdx + 1)
-      .map((l) =>
-        l
-          .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
-          .replace(/<\/?[^>]+>/g, "")
-          .replace(/&amp;/g, "&")
-          .replace(/&lt;/g, "<")
-          .replace(/&gt;/g, ">")
-          .replace(/&nbsp;/g, " ")
-          .trim(),
-      )
-      .filter(Boolean);
-    if (textLines.length === 0) continue;
-    const text = textLines.join("\n");
-    cues.push({ start, end, text });
-  }
-  return cues;
-}
-
-function srtToVttBlobUrl(text: string, isVtt: boolean): string {
-  const clean = text.replace(/^\uFEFF/, "");
-  const vtt = isVtt
-    ? clean
-    : "WEBVTT\n\n" +
-      clean
-        .replace(/\r+/g, "")
-        .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
-  return URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
-}
-
 // Realtime enhancement modes:
-//   off     = bản gốc
-//   sharp   = WebGL2 Mitchell-Netravali + Denoise + CAS + FXAA (nhẹ)
-//   vivid   = WebGL2 Mitchell-Netravali + Denoise + CAS + FXAA + Vibrance (mạnh)
-//   anime4k = Anime4K WebGPU CNN (ModeA: Restore + Upscale CNN trên WebGPU)
-// Fallback tự động về WebGL2 / CSS filter nếu WebGPU không khả dụng.
+//   off     = the picture as it is
+//   sharp   = WebGL2 Mitchell-Netravali + denoise + CAS + FXAA (light)
+//   vivid   = the same, stronger, with vibrance
+//   anime4k = Anime4K on WebGPU (mode A: restore and upscale networks)
+// Without WebGPU, anime4k falls back to WebGL2, and that to a CSS filter.
 type EnhanceMode = "off" | "sharp" | "vivid" | "anime4k";
 
 const ENHANCE_FILTERS: Record<EnhanceMode, string> = {
@@ -161,9 +99,6 @@ interface OsdState {
   icon: OsdIcon;
   text: string;
 }
-
-const ENHANCE_KEY = "annntube_enhance";
-const MUTED_KEY = "annntube_muted";
 
 function loadEnhance(): EnhanceMode {
   try {
@@ -250,6 +185,14 @@ export default function Player({
   const barRef = useRef<HTMLDivElement>(null);
   const seekPreviewRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<number | null>(null);
+  // Which video `src` is, kept apart from `storageKey`: when the player moves
+  // on to another video the old one plays until the new link is ready, and its
+  // position must not be saved as the new one's.
+  const playingKey = useRef("");
+  // The last place seen, saved when the player moves on or closes.
+  const lastPlace = useRef<{ key: string; time: number; dur: number } | null>(null);
+  // The video last added to the history, so reloading its stream adds nothing.
+  const watchedKey = useRef("");
   const osdTimer = useRef<number | null>(null);
   const topBarTimer = useRef<number | null>(null);
   const topBarHovered = useRef(false);
@@ -321,6 +264,8 @@ export default function Player({
     return () => {
       alive = false;
     };
+    // `t` only names a file without a name; a new language must not reset the player.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, subtitlePath]);
 
   useEffect(() => {
@@ -394,9 +339,32 @@ export default function Player({
 
   const persist = useCallback(() => {
     const m = getActiveMedia();
-    if (!m || !m.duration) return;
-    void saveProgress(storageKey, m.currentTime, m.duration);
-  }, [storageKey, getActiveMedia]);
+    if (!m || !m.duration || !playingKey.current) return;
+    void saveProgress(playingKey.current, m.currentTime, m.duration).catch(() => undefined);
+  }, [getActiveMedia]);
+
+  /** Notes the place reached and saves it every few seconds. */
+  const notePlace = (m: HTMLMediaElement) => {
+    if (m.duration && playingKey.current) {
+      lastPlace.current = { key: playingKey.current, time: m.currentTime, dur: m.duration };
+    }
+    if (saveTimer.current != null) return;
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = null;
+      persist();
+    }, 5000);
+  };
+
+  useEffect(
+    () => () => {
+      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      const place = lastPlace.current;
+      lastPlace.current = null;
+      if (place) void saveProgress(place.key, place.time, place.dur).catch(() => undefined);
+    },
+    [storageKey],
+  );
 
   const togglePlay = useCallback(() => {
     const m = getActiveMedia();
@@ -669,6 +637,8 @@ export default function Player({
       renderer?.destroy();
       renderer = null;
     };
+    // `t` only words an error; a new language must not restart the renderer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [useAnime4K, effectiveAudioOnly, src]);
 
   useEffect(() => {
@@ -683,7 +653,6 @@ export default function Player({
 
   useEffect(() => {
     return () => {
-      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
       if (osdTimer.current != null) window.clearTimeout(osdTimer.current);
       if (topBarTimer.current != null) window.clearTimeout(topBarTimer.current);
       if (previewSeekTimer.current != null) window.clearTimeout(previewSeekTimer.current);
@@ -700,16 +669,20 @@ export default function Player({
     (async () => {
       const url = isRemote ? path : await streamUrl(path);
       if (!alive) return;
+      playingKey.current = storageKey;
       setSrc(url);
-      await addHistory(storageKey).catch(() => undefined);
+      if (watchedKey.current !== storageKey) {
+        watchedKey.current = storageKey;
+        await addHistory(storageKey).catch(() => undefined);
+      }
       const pos = await getProgress(storageKey).catch(() => 0);
       if (!alive) return;
-      if (pos > 3) {
+      const v = videoRef.current;
+      const length = (v && v.readyState >= 1 && v.duration) || Infinity;
+      // At the very end there is nothing to go on with: play from the start.
+      if (pos > 3 && pos < length - 5) {
         setShowResume(pos);
-        const v = videoRef.current;
-        if (v && v.readyState >= 1 && v.currentTime < 2 && pos < (v.duration || Infinity) - 5) {
-          v.currentTime = pos;
-        }
+        if (v && v.readyState >= 1 && v.currentTime < 2) v.currentTime = pos;
       }
     })();
     return () => {
@@ -719,6 +692,8 @@ export default function Player({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Ctrl+F and the like belong to the window, not the player.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
@@ -788,7 +763,7 @@ export default function Player({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [getActiveMedia, togglePlay, toggleFullscreen, flashOsd, volume, settingsOpen, windowMode]);
+  }, [getActiveMedia, togglePlay, toggleFullscreen, flashOsd, volume, settingsOpen, windowMode, t]);
 
   const seekTo = (clientX: number) => {
     const v = getActiveMedia();
@@ -959,12 +934,7 @@ export default function Player({
         void a.play().catch(() => undefined);
       }
     }
-    if (saveTimer.current == null) {
-      saveTimer.current = window.setTimeout(() => {
-        saveTimer.current = null;
-        persist();
-      }, 5000);
-    }
+    notePlace(v);
   };
 
   const onLoaded = () => {
@@ -983,8 +953,9 @@ export default function Player({
       else v.pause();
       return;
     }
-    if (showResume > 3 && showResume < (v.duration || 0) - 5) {
-      v.currentTime = showResume;
+    if (showResume > 3) {
+      if (showResume < (v.duration || 0) - 5) v.currentTime = showResume;
+      else setShowResume(0);
     }
     void v.play().catch(() => undefined);
   };
@@ -1088,12 +1059,7 @@ export default function Player({
               const a = audioRef.current;
               if (!a) return;
               setCur(a.currentTime);
-              if (saveTimer.current == null) {
-                saveTimer.current = window.setTimeout(() => {
-                  saveTimer.current = null;
-                  persist();
-                }, 5000);
-              }
+              notePlace(a);
             }}
             onDurationChange={() => {
               if (!audioIsMaster) return;
@@ -1147,10 +1113,9 @@ export default function Player({
               void a.play().catch(() => undefined);
             }
           }}
-          onLoadedMetadata={(e) => {
+          onLoadedMetadata={() => {
             setMediaErr(false);
             onLoaded();
-            void e;
           }}
           onError={() => {
             if (!src) return;

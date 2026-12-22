@@ -134,43 +134,36 @@ export function ShortsPlayer({
 
   const go = useCallback(
     (delta: number) => {
-      setIndex((prev) => {
-        const next = Math.min(items.length - 1, Math.max(0, prev + delta));
-        if (next >= items.length - 2 && onReachEnd) {
-          onReachEnd();
-        }
-        return next;
-      });
+      const next = Math.min(items.length - 1, Math.max(0, safeIndex + delta));
+      setIndex(next);
+      if (next >= items.length - 2) onReachEnd?.();
     },
-    [items.length, onReachEnd],
+    [items.length, safeIndex, onReachEnd],
   );
 
+  // More Shorts loading behind makes new lists; only another Short starts over.
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const currentKey = current?.key;
   useEffect(() => {
-    if (!current) return;
+    const item = currentRef.current;
+    if (!item) return;
     let alive = true;
-    if (safeIndex >= items.length - 2 && onReachEnd) {
-      onReachEnd();
-    }
-    const cached = getCache(current.key);
+    const cached = getCache(item.key);
+    setErr("");
+    setPaused(false);
+    setSrc(cached?.src ?? "");
+    setAudioSrc(cached?.audioSrc);
+    setLoading(!cached);
     if (cached) {
-      setSrc(cached.src);
-      setAudioSrc(cached.audioSrc);
-      setLoading(false);
-      setErr("");
-      setPaused(false);
-      void addHistory(current.key, true).catch(() => undefined);
+      void addHistory(item.key, true).catch(() => undefined);
     } else {
-      setLoading(true);
-      setErr("");
-      setSrc("");
-      setAudioSrc(undefined);
-      setPaused(false);
-      void resolveMedia(current)
+      void resolveMedia(item)
         .then((res) => {
           if (!alive) return;
           setSrc(res.src);
           setAudioSrc(res.audioSrc);
-          void addHistory(current.key, true).catch(() => undefined);
+          void addHistory(item.key, true).catch(() => undefined);
         })
         .catch((e) => {
           if (alive) setErr(String(e));
@@ -179,16 +172,22 @@ export function ShortsPlayer({
           if (alive) setLoading(false);
         });
     }
-
-    // Silently prefetch the next Short so swiping down is instantaneous
-    if (nextItem) {
-      void resolveMedia(nextItem).catch(() => undefined);
-    }
-
     return () => {
       alive = false;
     };
-  }, [current, nextItem, resolveMedia]);
+  }, [currentKey, resolveMedia]);
+
+  // The next Short is looked up ahead, so swiping to it is instant.
+  useEffect(() => {
+    if (nextItem) void resolveMedia(nextItem).catch(() => undefined);
+  }, [nextItem, resolveMedia]);
+
+  // Opened near the end of the list: ask for more at once.
+  useEffect(() => {
+    if (safeIndex >= items.length - 2) onReachEnd?.();
+    // Once per place and length; `onReachEnd` is new at every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [safeIndex, items.length]);
 
   useEffect(() => {
     const a = audioRef.current;
@@ -200,6 +199,8 @@ export function ShortsPlayer({
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      // Ctrl+K and the like belong to the window, not the player.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       // Space and Enter on a focused button press that button.
       if (
         (e.code === "Space" || e.key === "Enter") &&

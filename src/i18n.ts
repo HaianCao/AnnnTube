@@ -1,5 +1,5 @@
 import { createContext, createElement, useCallback, useContext, useState, type ReactNode } from "react";
-import { setPref } from "./api";
+import { setPref } from "./prefs";
 
 export type BuiltinLang = "vi" | "en";
 export type Lang = string;
@@ -460,6 +460,12 @@ const VI = {
   "app.toastNoRoot": "Chưa chọn thư mục lưu video",
   "app.confirmDelete": "Đưa \"{name}\" vào Thùng rác? (Bạn vẫn có thể khôi phục từ Thùng rác)",
   "app.toastDeleted": "Đã chuyển \"{name}\" vào Thùng rác",
+  "app.confirmClearHistory": "Xoá toàn bộ lịch sử xem? Gợi ý cũng dựa vào lịch sử này. Không hoàn tác được.",
+  "app.crashed": "Giao diện gặp lỗi",
+  "app.crashedDesc": "Video và dữ liệu của bạn không bị ảnh hưởng. Tải lại giao diện để dùng tiếp.",
+  "app.reload": "Tải lại",
+  "lib.searchEmpty": "Không tìm thấy video nào. Thử từ khoá khác hoặc bật thêm nguồn trong Extensions.",
+  "ext.confirmUninstall": "Gỡ {name}? Cài đặt của extension này cũng bị xoá.",
   "app.confirmReset": "Đặt lại dữ liệu? Toàn bộ tiến độ xem, lịch sử và hàng đợi nén sẽ bị xoá. File video không bị động đến.",
   "ext.applyLang": "Áp dụng ngôn ngữ",
   "ext.permissions": "Quyền của plugin",
@@ -1012,6 +1018,12 @@ const EN: Record<I18nKey, string> = {
   "app.toastNoRoot": "No library folder selected",
   "app.confirmDelete": "Move \"{name}\" to Trash? (You can still restore it from Trash)",
   "app.toastDeleted": "Moved \"{name}\" to Trash",
+  "app.confirmClearHistory": "Clear the whole watch history? Recommendations are based on it too. This cannot be undone.",
+  "app.crashed": "Something went wrong",
+  "app.crashedDesc": "Your videos and data are not affected. Reload to go on.",
+  "app.reload": "Reload",
+  "lib.searchEmpty": "No videos found. Try other words, or turn on more sources in Extensions.",
+  "ext.confirmUninstall": "Uninstall {name}? Its settings are removed too.",
   "app.confirmReset": "Reset all data? Watch progress, history, and compression queue will be cleared. Your video files will not be touched.",
   "ext.applyLang": "Apply Language",
   "ext.permissions": "Plugin permissions",

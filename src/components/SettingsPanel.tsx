@@ -1,3 +1,4 @@
+import { confirm as askConfirm, message } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   clearHistory,
@@ -8,12 +9,10 @@ import {
   getEngineStatus,
   getSetting,
   getStorageStats,
-  setPref,
   setRegistryUrl as saveRegistryUrl,
-  storedVolume,
   updateYtdlpEngine,
-  VOLUME_KEY,
 } from "../api";
+import { COMPRESS_PRESET_KEY, ENHANCE_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
 import { THEMES, type ThemeId } from "../theme";
 import { useI18n, type I18nKey, type Lang } from "../i18n";
 import { useCapabilities } from "../capabilities";
@@ -44,8 +43,6 @@ interface Props {
   onError: (msg: string) => void;
 }
 
-const ENHANCE_KEY = "annntube_enhance";
-const PRESET_KEY = "annntube_compress_preset";
 const COOKIES_KEY = "plugin.cookies_browser";
 const REGISTRY_KEY = "plugin.registry_url";
 /** Most yt-dlp searches at once; "" means no limit (see providers.rs). */
@@ -86,7 +83,10 @@ export default function SettingsPanel({
         setSavedRegistryUrl(kept);
         setRegistryUrl(kept);
       })
-      .catch(() => setRegistryUrl(savedRegistryUrl));
+      .catch((e) => {
+        setRegistryUrl(savedRegistryUrl);
+        void message(String(e), { kind: "error" });
+      });
   }
 
   useEffect(() => {
@@ -108,7 +108,7 @@ export default function SettingsPanel({
   const [volume, setVolume] = useState(storedVolume);
   const [preset, setPreset] = useState<CompressPreset>(() => {
     try {
-      const p = localStorage.getItem(PRESET_KEY) as CompressPreset | null;
+      const p = localStorage.getItem(COMPRESS_PRESET_KEY) as CompressPreset | null;
       if (p === "light" || p === "balanced" || p === "quality") return p;
     } catch { /* ignore */ }
     return "balanced";
@@ -211,7 +211,7 @@ export default function SettingsPanel({
         </div>
       </section>
 
-      {/* 2. Quản lý Dung lượng (Zalo-style) */}
+      {/* 2. Storage */}
       <section className="settings-card">
         <div className="settings-card-title">
           <HardDriveIcon size={18} />
@@ -358,7 +358,7 @@ export default function SettingsPanel({
         )}
       </section>
 
-      {/* 3. Thư viện Video */}
+      {/* 3. Video library */}
       <section className="settings-card">
         <div className="settings-card-title">
           <FolderIcon size={18} />
@@ -390,7 +390,7 @@ export default function SettingsPanel({
         </div>
       </section>
 
-      {/* 4. Trình phát & Nén */}
+      {/* 4. Player and compression */}
       <section className="settings-card">
         <div className="settings-card-title">
           <SparklesIcon size={18} />
@@ -449,7 +449,7 @@ export default function SettingsPanel({
             onChange={(e) => {
               const v = e.target.value as CompressPreset;
               setPreset(v);
-              setPref(PRESET_KEY, v);
+              setPref(COMPRESS_PRESET_KEY, v);
             }}
           >
             <option value="light">{t("settings.presetLight")}</option>
@@ -460,7 +460,7 @@ export default function SettingsPanel({
         )}
       </section>
 
-      {/* 5. Nguồn online & Extensions */}
+      {/* 5. Online sources and extensions */}
       <section className="settings-card">
         <div className="settings-card-title">
           <GlobeIcon size={18} />
@@ -561,7 +561,7 @@ export default function SettingsPanel({
 
       <HiddenRecsCard />
 
-      {/* 6. Dữ liệu ứng dụng */}
+      {/* 6. App data */}
       <section className="settings-card">
         <div className="settings-card-title">
           <TrashIcon size={18} />
@@ -581,9 +581,14 @@ export default function SettingsPanel({
           <button
             className="ghost-btn"
             onClick={async () => {
-              await clearHistory();
-              setHistCleared(true);
-              setTimeout(() => setHistCleared(false), 2000);
+              if (!(await askConfirm(t("app.confirmClearHistory"), { kind: "warning" }))) return;
+              try {
+                await clearHistory();
+                setHistCleared(true);
+                setTimeout(() => setHistCleared(false), 2000);
+              } catch (e) {
+                void message(String(e), { kind: "error" });
+              }
             }}
           >
             {histCleared ? t("settings.clearHistDone") : t("lib.clearHistory")}

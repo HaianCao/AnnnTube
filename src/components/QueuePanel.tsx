@@ -7,9 +7,9 @@ import {
   listJobs,
   pauseCompress,
   resumeCompress,
-  setPref,
   startCompress,
 } from "../api";
+import { COMPRESS_PRESET_KEY, setPref } from "../prefs";
 import type { CompressPreset, JobItem, VideoItem } from "../types";
 import { CheckIcon, CloseIcon, PauseSolidIcon, PlaySolidIcon, RefreshIcon } from "./Icons";
 
@@ -35,7 +35,7 @@ export default function QueuePanel({
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [preset, setPreset] = useState<CompressPreset>(() => {
     try {
-      const p = localStorage.getItem("annntube_compress_preset") as CompressPreset | null;
+      const p = localStorage.getItem(COMPRESS_PRESET_KEY) as CompressPreset | null;
       if (p === "light" || p === "balanced" || p === "quality") return p;
     } catch { /* ignore */ }
     return "balanced";
@@ -132,7 +132,7 @@ export default function QueuePanel({
             onChange={(e) => {
               const p = e.target.value as CompressPreset;
               setPreset(p);
-              setPref("annntube_compress_preset", p);
+              setPref(COMPRESS_PRESET_KEY, p);
             }}
           >
             <option value="light">{t("queue.presetLight")}</option>

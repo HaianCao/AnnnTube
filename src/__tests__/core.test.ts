@@ -11,7 +11,8 @@ import {
   isShortLength,
   setSourceNames,
 } from "../media/adapter";
-import { fmtDuration, fmtSize, parseVolume, type UpdateInfo } from "../api";
+import { fmtDuration, fmtSize, type UpdateInfo } from "../api";
+import { parseVolume } from "../prefs";
 import { downloadAmount, formatBytes, pickNotes, progressPercent, usableCachedUpdate } from "../updates";
 import { chunkRows } from "../components/VirtualGrid";
 import { domainsOverlap, sharedDomains } from "../extensionDomains";
