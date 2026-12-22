@@ -458,7 +458,8 @@ async fn recommendations_found(
             .unwrap_or_default();
     let topics = history_topics(&watched, &hidden);
     let has_history = !topics.is_empty();
-    let profile = rank::Profile::new(&topics, &watched);
+    let source_ids: Vec<String> = infos.iter().map(|i| i.id.clone()).collect();
+    let profile = rank::Profile::new(&topics, &watched, &source_ids);
     let mut draws = bandit::Draws::new(arms, page_random(seed ^ DRAW_SEED, page_idx as usize));
     let queries = pick_page_queries(
         &topics,

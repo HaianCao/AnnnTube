@@ -153,6 +153,8 @@ pub(super) struct Watched {
     pub(super) path: String,
     pub(super) title: String,
     pub(super) uploader: Option<String>,
+    /// The id of the source it was watched on, when known.
+    pub(super) source: Option<String>,
     pub(super) score: f64,
 }
 
@@ -194,6 +196,7 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
         Option<f64>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -201,7 +204,8 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
         .prepare(
             // A history from before it kept one row a video may hold a video
             // several times: each row is a watch.
-            "SELECT h.path, MAX(h.watched_at) AS at, SUM(h.plays), p.pos, p.dur, m.title, m.details \
+            "SELECT h.path, MAX(h.watched_at) AS at, SUM(h.plays), p.pos, p.dur, m.title, m.details, \
+             m.source_id \
              FROM history h LEFT JOIN progress p ON p.path = h.path \
              LEFT JOIN media_meta m ON m.uri = h.path \
              GROUP BY h.path ORDER BY at DESC, MAX(h.id) DESC LIMIT 200",
@@ -216,12 +220,14 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             })
             .map(|rows| rows.flatten().collect())
         })
         .unwrap_or_default();
-    for (later, (path, at, plays, pos, dur, title, details)) in rows.into_iter().enumerate() {
+    for (later, (path, at, plays, pos, dur, title, details, source)) in rows.into_iter().enumerate()
+    {
         let Some(title) = title.or_else(|| local_video_title(&path)) else {
             continue;
         };
@@ -238,6 +244,7 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
             path,
             title,
             uploader,
+            source,
             score: watch_score(fraction, now - at, plays, later),
         });
     }
@@ -257,6 +264,7 @@ pub(super) fn watched_videos(conn: &rusqlite::Connection, now: i64) -> Vec<Watch
                 path,
                 title,
                 uploader: None,
+                source: None,
                 score: NEW_FILE_SCORE
                     * 0.5f64
                         .powf((now - modified).max(0) as f64 / WEEK_MS)
@@ -465,6 +473,7 @@ pub(super) fn feed_topics(
             path: it.webpage_url.clone(),
             title: it.title.clone(),
             uploader: it.uploader.clone(),
+            source: None,
             score: 1.0 / (1.0 + i as f64 * 0.1),
         })
         .collect();
@@ -745,6 +754,7 @@ mod tests {
             path: format!("https://s/v/{title}"),
             title: title.into(),
             uploader: uploader.map(str::to_string),
+            source: None,
             score,
         }
     }
@@ -840,6 +850,7 @@ mod tests {
             path: "D:/Videos/clip.mp4".into(),
             title: "A file".into(),
             uploader: None,
+            source: None,
             score: 1.0,
         });
         let follow: Vec<&str> = videos_to_follow(&history)

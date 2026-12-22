@@ -3,7 +3,7 @@
 //! greedily: at each place the video that is best for it, that is good and
 //! unlike those already placed (maximal marginal relevance, `select`).
 //!
-//! The score adds up, each part from 0 to 1:
+//! The score adds up, each part from 0 to 1 times its weight:
 //! - interest: how well the video fits the user's topics and channels;
 //! - origin: how it was found and how high it came there. A source's own
 //!   recommendations come first, being made from far more than this app
@@ -11,8 +11,11 @@
 //!   searches, explore topics last;
 //! - learned: what the bandit draws for its arms (see `bandit`), from what
 //!   the user opened of what the feed showed before;
+//! - source: how much the user watches on its source, for what the video is
+//!   about when that is one of their topics (see `source_taste`);
 //! - freshness and popularity, a little, where the source tells them.
 
+use super::source_taste::SourceTaste;
 use super::titles::{topic_words, TitleKey};
 use super::topics::{query_arm, Watched};
 use super::*;
@@ -21,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 const W_INTEREST: f64 = 0.35;
 const W_ORIGIN: f64 = 0.25;
 const W_LEARNED: f64 = 0.25;
+const W_SOURCE: f64 = 0.20;
 const W_FRESH: f64 = 0.10;
 const W_POPULAR: f64 = 0.05;
 /// How much placing a video weighs its score against its likeness to the
@@ -34,6 +38,10 @@ const MMR_LAMBDA: f64 = 0.7;
 const SAME_TOPIC_LIKENESS: f64 = 0.6;
 /// At most this many videos of one channel a page.
 const MAX_PER_CHANNEL: usize = 2;
+/// At most this share of a page comes from one source while others have
+/// videos for it: the most used source would otherwise take nearly all of
+/// it, and the user would not find out what the others have.
+const MAX_SOURCE_SHARE: f64 = 2.0 / 3.0;
 /// About this share of a page goes to explore topics once the user has a
 /// history of their own, so the feed does not close in on it.
 pub(super) const EXPLORE_SHARE: f64 = 0.15;
@@ -46,6 +54,7 @@ pub(super) struct Profile {
     topic_weight: HashMap<String, f64>,
     channels: HashMap<String, f64>,
     follow: HashMap<String, f64>,
+    sources: SourceTaste,
 }
 
 /// Weights divided by the heaviest.
@@ -61,8 +70,9 @@ fn scaled<K: std::hash::Hash + Eq>(map: HashMap<K, f64>) -> HashMap<K, f64> {
 }
 
 impl Profile {
-    /// From the user's topics (`history_topics`) and what they watched.
-    pub(super) fn new(topics: &[(String, f64)], watched: &[Watched]) -> Self {
+    /// From the user's topics (`history_topics`), what they watched, and the
+    /// ids of the sources the feed asks.
+    pub(super) fn new(topics: &[(String, f64)], watched: &[Watched], sources: &[String]) -> Self {
         let topic_weight = scaled(topics.iter().map(|(q, w)| (q.to_lowercase(), *w)).collect());
         let mut channels: HashMap<String, f64> = HashMap::new();
         let mut follow: HashMap<String, f64> = HashMap::new();
@@ -72,20 +82,23 @@ impl Profile {
             }
             *follow.entry(w.path.clone()).or_default() += w.score;
         }
+        let topics: Vec<(Vec<String>, f64)> = topics
+            .iter()
+            .map(|(q, _)| {
+                (
+                    topic_words(q),
+                    topic_weight.get(&q.to_lowercase()).copied().unwrap_or(0.0),
+                )
+            })
+            .filter(|(words, w)| !words.is_empty() && *w > 0.0)
+            .collect();
+        let sources = SourceTaste::new(watched, topics.iter().map(|(t, _)| t.as_slice()), sources);
         Profile {
-            topics: topics
-                .iter()
-                .map(|(q, _)| {
-                    (
-                        topic_words(q),
-                        topic_weight.get(&q.to_lowercase()).copied().unwrap_or(0.0),
-                    )
-                })
-                .filter(|(words, w)| !words.is_empty() && *w > 0.0)
-                .collect(),
+            topics,
             topic_weight,
             channels: scaled(channels),
             follow: scaled(follow),
+            sources,
         }
     }
 
@@ -239,6 +252,7 @@ pub(super) fn score(
             let score = W_INTEREST * interest
                 + W_ORIGIN * profile.origin(item.origin.as_ref(), rank)
                 + W_LEARNED * learned
+                + W_SOURCE * profile.sources.fit(&item.plugin_id, topic)
                 + W_FRESH * freshness(&item.details, today)
                 + W_POPULAR * popularity(&item.details);
             Scored {
@@ -300,7 +314,8 @@ fn group(s: &Scored) -> Option<String> {
 /// with the best `MMR_LAMBDA * score - (1 - MMR_LAMBDA) * likeness` to those
 /// placed (its likeness to the nearest, or what those about its topic add up
 /// to, see `SAME_TOPIC_LIKENESS`), at most `MAX_PER_CHANNEL` of a channel and
-/// one of a video under any link. `explore_share` of the places, spread along
+/// one of a video under any link, and `MAX_SOURCE_SHARE` from one source as
+/// long as another has any left. `explore_share` of the places, spread along
 /// the page, go to explore topics when the pool has both kinds.
 pub(super) fn select(pool: Vec<Scored>, n: usize, explore_share: f64) -> Vec<Scored> {
     let explorers = pool.iter().filter(|s| s.explore).count();
@@ -313,6 +328,8 @@ pub(super) fn select(pool: Vec<Scored>, n: usize, explore_share: f64) -> Vec<Sco
     let mut gone = vec![false; pool.len()];
     let mut like = vec![0.0f64; pool.len()];
     let mut per_channel: HashMap<&str, usize> = HashMap::new();
+    let mut per_source: HashMap<&str, usize> = HashMap::new();
+    let source_cap = (n as f64 * MAX_SOURCE_SHARE).ceil() as usize;
     let groups: Vec<Option<String>> = pool.iter().map(group).collect();
     let mut per_group: HashMap<&str, usize> = HashMap::new();
     let mut picked: Vec<usize> = Vec::with_capacity(n);
@@ -320,9 +337,13 @@ pub(super) fn select(pool: Vec<Scored>, n: usize, explore_share: f64) -> Vec<Sco
     while picked.len() < n {
         let at = picked.len();
         let want_explore = explore_left > 0 && (at % gap == gap - 1 || n - at <= explore_left);
-        let best = |only_explore: bool| {
+        let best = |only_explore: bool, share_out: bool| {
             (0..pool.len())
                 .filter(|&i| !gone[i] && (!only_explore || pool[i].explore))
+                .filter(|&i| {
+                    let source = pool[i].item.plugin_id.as_str();
+                    !share_out || per_source.get(source).copied().unwrap_or(0) < source_cap
+                })
                 .filter(|&i| {
                     pool[i]
                         .channel
@@ -340,7 +361,15 @@ pub(super) fn select(pool: Vec<Scored>, n: usize, explore_share: f64) -> Vec<Sco
                     value(a).total_cmp(&value(b)).then(b.cmp(&a))
                 })
         };
-        let Some(i) = (if want_explore { best(true) } else { None }).or_else(|| best(false)) else {
+        let explorer = if want_explore {
+            best(true, true).or_else(|| best(true, false))
+        } else {
+            None
+        };
+        let Some(i) = explorer
+            .or_else(|| best(false, true))
+            .or_else(|| best(false, false))
+        else {
             break;
         };
         gone[i] = true;
@@ -350,6 +379,7 @@ pub(super) fn select(pool: Vec<Scored>, n: usize, explore_share: f64) -> Vec<Sco
         if let Some(c) = pool[i].channel.as_deref() {
             *per_channel.entry(c).or_default() += 1;
         }
+        *per_source.entry(&pool[i].item.plugin_id).or_default() += 1;
         if let Some(g) = groups[i].as_deref() {
             *per_group.entry(g).or_default() += 1;
         }
@@ -399,6 +429,7 @@ mod tests {
             path: format!("https://site.com/v/{title}"),
             title: title.into(),
             uploader: Some(uploader.into()),
+            source: Some("yt".into()),
             score,
         }
     }
@@ -412,6 +443,7 @@ mod tests {
         let profile = Profile::new(
             &[("lofi hip hop".into(), 2.0), ("Oanh Tạ".into(), 1.0)],
             &[watched("Lofi Hip Hop Radio", "Lofi Girl", 1.0)],
+            &[],
         );
         let topic = |q: &str| Some(RecOrigin::Topic(q.into()));
         let found = vec![
@@ -554,6 +586,7 @@ mod tests {
         let profile = Profile::new(
             &[("thời thế thế thời".into(), 3.0), ("red bull".into(), 1.0)],
             &[],
+            &[],
         );
         let topic = |q: &str| Some(RecOrigin::Topic(q.into()));
         let mut found: Vec<(RemoteVideoItem, usize)> = (0..6)
@@ -630,5 +663,36 @@ mod tests {
             })
             .collect();
         assert_eq!(select(all, 3, EXPLORE_SHARE).len(), 3);
+    }
+
+    #[test]
+    fn a_source_used_most_leads_but_leaves_room_for_the_others() {
+        let from = |source: &str, i: usize| {
+            let mut it = item(
+                &format!("{source}{i}"),
+                &format!("{source} word{i}"),
+                "",
+                None,
+            );
+            it.plugin_id = source.into();
+            it.uploader = None;
+            it.webpage_url = format!("https://{source}.test/{i}");
+            (it, i)
+        };
+        let mut history = [watched("one thing", "", 6.0)];
+        history[0].source = Some("much".into());
+        let sources = ["much", "little"].map(String::from);
+        let profile = Profile::new(&[], &history, &sources);
+        let page = |found: Vec<(RemoteVideoItem, usize)>| -> Vec<String> {
+            select(score(found, &profile, &mut |_| 0.5, 0), 9, 0.0)
+                .into_iter()
+                .map(|s| s.item.plugin_id)
+                .collect()
+        };
+        let much = || (0..12).map(|i| from("much", i));
+        let both = page(much().chain((0..12).map(|i| from("little", i))).collect());
+        assert_eq!(both[0], "much");
+        assert_eq!(both.iter().filter(|s| *s == "much").count(), 6, "{both:?}");
+        assert_eq!(page(much().collect()).len(), 9, "alone it fills the page");
     }
 }

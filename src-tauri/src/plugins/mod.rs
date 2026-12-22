@@ -20,6 +20,7 @@ pub mod logs;
 mod manage;
 mod play;
 mod signin;
+mod source_taste;
 mod titles;
 mod topics;
 mod ytdlp;
