@@ -38,7 +38,7 @@ cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 # Link rules of extensions (hidden.rs); linear time, so a rule cannot hang the app.
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 # Checks the signature of release announcements (updater.rs).
-ed25519-dalek = { version = "2", default-features = false }
+ed25519-dalek = { version = "3", default-features = false }
 
 [profile.release]
 opt-level = "s"
