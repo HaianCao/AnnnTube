@@ -164,6 +164,18 @@ pub struct JsExports {
     pub feed: bool,
 }
 
+impl JsExports {
+    fn any(&self) -> bool {
+        self.search
+            || self.recommend
+            || self.resolve
+            || self.related
+            || self.collection
+            || self.search_collections
+            || self.feed
+    }
+}
+
 /// Everything a running script is allowed to touch.
 struct HostEnv {
     plugin_id: String,
@@ -208,14 +220,6 @@ struct HttpResponse {
 
 /// Requests of one `requestAll` sent at the same time.
 const PARALLEL_REQUESTS: usize = 6;
-
-pub fn host_matches(host: &str, domains: &[String]) -> bool {
-    let host = host.trim().to_lowercase();
-    domains.iter().any(|d| {
-        let d = d.trim().to_lowercase();
-        !d.is_empty() && (host == d || host.ends_with(&format!(".{d}")))
-    })
-}
 
 /// Redirect hops a plugin request may take.
 const MAX_REDIRECTS: u32 = 5;
@@ -270,7 +274,7 @@ fn check_plugin_url(
         return Err("Only http and https URLs are supported".into());
     }
     let host = url.host_str().unwrap_or_default();
-    if !host_matches(host, allowed) {
+    if !super::headers::host_allowed(host, allowed) {
         return Err(format!(
             "The plugin may not reach '{host}' (only: {})",
             allowed.join(", ")
@@ -496,9 +500,16 @@ impl HostEnv {
             .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
             .collect();
         let mut bytes = Vec::new();
-        resp.take(MAX_RESPONSE_BYTES)
+        // One byte over the limit tells a cut response from one that just fits.
+        resp.take(MAX_RESPONSE_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("Reading the response failed: {e}"))?;
+        if bytes.len() as u64 > MAX_RESPONSE_BYTES {
+            return Err(format!(
+                "The response is larger than {} MB",
+                MAX_RESPONSE_BYTES / (1024 * 1024)
+            ));
+        }
         let body = if req.response_type.as_deref() == Some("base64") {
             super::jsutil::base64_encode(&bytes)
         } else {
@@ -512,6 +523,13 @@ impl HostEnv {
         })
     }
 
+    /// Held while a storage file is read or changed: several functions of one
+    /// plugin run at the same time and share its file.
+    fn storage_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn storage_map(path: &Path) -> HashMap<String, String> {
         std::fs::read(path)
             .ok()
@@ -523,6 +541,7 @@ impl HostEnv {
         let Some(path) = &self.storage_path else {
             return Err("The plugin has not declared the 'storage' permission".into());
         };
+        let _lock = Self::storage_lock();
         Ok(Self::storage_map(path).remove(key).unwrap_or_default())
     }
 
@@ -533,6 +552,7 @@ impl HostEnv {
         if key.is_empty() || key.len() > 128 {
             return Err("A storage key must be 1–128 characters".into());
         }
+        let _lock = Self::storage_lock();
         let mut map = Self::storage_map(path);
         if value.is_empty() {
             map.remove(key);
@@ -543,7 +563,11 @@ impl HostEnv {
         if json.len() > MAX_STORAGE_BYTES {
             return Err("Storage is over its 256 KB limit".into());
         }
-        std::fs::write(path, json).map_err(|e| format!("Could not write storage: {e}"))
+        // Written aside first: closing the app midway must not lose the rest.
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, json)
+            .and_then(|_| std::fs::rename(&tmp, path))
+            .map_err(|e| format!("Could not write storage: {e}"))
     }
 }
 
@@ -1019,8 +1043,7 @@ impl JsSourcePlugin {
     }
 
     fn short_only(&self) -> bool {
-        !self.manifest.media_types.is_empty()
-            && self.manifest.media_types.iter().all(|m| m == "short")
+        super::only_shorts(&self.manifest.media_types)
     }
 
     fn to_items(
@@ -1045,7 +1068,7 @@ impl JsSourcePlugin {
                         .ok()
                         .and_then(|u| {
                             u.host_str()
-                                .map(|h| host_matches(h, &self.manifest.domains))
+                                .map(|h| super::headers::host_allowed(h, &self.manifest.domains))
                         })
                         .unwrap_or(false)
             })
@@ -1414,10 +1437,8 @@ pub fn verify_script(
         String::from_utf8(bytes.to_vec()).map_err(|_| "The plugin script must be UTF-8")?;
     let script = JsScript::from_manifest(m, source.clone(), std::env::temp_dir());
     let ex = script.exports()?;
-    if !ex.search && !ex.recommend && !ex.resolve && !ex.related && !ex.collection {
-        return Err(
-            "The plugin must define at least one of search(), recommend() or resolve()".into(),
-        );
+    if !ex.any() {
+        return Err("The plugin defines none of the functions the app calls".into());
     }
     Ok(source)
 }
@@ -1652,6 +1673,33 @@ mod tests {
             .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
             .unwrap_err();
         assert!(err.contains("evil.test"), "{err}");
+    }
+
+    #[test]
+    fn storage_keeps_what_functions_running_together_write() {
+        let path = std::env::temp_dir().join(format!("annn-store-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let path = path.clone();
+                s.spawn(move || {
+                    let env = HostEnv {
+                        plugin_id: "t".into(),
+                        allowed_hosts: None,
+                        local_network: false,
+                        settings_json: "{}".into(),
+                        deadline: Instant::now() + Duration::from_secs(10),
+                        requests: Mutex::new(0),
+                        storage_path: Some(path),
+                    };
+                    for n in 0..10 {
+                        env.storage_set(&format!("k{i}-{n}"), "v").unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(HostEnv::storage_map(&path).len(), 80);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

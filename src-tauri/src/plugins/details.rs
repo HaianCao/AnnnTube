@@ -66,6 +66,10 @@ fn valid_ymd(y: i64, m: u32, d: u32) -> bool {
 /// `2026-12`, `1916`) to `YYYY[-MM[-DD]]`. Anything else is dropped.
 pub fn normalize_date(raw: &str) -> Option<String> {
     let s = raw.trim();
+    // The slices below count bytes; a date has nothing but ASCII.
+    if !s.is_ascii() {
+        return None;
+    }
     let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
     let num = |x: &str| x.parse::<i64>().ok();
     if s.len() == 8 && digits(s) {
@@ -228,6 +232,7 @@ mod tests {
 
     #[test]
     fn normalizes_source_dates() {
+        assert_eq!(normalize_date("2026-12-あ"), None);
         assert_eq!(normalize_date("20261208").as_deref(), Some("2026-12-08"));
         assert_eq!(
             normalize_date("2025-09-24T00:00:00Z").as_deref(),

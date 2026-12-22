@@ -42,10 +42,6 @@ fn default_min_app_version() -> String {
     "0.1.0".into()
 }
 
-fn default_license() -> String {
-    "GPL-3.0".into()
-}
-
 fn default_kind() -> String {
     "source".into()
 }
@@ -60,7 +56,8 @@ pub struct PluginManifest {
     pub name: String,
     pub version: String,
     pub author: String,
-    #[serde(default = "default_license")]
+    /// Empty when the author names none: the app does not guess one.
+    #[serde(default)]
     pub license: String,
     #[serde(default)]
     pub homepage: Option<String>,
@@ -515,8 +512,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         let Some(prefix) = &self.manifest.search_prefix else {
             return Ok(Vec::new());
         };
-        let short_only = !self.manifest.media_types.is_empty()
-            && self.manifest.media_types.iter().all(|m| m == "short");
+        let short_only = super::only_shorts(&self.manifest.media_types);
         let opts = self.manifest.ytdlp.clone().unwrap_or_default();
         let markers = short_markers(&self.manifest);
         let run = |target: &str, all_short: bool| {
@@ -600,8 +596,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             }
             _ => url.to_string(),
         };
-        let short_only = !self.manifest.media_types.is_empty()
-            && self.manifest.media_types.iter().all(|m| m == "short");
+        let short_only = super::only_shorts(&self.manifest.media_types);
         let (mut items, title) = super::providers::ytdlp_list(
             ctx,
             &self.manifest.id,
@@ -695,8 +690,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             return Ok(super::FeedPage::default());
         }
         let offset: u32 = cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
-        let short_only = !self.manifest.media_types.is_empty()
-            && self.manifest.media_types.iter().all(|m| m == "short");
+        let short_only = super::only_shorts(&self.manifest.media_types);
         let (items, _) = super::providers::ytdlp_list(
             ctx,
             &self.manifest.id,
@@ -900,8 +894,7 @@ fn is_short_token(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && !s.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// A template must be an https link with `{id}` and no other placeholder.
-/// An https link with `{query}` or `{hashtag}` and no other placeholder.
+/// A template must be an https link with `{query}` or `{hashtag}` and no other placeholder.
 fn validate_query_template(t: &str) -> Result<reqwest::Url, String> {
     let err =
         || "shorts_url_template must be an https:// link with {query} or {hashtag}".to_string();

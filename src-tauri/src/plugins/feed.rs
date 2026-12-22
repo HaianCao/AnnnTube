@@ -89,24 +89,11 @@ async fn search_found(
             let mut handles = Vec::new();
             for (src, &shorts) in enabled_adapters.iter().zip(&short_search) {
                 let adapter = &src.adapter;
-                let ctx = PluginContext {
-                    app: &app,
-                    ytdlp_bin: bin.clone(),
-                    cookies_browser: src.cookies.clone(),
-                    extra_args: Vec::new(),
-                    want: WantKind::Any,
-                    locale: current_locale(),
-                };
+                let ctx = PluginContext::new(&app, bin.clone(), src.cookies.clone());
                 handles.push(s.spawn(move || adapter.search(&ctx, q_ref, count, start_offset)));
                 if shorts {
-                    let sctx = PluginContext {
-                        app: &app,
-                        ytdlp_bin: bin.clone(),
-                        cookies_browser: src.cookies.clone(),
-                        extra_args: Vec::new(),
-                        want: WantKind::Short,
-                        locale: current_locale(),
-                    };
+                    let sctx = PluginContext::new(&app, bin.clone(), src.cookies.clone())
+                        .wanting(WantKind::Short);
                     handles.push(s.spawn(move || adapter.search(&sctx, q_ref, 10, shorts_offset)));
                 }
             }
@@ -353,14 +340,7 @@ async fn recommendations_found(
                     let bin = bin.clone();
                     let app = &app;
                     s.spawn(move || {
-                        let ctx = PluginContext {
-                            app,
-                            ytdlp_bin: bin,
-                            cookies_browser: src.cookies.clone(),
-                            extra_args: Vec::new(),
-                            want: *want,
-                            locale: current_locale(),
-                        };
+                        let ctx = PluginContext::new(app, bin, src.cookies.clone()).wanting(*want);
                         let mut items = Vec::new();
                         if let Some(cursor) = feed {
                             let page = src
@@ -603,14 +583,7 @@ async fn related_found(
     let limit = limit.unwrap_or(12).clamp(1, 30);
     let title = title.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = PluginContext {
-            app: &app,
-            ytdlp_bin: ytdlp_path(&app),
-            cookies_browser: cookies,
-            extra_args: Vec::new(),
-            want: WantKind::Any,
-            locale: current_locale(),
-        };
+        let ctx = PluginContext::new(&app, ytdlp_path(&app), cookies);
         let items = adapter.related(&ctx, &url, &title, limit)?;
         Ok(without_page(&url, items))
     })

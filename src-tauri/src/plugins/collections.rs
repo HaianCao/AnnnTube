@@ -77,14 +77,7 @@ pub async fn plugin_collection(
     let limit = limit.unwrap_or(24).clamp(1, 60);
     let offset = offset.unwrap_or(0).min(5000);
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = PluginContext {
-            app: &app,
-            ytdlp_bin: ytdlp_path(&app),
-            cookies_browser: cookies,
-            extra_args: Vec::new(),
-            want: WantKind::Any,
-            locale: current_locale(),
-        };
+        let ctx = PluginContext::new(&app, ytdlp_path(&app), cookies);
         let mut c = adapter.collection(&ctx, &url, kind, limit, offset)?;
         c.items = without_page(&url, std::mem::take(&mut c.items));
         c.items.truncate(limit as usize);
@@ -162,14 +155,7 @@ async fn collections_found(
             let mut handles = Vec::new();
             for src in &sources {
                 for q in &queries {
-                    let ctx = PluginContext {
-                        app: &app,
-                        ytdlp_bin: bin.clone(),
-                        cookies_browser: src.cookies.clone(),
-                        extra_args: Vec::new(),
-                        want: WantKind::Any,
-                        locale: current_locale(),
-                    };
+                    let ctx = PluginContext::new(&app, bin.clone(), src.cookies.clone());
                     let adapter = &src.adapter;
                     handles.push(s.spawn(move || {
                         let info = adapter.info();

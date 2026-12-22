@@ -113,7 +113,7 @@ pub async fn plugin_resolve(
     if info.needs_engine {
         ensure_engine(&app).await?;
     }
-    let short_only = !info.media_types.is_empty() && info.media_types.iter().all(|m| m == "short");
+    let short_only = only_shorts(&info.media_types);
     let markers = ShortMarkers::of(&info);
     let own_hosts: Vec<String> = info.domains.iter().chain(&info.hosts).cloned().collect();
     // A JS source's failures are logged where its script is called.
@@ -138,14 +138,7 @@ pub async fn plugin_resolve(
             attach_stream_session(&mut info, &own_hosts);
             info
         };
-        let mut ctx = PluginContext {
-            app: &app,
-            ytdlp_bin: ytdlp_path(&app),
-            cookies_browser: cookies,
-            extra_args: Vec::new(),
-            want: WantKind::Any,
-            locale: current_locale(),
-        };
+        let mut ctx = PluginContext::new(&app, ytdlp_path(&app), cookies);
         let mut attempt = 1;
         loop {
             // Every other attempt adds the source's retry options, for sites

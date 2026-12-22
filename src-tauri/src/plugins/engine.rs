@@ -71,21 +71,32 @@ pub(super) fn engine_lock() -> std::sync::MutexGuard<'static, ()> {
     ENGINE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The yt-dlp build that runs by itself. The plain `yt-dlp` file needs Python,
+/// which a Linux machine may not have in a recent enough version.
+fn engine_asset() -> &'static str {
+    if cfg!(windows) {
+        "yt-dlp.exe"
+    } else if cfg!(target_os = "macos") {
+        "yt-dlp_macos"
+    } else if cfg!(target_arch = "aarch64") {
+        "yt-dlp_linux_aarch64"
+    } else {
+        "yt-dlp_linux"
+    }
+}
+
 /// Downloads the official yt-dlp build into the app's data folder. Callers
 /// hold `engine_lock`.
 pub(super) fn download_engine(app: &AppHandle) -> Result<(), String> {
     let dest = app_engine_path(app);
     crate::utils::remove_stale_copies(&dest);
-    let url = if cfg!(windows) {
-        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
-    } else if cfg!(target_os = "macos") {
-        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
-    } else {
-        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
-    };
+    let url = format!(
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/{}",
+        engine_asset()
+    );
     let mut progress = crate::utils::ProgressEmitter::new(app, "engine-download");
     let result =
-        crate::utils::download_to_file(url, &dest, &mut |got, total| progress.update(got, total));
+        crate::utils::download_to_file(&url, &dest, &mut |got, total| progress.update(got, total));
     progress.finish(result.as_ref().err());
     result.map_err(|e| err!("engine.download", e = e))?;
     #[cfg(unix)]

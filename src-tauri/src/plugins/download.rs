@@ -107,6 +107,17 @@ fn stop_running() {
     }
 }
 
+/// Makes `child` the process a cancel stops. A cancel that came while it was
+/// starting found nothing to stop, so it is stopped here.
+fn set_running(child: &std::process::Child) {
+    if let Ok(mut g) = DOWNLOAD_PID.lock() {
+        *g = Some(child.id());
+    }
+    if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+        stop_running();
+    }
+}
+
 /// Watches the disk while the download `id` runs: when it is about to fill
 /// up, stops that download and drops the ones waiting, which would fail too.
 fn watch_disk(id: String, dir: PathBuf) {
@@ -157,7 +168,7 @@ fn join_queue(id: &str) {
 }
 
 /// Where the download `id` stands: `Some(true)` when it is first in line and
-/// no download has the turn (it then has it), `Some(false)` while it waits,
+/// no download has the turn (it then has it, and a cancel from then on is its), `Some(false)` while it waits,
 /// `None` once it left the queue (cancelled).
 fn take_turn(id: &str) -> Option<bool> {
     let mut q = DOWNLOAD_QUEUE.lock().ok()?;
@@ -170,6 +181,13 @@ fn take_turn(id: &str) -> Option<bool> {
             .is_ok()
     {
         q.pop_front();
+        // Set while the queue is still held: a cancel sees this download either
+        // waiting or current, never in between, and one that comes later is not
+        // wiped out by a clearing that comes too late.
+        if let Ok(mut g) = DOWNLOAD_CURRENT.lock() {
+            *g = Some(id.to_string());
+        }
+        DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
         return Some(true);
     }
     Some(false)
@@ -208,24 +226,10 @@ impl Drop for DownloadRunningGuard {
 /// can carry counters, see `details::clean_title`), else yt-dlp's own. Escaped for
 /// yt-dlp's output template and stripped of characters Windows forbids.
 pub fn download_name_template(title: Option<&str>) -> String {
-    let clean: String = title
-        .unwrap_or_default()
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
-            c if c.is_control() => ' ',
-            c => c,
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let clean = clean.trim_matches(|c| c == '.' || c == ' ');
-    if clean.is_empty() {
-        return "%(title).120B [%(id)s].%(ext)s".into();
+    match title.and_then(plain_file_name) {
+        Some(name) => format!("{} [%(id)s].%(ext)s", name.replace('%', "%%")),
+        None => "%(title).120B [%(id)s].%(ext)s".into(),
     }
-    let short: String = clean.chars().take(100).collect();
-    format!("{} [%(id)s].%(ext)s", short.trim_end().replace('%', "%%"))
 }
 
 /// The largest finished media file in a download's own temp folder.
@@ -314,9 +318,7 @@ pub fn default_ytdlp_download(
         Ok(c) => c,
         Err(e) => return job.finish(dest_dir, Err(err!("ytdlp.start", e = e))),
     };
-    if let Ok(mut g) = DOWNLOAD_PID.lock() {
-        *g = Some(child.id());
-    }
+    set_running(&child);
     let err_lines = collect_stderr(&mut child);
 
     let mut final_path: Option<PathBuf> = None;
@@ -477,7 +479,7 @@ impl<'a> DownloadJob<'a> {
     }
 }
 
-/// "Tải video thất bại: <the most telling line of the tool's errors>".
+/// The error of a failed download, with the most telling line the tool printed.
 pub(super) fn failure_message(
     lines: &Mutex<Vec<String>>,
     telling: impl Fn(&str) -> bool,
@@ -580,9 +582,7 @@ pub fn download_resolved(
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| err!("ffmpeg.start", e = e))?;
-        if let Ok(mut g) = DOWNLOAD_PID.lock() {
-            *g = Some(child.id());
-        }
+        set_running(&child);
         let err_lines = collect_stderr(&mut child);
         if let Some(stdout) = child.stdout.take() {
             let mut last = -1.0;
@@ -651,7 +651,23 @@ pub(super) fn ffmpeg_progress(line: &str, duration: f64) -> Option<f64> {
     Some((us / 1_000_000.0 / duration * 100.0).clamp(0.0, 99.0))
 }
 
-/// A title made safe as a Windows file name, or None if nothing is left.
+/// Longest file name made from a title, before the id and the extension are
+/// added. Linux and macOS allow 255 bytes for the whole name, and a letter may
+/// take three of them.
+const MAX_NAME_CHARS: usize = 100;
+const MAX_NAME_BYTES: usize = 200;
+
+/// Names Windows keeps for devices, whatever the extension.
+fn is_reserved_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or_default().trim_end();
+    let base = base.to_ascii_uppercase();
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && base.ends_with(|c: char| c.is_ascii_digit()))
+}
+
+/// A title made safe as a file name on every system, or None if nothing is left.
 pub(super) fn plain_file_name(title: &str) -> Option<String> {
     let clean: String = title
         .chars()
@@ -665,8 +681,17 @@ pub(super) fn plain_file_name(title: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" ");
     let clean = clean.trim_matches(|c| c == '.' || c == ' ');
-    let short: String = clean.chars().take(100).collect();
-    let short = short.trim_end().to_string();
+    let mut short = String::new();
+    for c in clean.chars().take(MAX_NAME_CHARS) {
+        if short.len() + c.len_utf8() > MAX_NAME_BYTES {
+            break;
+        }
+        short.push(c);
+    }
+    let mut short = short.trim_end().to_string();
+    if is_reserved_name(&short) {
+        short.insert(0, '_');
+    }
     (!short.is_empty()).then_some(short)
 }
 
@@ -744,26 +769,13 @@ pub async fn plugin_download(
             }
         }
         let _turn = TurnGuard;
-        // A cancel from now on is this download's: cleared before it can be
-        // asked for, and kept until the job starts (see `DownloadJob::start`).
-        DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
-        if let Ok(mut g) = DOWNLOAD_CURRENT.lock() {
-            *g = Some(turn_id.clone());
-        }
         // Its turn: the source may take a while to say where the video is
         // (an extension's resolve()) before the download itself starts.
         let _ = app.emit(
             "download://update",
             serde_json::json!({ "id": turn_id, "title": turn_label, "status": "preparing", "progress": 0.0 }),
         );
-        let ctx = PluginContext {
-            app: &app,
-            ytdlp_bin: ytdlp_path(&app),
-            cookies_browser: cookies,
-            extra_args: Vec::new(),
-            want: WantKind::Any,
-            locale: current_locale(),
-        };
+        let ctx = PluginContext::new(&app, ytdlp_path(&app), cookies);
         adapter.download(&ctx, &url, Path::new(&dest_dir), title.as_deref())
     })
     .await
@@ -809,7 +821,13 @@ mod tests {
         join_queue(b);
         join_queue(c);
         assert_eq!(take_turn(b), Some(false), "not first in line");
+        DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
         assert_eq!(take_turn(a), Some(true));
+        assert_eq!(DOWNLOAD_CURRENT.lock().unwrap().as_deref(), Some(a));
+        assert!(
+            !DOWNLOAD_CANCELLED.load(Ordering::SeqCst),
+            "an earlier cancel is not a's"
+        );
         assert_eq!(take_turn(b), Some(false), "a still has the turn");
         assert!(leave_queue(b), "b leaves while waiting");
         assert_eq!(take_turn(b), None);
@@ -862,5 +880,10 @@ mod tests {
         assert_eq!(ffmpeg_progress("total_size=100", 10.0), None);
         assert_eq!(plain_file_name("  a/b: c?  ").as_deref(), Some("a b c"));
         assert_eq!(plain_file_name(" ... "), None);
+        assert_eq!(plain_file_name("con").as_deref(), Some("_con"));
+        assert_eq!(plain_file_name("LPT1.txt").as_deref(), Some("_LPT1.txt"));
+        assert_eq!(plain_file_name("Console").as_deref(), Some("Console"));
+        let japanese = plain_file_name(&"あ".repeat(100)).unwrap();
+        assert_eq!(japanese, "あ".repeat(66), "whole letters, within the bytes");
     }
 }

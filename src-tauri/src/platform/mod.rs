@@ -85,12 +85,12 @@ pub fn parse_ffprobe_json(raw: &str) -> MediaInfo {
     info
 }
 
-/// Extracts a still frame from a video into an image file.
 /// Width of library thumbnails. Cards show them about 340 px wide, so a full-size
 /// frame (1280x720 or larger) only cost memory: every decoded image is kept as raw
 /// pixels, 3.7 MB for 720p against 0.5 MB at this width.
 pub const THUMB_WIDTH: u32 = 480;
 
+/// Extracts a still frame from a video into an image file.
 pub trait Thumbnailer: Send + Sync {
     /// Writes a JPEG frame taken at `at_secs` into `out`, at most `THUMB_WIDTH`
     /// wide. Returns `true` on success.

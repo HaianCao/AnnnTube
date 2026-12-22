@@ -6,22 +6,30 @@ use super::*;
 /// on options they do not know, so newer ones are only passed when listed. The
 /// help text is read once per binary.
 pub(super) fn ytdlp_supports(ytdlp: &Path, option: &str) -> bool {
-    static HELP: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
+    // By program file and its modification time: an update brings new options.
+    type Help = (PathBuf, Option<std::time::SystemTime>, String);
+    static HELP: std::sync::Mutex<Option<Help>> = std::sync::Mutex::new(None);
     let Ok(mut cache) = HELP.lock() else {
         return false;
     };
-    if !cache.iter().any(|(p, _)| p == ytdlp) {
-        let text = silent_cmd(ytdlp)
-            .arg("--help")
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        cache.push((ytdlp.to_path_buf(), text));
+    let modified = std::fs::metadata(ytdlp).and_then(|m| m.modified()).ok();
+    if let Some((_, _, help)) = cache
+        .as_ref()
+        .filter(|(p, m, _)| p == ytdlp && *m == modified)
+    {
+        return help.contains(option);
     }
-    cache
-        .iter()
-        .find(|(p, _)| p == ytdlp)
-        .is_some_and(|(_, help)| help.contains(option))
+    let help = silent_cmd(ytdlp)
+        .arg("--help")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let known = help.contains(option);
+    // One that did not run now may the next time.
+    if !help.is_empty() {
+        *cache = Some((ytdlp.to_path_buf(), modified, help));
+    }
+    known
 }
 
 /// Adds the attempt's extra options (see `ResolvePolicy`), leaving out any

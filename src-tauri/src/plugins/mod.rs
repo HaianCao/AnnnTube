@@ -346,15 +346,21 @@ pub fn short_max_seconds(media_types: &[String], declared: Option<u32>) -> f64 {
     declared.unwrap_or(DEFAULT_SHORT_MAX_SECONDS) as f64
 }
 
+/// Whether a source with these `media_types` has nothing but Shorts.
+pub fn only_shorts(media_types: &[String]) -> bool {
+    !media_types.is_empty() && media_types.iter().all(|m| m == "short")
+}
+
 /// Each installed source's Shorts rules: (Shorts only, markers), by id.
 pub fn short_rules(app: &AppHandle) -> std::collections::HashMap<String, (bool, ShortMarkers)> {
     all_adapters(app)
         .iter()
         .map(|a| {
             let info = a.info();
-            let short_only =
-                !info.media_types.is_empty() && info.media_types.iter().all(|m| m == "short");
-            (info.id.clone(), (short_only, ShortMarkers::of(&info)))
+            (
+                info.id.clone(),
+                (only_shorts(&info.media_types), ShortMarkers::of(&info)),
+            )
         })
         .collect()
 }
@@ -464,6 +470,25 @@ pub struct PluginContext<'a> {
     /// The user's language and region, for sources that tailor results to
     /// them (see `current_locale`).
     pub locale: crate::platform::Locale,
+}
+
+impl<'a> PluginContext<'a> {
+    /// For a search of anything, in the user's language.
+    pub fn new(app: &'a AppHandle, ytdlp_bin: PathBuf, cookies_browser: String) -> Self {
+        PluginContext {
+            app,
+            ytdlp_bin,
+            cookies_browser,
+            extra_args: Vec::new(),
+            want: WantKind::Any,
+            locale: current_locale(),
+        }
+    }
+
+    pub fn wanting(mut self, want: WantKind) -> Self {
+        self.want = want;
+        self
+    }
 }
 
 /// Settings key of the language the user picked for the app.
