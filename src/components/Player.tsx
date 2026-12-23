@@ -16,7 +16,7 @@ import {
 } from "../api";
 import { ENHANCE_MODES, type EnhanceMode } from "../enhance";
 import { useEnhance } from "../hooks/useEnhance";
-import { MUTED_KEY, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
+import { MUTED_KEY, onPref, parseVolume, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import type { MediaDetails, RemoteSubtitle } from "../types";
 import { fmtCount, fmtDate, fmtUploadDate, qualityLabel } from "../mediaFormat";
@@ -77,6 +77,12 @@ interface Props {
   mini?: MiniWindow;
   /** Shown under the details, e.g. related videos. */
   belowInfo?: ReactNode;
+  /** Small, in the corner of the window, over the app's pages. */
+  docked?: boolean;
+  /** Back from the corner to its page. */
+  onExpand?: () => void;
+  /** Leaves its page; what plays may go on in the corner. */
+  onBack: () => void;
   onClose: () => void;
 }
 
@@ -122,6 +128,9 @@ export default function Player({
   onOpenChannel,
   mini,
   belowInfo,
+  docked = false,
+  onExpand,
+  onBack,
   onClose,
 }: Props) {
   const { t, lang } = useI18n();
@@ -132,10 +141,13 @@ export default function Player({
   const [descClipped, setDescClipped] = useState(false);
   const [windowMode, setWindowMode] = useState(false);
   const isMini = !!mini?.on;
+  // The window kept on top shows nothing but the player.
+  const inCorner = docked && !isMini;
   useLayoutEffect(() => {
     const el = descRef.current;
-    if (el && !descExpanded) setDescClipped(el.scrollHeight > el.clientHeight + 1);
-  }, [description, descExpanded]);
+    // Nothing to measure in the corner, where it is not shown.
+    if (el && !descExpanded && !inCorner) setDescClipped(el.scrollHeight > el.clientHeight + 1);
+  }, [description, descExpanded, inCorner]);
   const leaveMini = mini?.leave;
   const toggleMini = mini?.toggle;
   const [topBarVisible, setTopBarVisible] = useState(false);
@@ -212,7 +224,7 @@ export default function Player({
   const [coverUrl, setCoverUrl] = useState("");
 
   const effectiveAudioOnly = isAudioOnly || audioOnlyMode;
-  const enhancer = useEnhance(videoRef, src, !effectiveAudioOnly);
+  const enhancer = useEnhance(videoRef, src, !effectiveAudioOnly && !inCorner);
   /** The mode by name, and for "auto" the level it uses now. */
   const enhanceName =
     enhancer.mode === "auto"
@@ -424,6 +436,18 @@ export default function Player({
     [getActiveMedia],
   );
 
+  // Set in Settings, while the video plays in the corner.
+  useEffect(
+    () =>
+      onPref(VOLUME_KEY, (value) => {
+        const next = parseVolume(value);
+        setVolume(next);
+        const m = getActiveMedia();
+        if (m) m.volume = next;
+      }),
+    [getActiveMedia],
+  );
+
   const toggleMute = useCallback(() => {
     const next = !muted;
     // With the volume at zero, unmuting alone would change nothing.
@@ -495,11 +519,11 @@ export default function Player({
     const rect = e.currentTarget.getBoundingClientRect();
     const fromBottom = rect.bottom - e.clientY;
     const nearBottom = fromBottom <= Math.max(110, rect.height * 0.25);
-    setControlsVisible(nearBottom || isMini);
+    setControlsVisible(nearBottom || isMini || inCorner);
     if (windowMode || isMini) {
       pingTopBar();
     }
-  }, [windowMode, isMini, pingTopBar]);
+  }, [windowMode, isMini, inCorner, pingTopBar]);
 
   useEffect(() => {
     if (showResume <= 3) return;
@@ -582,6 +606,8 @@ export default function Player({
       const v = getActiveMedia();
       if (!v) return;
       const k = e.key.toLowerCase();
+      // From the corner only these; the rest belong to the page in view.
+      if (inCorner && e.code !== "Space" && !["k", "m", "i"].includes(k)) return;
       if (e.key === "Escape") {
         if (settingsOpen) {
           setSettingsOpen(false);
@@ -639,6 +665,7 @@ export default function Player({
     settingsOpen,
     windowMode,
     isMini,
+    inCorner,
     leaveMini,
     toggleMini,
   ]);
@@ -700,7 +727,7 @@ export default function Player({
 
   const handleBoxDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest(".player-controls, .resume-banner, .player-win-bar")) return;
+    if (inCorner || target.closest(".player-controls, .resume-banner, .player-win-bar")) return;
     if (isMini) {
       void leaveMini?.();
       return;
@@ -852,16 +879,29 @@ export default function Player({
     setMediaErr(true);
   };
 
+  // Going to the corner: nothing to keep there when it has ended or cannot play.
+  const onCorner = () => {
+    persist();
+    setSettingsOpen(false);
+    if (mediaErr || (getActiveMedia()?.ended && nextCountdown === null)) onClose();
+  };
+  const onCornerRef = useRef(onCorner);
+  onCornerRef.current = onCorner;
+  useEffect(() => {
+    if (docked) onCornerRef.current();
+  }, [docked]);
+  const onPicture = inCorner ? onExpand : togglePlay;
+
   const pct = dur > 0 ? (cur / dur) * 100 : 0;
 
   return (
-    <div className={`player-wrap${isMini ? " window-mode mini" : windowMode ? " window-mode" : ""}`} ref={wrapRef}>
+    <div className={`player-wrap${isMini ? " window-mode mini" : inCorner ? " docked" : windowMode ? " window-mode" : ""}`} ref={wrapRef}>
       <div className="player-header">
         <button
           className="player-back"
           onClick={() => {
             persist();
-            onClose();
+            onBack();
           }}
         >
           <ArrowLeftIcon size={16} />
@@ -884,7 +924,7 @@ export default function Player({
         onMouseDown={isMini ? dragMiniWindow : undefined}
         onDoubleClick={handleBoxDoubleClick}
       >
-        {(windowMode || isMini) && (
+        {((windowMode && !inCorner) || isMini) && (
           <div
             className={`player-win-bar${topBarVisible ? " visible" : ""}`}
             // A double click on such a region maximizes; the small window is dragged by its picture.
@@ -986,7 +1026,7 @@ export default function Player({
           src={audioIsMaster ? undefined : (src || undefined)}
           crossOrigin="anonymous"
           style={enhancer.videoStyle}
-          onClick={togglePlay}
+          onClick={onPicture}
           onPlay={() => {
             setPlaying(true);
             // Playing again after the end: the user is not done with this one.
@@ -1045,7 +1085,7 @@ export default function Player({
           style={{ position: "fixed", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
         />
         {effectiveAudioOnly && (
-          <div className="audio-cover-stage" {...pressable(togglePlay, playing ? t("player.pause") : t("player.play"))}>
+          <div className="audio-cover-stage" {...pressable(() => onPicture?.(), inCorner ? t("player.expand") : playing ? t("player.pause") : t("player.play"))}>
             {coverUrl ? (
               <img src={coverUrl} alt="" className="audio-cover-img" referrerPolicy="no-referrer" />
             ) : (
@@ -1392,6 +1432,27 @@ export default function Player({
           </div>
         </div>
       </div>
+      {inCorner && (
+        <div className="dock-bar">
+          <button className="dock-title" onClick={onExpand} title={t("player.expand")}>
+            {title}
+          </button>
+          <button className="dock-btn" onClick={onExpand} title={t("player.expand")} aria-label={t("player.expand")}>
+            <MiniExpandIcon size={16} />
+          </button>
+          <button
+            className="dock-btn"
+            onClick={() => {
+              persist();
+              onClose();
+            }}
+            title={t("player.closeCorner")}
+            aria-label={t("player.closeCorner")}
+          >
+            <WinCloseIcon size={14} />
+          </button>
+        </div>
+      )}
       <section className="player-meta-card">
         <div className="player-meta-top">
           <div className="player-meta-badges">
@@ -1497,7 +1558,7 @@ export default function Player({
           </button>
         )}
       </section>
-      {belowInfo}
+      {!inCorner && belowInfo}
 
       <p className="keys-hint">
         {t("player.shortcuts")}

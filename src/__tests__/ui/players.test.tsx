@@ -25,7 +25,7 @@ describe("Player", () => {
   const video = (container: HTMLElement) => container.querySelector<HTMLVideoElement>(".player-box video")!;
   const player = (key: string, path: string) => (
     <I18nProvider>
-      <Player path={path} mediaKey={key} title={key} onClose={vi.fn()} />
+      <Player path={path} mediaKey={key} title={key} onBack={vi.fn()} onClose={vi.fn()} />
     </I18nProvider>
   );
 
@@ -61,7 +61,7 @@ describe("Player", () => {
     const { container, rerender } = renderApp(null);
     const at = (path: string) => (
       <I18nProvider>
-        <Player path={path} mediaKey="video-a" title="a" onClose={vi.fn()} onReloadStream={() => Promise.resolve(true)} />
+        <Player path={path} mediaKey="video-a" title="a" onBack={vi.fn()} onClose={vi.fn()} onReloadStream={() => Promise.resolve(true)} />
       </I18nProvider>
     );
     rerender(at("http://127.0.0.1/a?s=1"));

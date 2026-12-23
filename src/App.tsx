@@ -141,6 +141,12 @@ export default function App() {
     index: number;
     preloaded?: { key: string; src: string; audioSrc?: string };
   } | null>(null);
+  /** The player is small in the corner while the user looks around the app. */
+  const [docked, setDocked] = useState(false);
+  const watching = !!playing && !docked;
+  /** What plays right now, for work that outlasts the render it began in. */
+  const nowRef = useRef({ playing, docked });
+  nowRef.current = { playing, docked };
   const miniWindow = useMiniWindow(!!playing || !!shortsFeed, showError);
   const mini = caps.window_controls ? miniWindow : undefined;
   const [importModal, setImportModal] = useState<{ paths?: string[]; editItem?: VideoItem | null } | null>(null);
@@ -165,8 +171,14 @@ export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   const gridCols = useGridCols(mainRef);
   const resolveReqRef = useRef(0);
+  /** Who the video being looked up is for: the user, who chose it, or the open
+   * player, for its next video or a fresh link. */
+  const resolveForRef = useRef<"user" | "player" | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  /** The channel, playlist or series the video was opened from: it goes on to
+   * the next one there even after that page is closed. */
+  const playedFromRef = useRef<RemoteVideoItem[]>([]);
   // Videos to watch after the online video playing, from its source.
   const [related, setRelated] = useState<{ key: string; items: RemoteVideoItem[]; loading: boolean } | null>(null);
   const [resolvingUrl, setResolvingUrl] = useState("");
@@ -308,6 +320,7 @@ export default function App() {
    * chose since. */
   const cancelResolve = () => {
     resolveReqRef.current += 1;
+    resolveForRef.current = null;
     setResolvingUrl("");
   };
   /** Closes the player and the Shorts player. */
@@ -317,12 +330,26 @@ export default function App() {
     setPlaying(null);
     setShortsFeed(null);
   };
+  /** Makes way for a page: Shorts close, a video goes on in the corner. */
+  const leaveMedia = () => {
+    if (!playing) {
+      closeMedia();
+      return;
+    }
+    if (resolveForRef.current !== "player") cancelResolve();
+    setShortsFeed(null);
+    if (docked) return;
+    setRefreshKey((k) => k + 1);
+    setDocked(true);
+  };
   const playLocal = (v: VideoItem) => {
     cancelResolve();
+    setDocked(false);
     setPlaying(v);
   };
   const openShorts = (feed: NonNullable<typeof shortsFeed>) => {
     cancelResolve();
+    setPlaying(null);
     setShortsFeed(feed);
   };
 
@@ -454,19 +481,31 @@ export default function App() {
   }, [view, hasSearchPlugin]);
 
   const openCollection = (url: string, kind: CollectionKind | null, title = "", inside = false) => {
-    closeMedia();
+    leaveMedia();
     void loadCollection(url, kind, inside ? "push" : "replace", title);
   };
   const openCollectionItem = (r: RemoteVideoItem, inside = false) =>
     openCollection(r.webpage_url, r.collection_kind ?? null, r.title, inside);
 
-  /** Plays an online video; false when it could not be opened. */
-  const playRemoteUrl = async (url: string, fallbackTitle?: string): Promise<boolean> => {
+  /** Plays an online video; false when it could not be opened. One the player
+   * asks for itself (`forPlayer`) leaves it at the size it has. */
+  const playRemoteUrl = async (url: string, fallbackTitle?: string, forPlayer = false): Promise<boolean> => {
+    // What plays in the corner does not get in the way of the user's choice.
+    if (forPlayer && resolveForRef.current === "user") return false;
+    if (!forPlayer && docked && playing?.mediaKey === url) {
+      // It is in the corner already.
+      cancelResolve();
+      setDocked(false);
+      return true;
+    }
     // A channel or playlist link opens as a list, when its extension says so.
     const reqId = ++resolveReqRef.current;
-    const linkKind = await pluginLinkKind(url).catch(() => null);
+    resolveForRef.current = forPlayer ? "player" : "user";
+    // What the player goes on to is a video.
+    const linkKind = forPlayer ? null : await pluginLinkKind(url).catch(() => null);
     if (reqId !== resolveReqRef.current) return true;
     if (linkKind) {
+      resolveForRef.current = null;
       openCollection(url, linkKind);
       return true;
     }
@@ -481,7 +520,8 @@ export default function App() {
       const isShort = info.media_kind
         ? info.media_kind === "short"
         : shortOnlyPlugins.has(info.plugin_id) || isShortLength(info.plugin_id, info.duration);
-      if (isShort) {
+      // From the corner a short one does not take the page over either.
+      if (isShort && !(forPlayer && nowRef.current.docked)) {
         // Hand the resolved streams over, so the Shorts player starts at once.
         const src = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
         const audioSrc = info.audio_url
@@ -546,6 +586,13 @@ export default function App() {
         detailsForStorage(info),
         info.media_kind,
       ).catch(() => undefined);
+      if (!forPlayer) {
+        setDocked(false);
+        // A link can be pasted while Shorts are open.
+        setShortsFeed(null);
+        // Its own list, if it is in the one open, is noted when it shows.
+        playedFromRef.current = [];
+      }
       setPlaying({
         path: proxied,
         mediaKey: info.webpage_url,
@@ -576,6 +623,7 @@ export default function App() {
     } finally {
       if (reqId === resolveReqRef.current) {
         setResolvingUrl("");
+        resolveForRef.current = null;
       }
     }
   };
@@ -603,17 +651,17 @@ export default function App() {
     }
     // Results show on the page behind what plays or is open; from a page
     // without them, go Home.
-    closeMedia();
+    leaveMedia();
     setCollStack([]);
     if (view === "extensions" || view === "settings" || view === "queue") setView("home");
     if (hasSearchPlugin) await searchOnline(q);
   };
 
   useEffect(() => {
-    if (playing || shortsFeed) {
+    if (watching || shortsFeed) {
       mainRef.current?.scrollTo({ top: 0 });
     }
-  }, [playing, shortsFeed]);
+  }, [playing, watching, shortsFeed]);
 
   useEffect(() => {
     setVisibleLimit(60);
@@ -891,7 +939,7 @@ export default function App() {
 
   checkAutoLoadRef.current = () => {
     const el = mainRef.current;
-    if (!el || playing || shortsFeed) return;
+    if (!el || watching || shortsFeed) return;
     if (view === "extensions" || view === "settings" || view === "queue") return;
     const distToBottom = el.scrollHeight - (el.scrollTop + el.clientHeight);
     if (distToBottom > 1100) return;
@@ -930,7 +978,7 @@ export default function App() {
     return () => window.cancelAnimationFrame(id);
   }, [
     view,
-    playing,
+    watching,
     shortsFeed,
     query,
     kindFilter,
@@ -957,9 +1005,10 @@ export default function App() {
     searchInputRef.current?.select();
   };
 
-  /** Opens one of the sidebar's pages, closing what plays and what is open. */
+  /** Opens one of the sidebar's pages, closing what is open; a video goes on
+   * in the corner. */
   const navigate = (v: View) => {
-    closeMedia();
+    leaveMedia();
     setCollStack([]);
     // A finished search would go on covering the page.
     if (remoteQueryRef.current) {
@@ -977,13 +1026,20 @@ export default function App() {
     setSourceFilter("all");
   };
 
+  /** Closes the player and waits until it has let go of its file and saved the
+   * place reached. */
+  const closePlayer = async () => {
+    setPlaying(null);
+    await new Promise((r) => setTimeout(r, 400));
+  };
+
   const handleDeleteVideo = async (item: VideoItem) => {
     if (!(await askConfirm(t("app.confirmDelete", { name: item.name }), { kind: "warning" }))) return;
     try {
-      if (playing?.path === item.path) {
-        // Close the player first: Windows cannot move a file that is still open.
-        setPlaying(null);
-        await new Promise((r) => setTimeout(r, 400));
+      // Asked now: another may have started while the question was open.
+      if (nowRef.current.playing?.path === item.path) {
+        // Windows cannot move a file that is still open.
+        await closePlayer();
       }
       await deleteVideo(item.path);
       setRefreshKey((k) => k + 1);
@@ -1019,9 +1075,11 @@ export default function App() {
   const doReset = async () => {
     if (!(await askConfirm(t("app.confirmReset"), { kind: "warning" }))) return;
     try {
+      // First, or it would save its place into the emptied database.
+      cancelResolve();
+      if (nowRef.current.playing) await closePlayer();
       await resetDatabase();
       setRefreshKey((k) => k + 1);
-      setPlaying(null);
     } catch (e) {
       showError(t("app.resetFailed", { err: String(e) }));
     }
@@ -1061,14 +1119,14 @@ export default function App() {
           root={root}
         />
 
-        <main ref={mainRef} className="main">
+        <main ref={mainRef} className={playing && docked ? "main has-dock" : "main"}>
           {ffmpegMissing && caps.desktop && (
             <div className="warn-banner">
               <span>{t("app.ffmpegMissing")}</span>
               <button onClick={() => setFfmpegMissing(false)}>{t("app.close")}</button>
             </div>
           )}
-          {!playing &&
+          {!watching &&
             !shortsFeed &&
             (view === "home" || view === "continue" || view === "history") &&
             sourceOptions.length > 0 && (
@@ -1090,53 +1148,8 @@ export default function App() {
                 ))}
               </div>
             )}
-          {shortsFeed ? (
-            <ShortsPlayer
-              items={
-                shortsFeed.mode === "feed"
-                  ? allShortsFeed
-                  : shortsFeed.mode === "search"
-                    ? treeShorts
-                    : shortsFeed.mode === "recs"
-                      ? recShortsUnified
-                      : (shortsFeed.custom ?? [])
-              }
-              initialIndex={shortsFeed.index}
-              preloaded={shortsFeed.preloaded}
-              mini={mini}
-              onClose={closeMedia}
-              onDownload={(url, title) => void downloadRemote(url, title)}
-              onReachEnd={() => {
-                if (shortsFeed.mode === "feed" && hasSearchPlugin && !shortRecsLoading && !shortRecsLoadingMore) {
-                  void loadShortRecommendations(true);
-                } else if (shortsFeed.mode === "recs" && hasSearchPlugin && !recsLoading && !recsLoadingMore) {
-                  void loadRecommendations(true);
-                } else if (shortsFeed.mode === "search" && hasSearchPlugin && !remoteSearching && !remoteLoadingMore) {
-                  void loadMoreRemoteSearch();
-                }
-              }}
-            />
-          ) : view === "extensions" && !playing ? (
-            <ExtensionsPanel
-              onPluginsChanged={reloadPlugins}
-              onOpenSettings={() => navigate("settings")}
-            />
-          ) : view === "settings" && !playing ? (
-            <SettingsPanel
-              theme={theme}
-              onChangeTheme={changeTheme}
-              root={root}
-              videos={videos}
-              onChooseFolder={() => void chooseFolder()}
-              onResetFolder={() => void resetFolder()}
-              onRescan={() => setRefreshKey((k) => k + 1)}
-              onDeleteVideo={(v) => void handleDeleteVideo(v)}
-              onResetAll={() => void doReset()}
-              onError={showError}
-            />
-          ) : view === "queue" && !playing ? (
-            <QueuePanel videos={localWithMeta} onChanged={() => setRefreshKey((k) => k + 1)} onError={showError} />
-          ) : playing ? (
+          {/* One place for both sizes, so going between them does not stop it. */}
+          {playing && !shortsFeed && (
             <Player
               path={playing.path}
               mediaKey={playing.mediaKey}
@@ -1174,15 +1187,18 @@ export default function App() {
               }
               onReloadStream={
                 playing.sourceId && playing.sourceId !== "local" && playing.mediaKey
-                  ? () => playRemoteUrl(playing.mediaKey!, playing.name)
+                  ? () => playRemoteUrl(playing.mediaKey!, playing.name, true)
                   : undefined
               }
               title={playing.name}
               {...(() => {
                 // Inside a playlist or series: its next entry (the next episode).
                 // Otherwise online videos go on with their source's related videos.
-                const inList = collection?.items ?? [];
-                const at = inList.findIndex((i) => i.webpage_url === playing.mediaKey);
+                const isPlaying = (i: RemoteVideoItem) => i.webpage_url === playing.mediaKey;
+                const open = collection?.items.some(isPlaying) ? collection : null;
+                if (open) playedFromRef.current = open.items;
+                const inList = playedFromRef.current;
+                const at = inList.findIndex(isPlaying);
                 const next =
                   at >= 0
                     ? inList.slice(at + 1).find((i) => i.media_kind !== "collection")
@@ -1191,22 +1207,24 @@ export default function App() {
                       : undefined;
                 if (next) {
                   const label = next.episode ? `${t("coll.episode", { n: next.episode })} · ${next.title}` : next.title;
-                  return { onNext: () => void playRemoteUrl(next.webpage_url, next.title), nextTitle: label };
+                  return { onNext: () => void playRemoteUrl(next.webpage_url, next.title, true), nextTitle: label };
                 }
                 // The last entry loaded of a list that goes on: its next page.
-                if (at >= 0 && collection?.hasMore && !collection.loading) {
-                  const { url, kind } = collection;
+                if (open?.hasMore && !open.loading) {
+                  const { url, kind } = open;
                   const loaded = new Set(inList.map((i) => i.webpage_url));
                   return {
                     onNext: () =>
                       void loadCollection(url, kind, "append").then((page) => {
+                        // Closed, or another one chosen, while the page loaded.
+                        if (nowRef.current.playing?.mediaKey !== playing.mediaKey) return;
                         const n = page.find((i) => i.media_kind !== "collection" && !loaded.has(i.webpage_url));
-                        if (n) void playRemoteUrl(n.webpage_url, n.title);
+                        if (n) void playRemoteUrl(n.webpage_url, n.title, true);
                       }),
                     nextTitle: t("coll.nextOnNextPage"),
                   };
                 }
-                return { onNext: nextVideo ? () => playLocal(nextVideo) : undefined, nextTitle: nextVideo?.name };
+                return { onNext: nextVideo ? () => setPlaying(nextVideo) : undefined, nextTitle: nextVideo?.name };
               })()}
               onOpenChannel={
                 playing.sourceId &&
@@ -1253,9 +1271,59 @@ export default function App() {
                 ) : undefined
               }
               mini={mini}
+              docked={docked}
+              onExpand={() => setDocked(false)}
+              onBack={leaveMedia}
               onClose={closeMedia}
             />
-          ) : collection ? (
+          )}
+          {shortsFeed ? (
+            <ShortsPlayer
+              items={
+                shortsFeed.mode === "feed"
+                  ? allShortsFeed
+                  : shortsFeed.mode === "search"
+                    ? treeShorts
+                    : shortsFeed.mode === "recs"
+                      ? recShortsUnified
+                      : (shortsFeed.custom ?? [])
+              }
+              initialIndex={shortsFeed.index}
+              preloaded={shortsFeed.preloaded}
+              mini={mini}
+              onClose={closeMedia}
+              onDownload={(url, title) => void downloadRemote(url, title)}
+              onReachEnd={() => {
+                if (shortsFeed.mode === "feed" && hasSearchPlugin && !shortRecsLoading && !shortRecsLoadingMore) {
+                  void loadShortRecommendations(true);
+                } else if (shortsFeed.mode === "recs" && hasSearchPlugin && !recsLoading && !recsLoadingMore) {
+                  void loadRecommendations(true);
+                } else if (shortsFeed.mode === "search" && hasSearchPlugin && !remoteSearching && !remoteLoadingMore) {
+                  void loadMoreRemoteSearch();
+                }
+              }}
+            />
+          ) : view === "extensions" && !watching ? (
+            <ExtensionsPanel
+              onPluginsChanged={reloadPlugins}
+              onOpenSettings={() => navigate("settings")}
+            />
+          ) : view === "settings" && !watching ? (
+            <SettingsPanel
+              theme={theme}
+              onChangeTheme={changeTheme}
+              root={root}
+              videos={videos}
+              onChooseFolder={() => void chooseFolder()}
+              onResetFolder={() => void resetFolder()}
+              onRescan={() => setRefreshKey((k) => k + 1)}
+              onDeleteVideo={(v) => void handleDeleteVideo(v)}
+              onResetAll={() => void doReset()}
+              onError={showError}
+            />
+          ) : view === "queue" && !watching ? (
+            <QueuePanel videos={localWithMeta} onChanged={() => setRefreshKey((k) => k + 1)} onError={showError} />
+          ) : watching ? null : collection ? (
             <CollectionPage
               key={collection.url}
               view={collection}
@@ -1271,7 +1339,7 @@ export default function App() {
               onOpen={(r) => openCollectionItem(r, true)}
               onDownload={(r) => void downloadRemote(r.webpage_url, r.title)}
             />
-          ) : view === "shorts" && !playing ? (
+          ) : view === "shorts" && !watching ? (
             <ShortsPage
               localShorts={localShorts}
               hasSources={hasSearchPlugin}
@@ -1382,7 +1450,7 @@ export default function App() {
               />
             </>
           )}
-          {!playing &&
+          {!watching &&
             !shortsFeed &&
             view !== "extensions" &&
             view !== "settings" &&
@@ -1408,7 +1476,7 @@ export default function App() {
                 </button>
               </div>
             )}
-          {!playing &&
+          {!watching &&
             !shortsFeed &&
             view !== "extensions" &&
             view !== "settings" &&
@@ -1438,7 +1506,7 @@ export default function App() {
                 onOpenShort={(index) => openShorts({ mode: "search", index })}
               />
             )}
-          {!playing &&
+          {!watching &&
             !shortsFeed &&
             view === "home" &&
             !query.trim() &&
@@ -1460,7 +1528,7 @@ export default function App() {
                 </div>
               </section>
             )}
-          {!playing &&
+          {!watching &&
             !shortsFeed &&
             view === "home" &&
             !query.trim() &&

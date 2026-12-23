@@ -28,6 +28,11 @@ if (typeof globalThis.IntersectionObserver === "undefined") {
   } as unknown as typeof IntersectionObserver;
 }
 
+// Nor does it scroll.
+if (typeof Element.prototype.scrollTo !== "function") {
+  Element.prototype.scrollTo = () => undefined;
+}
+
 type Handler = (args: Record<string, unknown>) => unknown;
 
 /** The commands the component sent, in order, with their arguments. */

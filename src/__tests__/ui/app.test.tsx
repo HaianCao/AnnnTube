@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
@@ -102,6 +102,56 @@ describe("App", () => {
     await act(() => emit("account://changed", { id: "tube" }));
     await waitFor(() => expect(screen.queryByText("Kept list")).toBeNull());
     expect(localStorage.getItem("annntube_home_shelf")).toBeNull();
+  });
+
+  it("keeps a video going in the corner while the user looks around", async () => {
+    mockWindows("main");
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    fakeBackend({
+      "plugin:window|is_maximized": () => false,
+      get_setting: () => "D:\\v",
+      app_paths: () => ({ default_root: "D:\\v" }),
+      scan_videos: () => [video],
+      list_plugins: () => [],
+      list_remote_media: () => [],
+      list_history: () => [],
+      stream_url: () => "http://127.0.0.1/film",
+      add_history: () => null,
+      save_progress: () => null,
+      get_progress: () => 0,
+      get_storage_stats: () => null,
+    });
+    const { container } = renderApp(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /Film/ }));
+    const player = container.querySelector<HTMLVideoElement>(".player-box video");
+    expect(player).toBeTruthy();
+    expect(container.querySelector(".docked")).toBeNull();
+
+    // Another page, and back to it from the corner: never made anew.
+    fireEvent.click(screen.getByRole("button", { name: "Watch History" }));
+    expect(container.querySelector(".docked video")).toBe(player);
+    expect(screen.getByText(/No watch history yet/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All Videos" }));
+    expect(container.querySelector(".docked video")).toBe(player);
+    fireEvent.click(screen.getAllByRole("button", { name: "Back to the video" })[0]);
+    expect(container.querySelector(".docked")).toBeNull();
+    expect(container.querySelector(".player-box video")).toBe(player);
+
+    // Settings reach it there.
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const slider = container.querySelector<HTMLInputElement>(".settings-panel input[type=range]")!;
+    fireEvent.change(slider, { target: { value: "0.35" } });
+    expect(player!.volume).toBe(0.35);
+    fireEvent.click(screen.getAllByRole("button", { name: "Back to the video" })[0]);
+
+    // The back button does the same; its cross stops the video.
+    fireEvent.click(container.querySelector(".player-back")!);
+    expect(container.querySelector(".docked video")).toBe(player);
+    fireEvent.click(screen.getByRole("button", { name: "Stop the video" }));
+    expect(container.querySelector(".player-box")).toBeNull();
+    vi.restoreAllMocks();
   });
 
   it("knows an extension's theme whatever the order of its colours", () => {
