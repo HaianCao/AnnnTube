@@ -19,6 +19,7 @@ PLAN.md
 videos/
 .annntube-work/
 *.mp4
+!site/video/*.mp4
 *.mkv
 *.webm
 *.avi
