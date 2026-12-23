@@ -17,6 +17,7 @@ import {
 import { ENHANCE_MODES, type EnhanceMode } from "../enhance";
 import { useEnhance } from "../hooks/useEnhance";
 import { MUTED_KEY, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
+import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import type { MediaDetails, RemoteSubtitle } from "../types";
 import { fmtCount, fmtDate, fmtUploadDate, qualityLabel } from "../mediaFormat";
 import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
@@ -30,6 +31,8 @@ import {
   Forward10Icon,
   FullscreenIcon,
   GlobeIcon,
+  MiniExpandIcon,
+  MiniWindowIcon,
   PauseSolidIcon,
   PlaySolidIcon,
   Rewind10Icon,
@@ -70,6 +73,8 @@ interface Props {
   onReloadStream?: () => Promise<boolean>;
   /** Opens the uploader's channel inside the app (its source lists channels). */
   onOpenChannel?: (url: string) => void;
+  /** The small window kept on top; absent where windows have no size. */
+  mini?: MiniWindow;
   /** Shown under the details, e.g. related videos. */
   belowInfo?: ReactNode;
   onClose: () => void;
@@ -115,6 +120,7 @@ export default function Player({
   nextTitle,
   onReloadStream,
   onOpenChannel,
+  mini,
   belowInfo,
   onClose,
 }: Props) {
@@ -125,10 +131,13 @@ export default function Player({
   // Whether the description has more lines than are shown folded.
   const [descClipped, setDescClipped] = useState(false);
   const [windowMode, setWindowMode] = useState(false);
+  const isMini = !!mini?.on;
   useLayoutEffect(() => {
     const el = descRef.current;
     if (el && !descExpanded) setDescClipped(el.scrollHeight > el.clientHeight + 1);
   }, [description, descExpanded]);
+  const leaveMini = mini?.leave;
+  const toggleMini = mini?.toggle;
   const [topBarVisible, setTopBarVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"main" | "speed" | "enhance" | "cc">("main");
@@ -470,8 +479,9 @@ export default function Player({
     const el = wrapRef.current;
     if (!el) return;
     if (document.fullscreenElement) void document.exitFullscreen();
-    else void el.requestFullscreen();
-  }, []);
+    // From the small window: once it is big again, or it would change size in full screen.
+    else void Promise.resolve(leaveMini?.()).then(() => el.requestFullscreen()).catch(() => undefined);
+  }, [leaveMini]);
 
   const pingTopBar = useCallback(() => {
     setTopBarVisible(true);
@@ -485,11 +495,11 @@ export default function Player({
     const rect = e.currentTarget.getBoundingClientRect();
     const fromBottom = rect.bottom - e.clientY;
     const nearBottom = fromBottom <= Math.max(110, rect.height * 0.25);
-    setControlsVisible(nearBottom);
-    if (windowMode) {
+    setControlsVisible(nearBottom || isMini);
+    if (windowMode || isMini) {
       pingTopBar();
     }
-  }, [windowMode, pingTopBar]);
+  }, [windowMode, isMini, pingTopBar]);
 
   useEffect(() => {
     if (showResume <= 3) return;
@@ -577,6 +587,10 @@ export default function Player({
           setSettingsOpen(false);
           return;
         }
+        if (isMini) {
+          void leaveMini?.();
+          return;
+        }
         if (windowMode) {
           setWindowMode(false);
           return;
@@ -589,6 +603,8 @@ export default function Player({
         toggleMute();
       } else if (k === "f") {
         toggleFullscreen();
+      } else if (k === "i") {
+        toggleMini?.(videoRef.current);
       } else if (k === "j") {
         skip(-10);
       } else if (k === "l") {
@@ -622,6 +638,9 @@ export default function Player({
     volume,
     settingsOpen,
     windowMode,
+    isMini,
+    leaveMini,
+    toggleMini,
   ]);
 
   const seekTo = (clientX: number) => {
@@ -682,6 +701,10 @@ export default function Player({
   const handleBoxDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.closest(".player-controls, .resume-banner, .player-win-bar")) return;
+    if (isMini) {
+      void leaveMini?.();
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / rect.width;
     if (relX < 0.3) {
@@ -795,6 +818,7 @@ export default function Player({
   const onLoaded = () => {
     const v = videoRef.current;
     if (!v) return;
+    mini?.fit(v);
     setDur(lengthOf(v));
     setIsAudioOnly(v.videoWidth === 0 || v.videoHeight === 0);
     v.volume = volume;
@@ -831,7 +855,7 @@ export default function Player({
   const pct = dur > 0 ? (cur / dur) * 100 : 0;
 
   return (
-    <div className={`player-wrap${windowMode ? " window-mode" : ""}`} ref={wrapRef}>
+    <div className={`player-wrap${isMini ? " window-mode mini" : windowMode ? " window-mode" : ""}`} ref={wrapRef}>
       <div className="player-header">
         <button
           className="player-back"
@@ -857,12 +881,14 @@ export default function Player({
             setSettingsOpen(false);
           }
         }}
+        onMouseDown={isMini ? dragMiniWindow : undefined}
         onDoubleClick={handleBoxDoubleClick}
       >
-        {windowMode && (
+        {(windowMode || isMini) && (
           <div
             className={`player-win-bar${topBarVisible ? " visible" : ""}`}
-            data-tauri-drag-region
+            // A double click on such a region maximizes; the small window is dragged by its picture.
+            data-tauri-drag-region={isMini ? undefined : true}
             onMouseEnter={() => {
               topBarHovered.current = true;
               setTopBarVisible(true);
@@ -874,14 +900,14 @@ export default function Player({
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="player-win-title" data-tauri-drag-region>{title}</span>
+            <span className="player-win-title" data-tauri-drag-region={isMini ? undefined : true}>{title}</span>
             <div className="player-win-actions">
               <button
                 className="player-win-btn"
-                onClick={() => setWindowMode(false)}
-                title={t("player.exitWindowMode")}
+                onClick={() => (isMini ? void leaveMini?.() : setWindowMode(false))}
+                title={isMini ? t("player.exitMini") : t("player.exitWindowMode")}
               >
-                <WindowScreenIcon size={14} />
+                {isMini ? <MiniExpandIcon size={14} /> : <WindowScreenIcon size={14} />}
               </button>
               <button
                 className="player-win-btn"
@@ -1151,14 +1177,14 @@ export default function Player({
               {playing ? <PauseSolidIcon size={18} /> : <PlaySolidIcon size={18} />}
             </button>
             <button
-              className="ctl-btn"
+              className="ctl-btn wide-only"
               onClick={() => skip(-10)}
               title={`${t("player.back10")} (J)`}
             >
               <Rewind10Icon size={18} />
             </button>
             <button
-              className="ctl-btn"
+              className="ctl-btn wide-only"
               onClick={() => skip(10)}
               title={`${t("player.forward10")} (L)`}
             >
@@ -1182,7 +1208,7 @@ export default function Player({
               step={0.05}
               value={muted ? 0 : volume}
               onChange={(e) => changeVolume(Number(e.target.value))}
-              className="vol-slider"
+              className="vol-slider wide-only"
             />
             <span style={{ flex: 1 }} />
             <input
@@ -1203,14 +1229,14 @@ export default function Player({
             />
             {onNext && (
               <button
-                className="ctl-btn"
+                className="ctl-btn wide-only"
                 onClick={onNext}
                 title={nextTitle ? `${t("player.nextEp")}: ${nextTitle}` : t("player.nextEp")}
               >
                 <span>{t("player.nextEp")} ⏭</span>
               </button>
             )}
-            <div className="player-settings-wrap" onClick={(e) => e.stopPropagation()}>
+            <div className="player-settings-wrap wide-only" onClick={(e) => e.stopPropagation()}>
               {settingsOpen && (
                 <div className="player-settings-menu">
                   {settingsTab === "main" && (
@@ -1338,9 +1364,19 @@ export default function Player({
                 <SettingsIcon size={17} />
               </button>
             </div>
+            {mini && (
+              <button
+                className="ctl-btn"
+                data-tour="mini"
+                onClick={() => mini.toggle(videoRef.current)}
+                title={isMini ? t("player.exitMini") : t("player.mini")}
+              >
+                {isMini ? <MiniExpandIcon size={17} /> : <MiniWindowIcon size={17} />}
+              </button>
+            )}
             {caps.window_controls && (
               <button
-                className={`ctl-btn${windowMode ? " has-active" : ""}`}
+                className={`ctl-btn wide-only${windowMode ? " has-active" : ""}`}
                 onClick={() => {
                   if (document.fullscreenElement) void document.exitFullscreen();
                   setWindowMode((w) => !w);
@@ -1350,7 +1386,7 @@ export default function Player({
                 <WindowScreenIcon size={17} />
               </button>
             )}
-            <button className="ctl-btn" onClick={toggleFullscreen} title={t("player.fullscreen")}>
+            <button className="ctl-btn wide-only" onClick={toggleFullscreen} title={t("player.fullscreen")}>
               <FullscreenIcon size={17} />
             </button>
           </div>

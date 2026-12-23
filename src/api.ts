@@ -103,6 +103,9 @@ export const setSetting = (key: string, value: string) =>
   invoke("set_setting", { key, value });
 
 export const getAppPaths = () => invoke<AppPaths>("app_paths");
+/** Makes the window small and keeps it above the others, for a picture of this
+ * width to height; null puts it back as it was. */
+export const setMiniWindow = (aspect: number | null) => invoke<void>("set_mini_window", { aspect });
 export const getCapabilities = () => invoke<Capabilities>("get_capabilities");
 export const checkFfmpeg = () => invoke<boolean>("check_ffmpeg");
 export const streamUrl = (path: string) =>

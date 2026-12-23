@@ -84,6 +84,7 @@ import { useGridCols } from "./hooks/useGridCols";
 import { useRecommendations, useShortRecommendations } from "./hooks/useRecommendations";
 import { useRemoteSearch } from "./hooks/useRemoteSearch";
 import { useToast } from "./hooks/useToast";
+import { useMiniWindow } from "./hooks/useMiniWindow";
 import { useWindowFrame } from "./hooks/useWindowFrame";
 import { PagedRow } from "./components/PagedRow";
 
@@ -140,6 +141,14 @@ export default function App() {
     index: number;
     preloaded?: { key: string; src: string; audioSrc?: string };
   } | null>(null);
+  const miniWindow = useMiniWindow(!!playing || !!shortsFeed, showError);
+  const mini = caps.window_controls ? miniWindow : undefined;
+  const [importModal, setImportModal] = useState<{ paths?: string[]; editItem?: VideoItem | null } | null>(null);
+  // The small window has no room to choose the title of files dropped on it.
+  const leaveMini = miniWindow.leave;
+  useEffect(() => {
+    if (importModal) void leaveMini();
+  }, [importModal, leaveMini]);
   // A required update blocks the app: stop whatever plays behind it.
   const updateRequired = !!update?.required;
   useEffect(() => {
@@ -167,7 +176,6 @@ export default function App() {
   const checkAutoLoadRef = useRef<() => void>(() => {});
 
   const [searchFocused, setSearchFocused] = useState(false);
-  const [importModal, setImportModal] = useState<{ paths?: string[]; editItem?: VideoItem | null } | null>(null);
   const { maximized, draggingOver } = useWindowFrame((paths) => setImportModal({ paths }));
 
   useEffect(() => {
@@ -1095,6 +1103,7 @@ export default function App() {
               }
               initialIndex={shortsFeed.index}
               preloaded={shortsFeed.preloaded}
+              mini={mini}
               onClose={closeMedia}
               onDownload={(url, title) => void downloadRemote(url, title)}
               onReachEnd={() => {
@@ -1243,6 +1252,7 @@ export default function App() {
                   </section>
                 ) : undefined
               }
+              mini={mini}
               onClose={closeMedia}
             />
           ) : collection ? (

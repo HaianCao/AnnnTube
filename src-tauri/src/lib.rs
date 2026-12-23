@@ -69,6 +69,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             platform::get_capabilities,
+            #[cfg(desktop)]
+            platform::mini_window::set_mini_window,
             scanner::check_ffmpeg,
             scanner::scan_videos,
             scanner::storage_stats,

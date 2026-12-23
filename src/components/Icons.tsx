@@ -326,6 +326,25 @@ export function WindowScreenIcon({ size = 17, ...p }: IconProps) {
   );
 }
 
+/** A small window in the corner of a screen. */
+export function MiniWindowIcon({ size = 17, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <path d="M21.5 10V7a2.5 2.5 0 0 0-2.5-2.5H5A2.5 2.5 0 0 0 2.5 7v10A2.5 2.5 0 0 0 5 19.5h5" />
+      <rect x="12.5" y="13" width="9" height="6.5" rx="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** Out of the mini window, back to full size. */
+export function MiniExpandIcon({ size = 17, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <path d="M14 4.5h5.5V10M19.5 4.5 13 11M10 19.5H4.5V14M4.5 19.5 11 13" />
+    </svg>
+  );
+}
+
 export function WinRestoreIcon({ size = 13, ...p }: IconProps) {
   return (
     <svg {...base(size, p)}>

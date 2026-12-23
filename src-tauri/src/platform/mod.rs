@@ -9,6 +9,8 @@
 
 #[cfg(desktop)]
 mod desktop;
+#[cfg(desktop)]
+pub mod mini_window;
 #[cfg(mobile)]
 mod mobile;
 pub mod webview_memory;

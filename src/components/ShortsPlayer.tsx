@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
 import { detailsForStorage } from "../mediaFormat";
 import {
@@ -10,13 +11,17 @@ import {
 } from "../api";
 import type { UnifiedMediaItem } from "../media/adapter";
 import { useEnhance } from "../hooks/useEnhance";
+import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import { MUTED_KEY, setPref, storedMuted, storedVolume } from "../prefs";
 import {
   ArrowLeftIcon,
   DownloadIcon,
+  MiniExpandIcon,
+  MiniWindowIcon,
   PauseSolidIcon,
   PlaySolidIcon,
   VolumeIcon,
+  WinCloseIcon,
 } from "./Icons";
 
 interface Props {
@@ -25,6 +30,8 @@ interface Props {
   onClose: () => void;
   onDownload?: (url: string, title: string) => void;
   onReachEnd?: () => void;
+  /** The small window kept on top; absent where windows have no size. */
+  mini?: MiniWindow;
   /** Streams already resolved for one item, so it is not resolved twice. */
   preloaded?: { key: string; src: string; audioSrc?: string };
 }
@@ -36,6 +43,7 @@ export function ShortsPlayer({
   onClose,
   onDownload,
   onReachEnd,
+  mini,
 }: Props) {
   const { t } = useI18n();
   const [index, setIndex] = useState(
@@ -60,6 +68,9 @@ export function ShortsPlayer({
   const audioRef = useRef<HTMLAudioElement>(null);
   const enhancer = useEnhance(videoRef, src, !loading && !err && !!src);
   const wheelLock = useRef(0);
+  const isMini = !!mini?.on;
+  const leaveMini = mini?.leave;
+  const toggleMini = mini?.toggle;
   const touchY = useRef<number | null>(null);
   const resolvedCache = useRef<Map<string, { src: string; audioSrc?: string; ts: number }>>(
     new Map(preloaded ? [[preloaded.key, { ...preloaded, ts: Date.now() }]] : []),
@@ -245,7 +256,10 @@ export function ShortsPlayer({
         e.preventDefault();
         go(-1);
       } else if (e.key === "Escape") {
-        onClose();
+        if (isMini) void leaveMini?.();
+        else onClose();
+      } else if (e.key.toLowerCase() === "i") {
+        toggleMini?.(videoRef.current);
       } else if (e.code === "Space") {
         e.preventDefault();
         togglePlay();
@@ -255,7 +269,7 @@ export function ShortsPlayer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, onClose, togglePlay, toggleMute]);
+  }, [go, onClose, togglePlay, toggleMute, isMini, leaveMini, toggleMini]);
 
   const handleWheel = (e: React.WheelEvent) => {
     const now = Date.now();
@@ -269,7 +283,11 @@ export function ShortsPlayer({
 
   return (
     <div
-      className="shorts-viewer"
+      className={`shorts-viewer${isMini ? " mini" : ""}`}
+      onMouseDown={isMini ? dragMiniWindow : undefined}
+      onDoubleClick={(e) => {
+        if (!(e.target as HTMLElement).closest("button")) void leaveMini?.();
+      }}
       onWheel={handleWheel}
       onTouchStart={(e) => {
         touchY.current = e.touches[0]?.clientY ?? null;
@@ -287,6 +305,20 @@ export function ShortsPlayer({
           <ArrowLeftIcon size={16} />
           <span>{t("player.back")}</span>
         </button>
+        {isMini && (
+          <div className="player-win-actions">
+            <button className="player-win-btn" onClick={() => void leaveMini?.()} title={t("player.exitMini")}>
+              <MiniExpandIcon size={14} />
+            </button>
+            <button
+              className="player-win-btn close"
+              onClick={() => void getCurrentWindow().close()}
+              title={t("win.close")}
+            >
+              <WinCloseIcon size={13} />
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="shorts-stage">
@@ -315,6 +347,7 @@ export function ShortsPlayer({
               style={enhancer.videoStyle}
               onClick={togglePlay}
               onError={onBroken}
+              onLoadedMetadata={(e) => mini?.fit(e.currentTarget)}
               onPlay={() => {
                 setPaused(false);
                 const a = audioRef.current;
@@ -398,6 +431,15 @@ export function ShortsPlayer({
           >
             <VolumeIcon size={16} muted={muted} />
           </button>
+          {mini && (
+            <button
+              className="shorts-nav-btn mini-toggle"
+              onClick={() => mini.toggle(videoRef.current)}
+              title={t("player.mini")}
+            >
+              <MiniWindowIcon size={16} />
+            </button>
+          )}
           {current.canDownload && onDownload && (
             <button
               className="shorts-nav-btn"
