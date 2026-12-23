@@ -320,6 +320,8 @@ export default function App() {
   );
   const matchesSource = (id: string | undefined) =>
     sourceFilter === "all" || (id ?? "local") === sourceFilter;
+  // The user's own videos have no feed: the one there was stays for later.
+  const recSource = sourceFilter === "all" || sourceFilter === "local" ? null : sourceFilter;
   const showLocal = sourceFilter === "all" || sourceFilter === "local";
   useEffect(() => {
     // Drop a filter whose plugin was disabled or uninstalled.
@@ -421,7 +423,7 @@ export default function App() {
     recsHasMoreRef,
     recLayoutRef,
     loadRecommendations,
-  } = useRecommendations(hasSearchPlugin, Math.max(9, Math.min(18, gridCols.video * 3)), (seed) =>
+  } = useRecommendations(hasSearchPlugin, recSource, Math.max(9, Math.min(18, gridCols.video * 3)), (seed) =>
     void loadCollectionShelf(null, seed),
   );
   const {
@@ -456,6 +458,18 @@ export default function App() {
     // Only when the sources change; a page opened later loads its own feed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceKey]);
+
+  // Choosing a source asks only it: sorting its videos out of everybody's
+  // took page after page.
+  const lastRecSource = useRef(recSource);
+  useEffect(() => {
+    if (sourceFilter === "local" || lastRecSource.current === recSource) return;
+    lastRecSource.current = recSource;
+    if (view === "home") void loadRecommendations(false, true);
+    else dropRecommendations(() => true);
+    // Only when another source is chosen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceFilter]);
 
   /** Not interested: leaves the video, or its channel, out of recommendations
    * from now on, and takes it off the feeds at once. */

@@ -180,7 +180,9 @@ export const pluginRecommendations = (
   kind: "all" | "video" | "short" = "all",
   offset = 0,
   seed = 0,
-) => invoke<RemoteVideoItem[]>("plugin_recommendations", { limit, kind, offset, seed });
+  /** The one source to ask, or all of them. */
+  source: string | null = null,
+) => invoke<RemoteVideoItem[]>("plugin_recommendations", { limit, kind, offset, seed, source });
 /** A random seed for a recommendation feed: a new one gives a different mix. */
 export const newFeedSeed = () => 1 + Math.floor(Math.random() * 2_000_000_000);
 export const pluginRelated = (url: string, title: string, limit = 12) =>

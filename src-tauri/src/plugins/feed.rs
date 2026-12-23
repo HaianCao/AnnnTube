@@ -417,8 +417,9 @@ pub async fn plugin_recommendations(
     kind: Option<String>,
     offset: Option<u32>,
     seed: Option<u32>,
+    source: Option<String>,
 ) -> Result<Vec<RemoteVideoItem>, String> {
-    let items = recommendations_found(app, db, limit, kind, offset, seed).await?;
+    let items = recommendations_found(app, db, limit, kind, offset, seed, source).await?;
     remember_sources(&items);
     Ok(items)
 }
@@ -430,6 +431,8 @@ async fn recommendations_found(
     kind: Option<String>,
     offset: Option<u32>,
     seed: Option<u32>,
+    // The one source to ask; all of them without it.
+    source: Option<String>,
 ) -> Result<Vec<RemoteVideoItem>, String> {
     let count = limit.unwrap_or(16).clamp(2, 30);
     let start_offset = offset.unwrap_or(0).min(1000);
@@ -441,6 +444,9 @@ async fn recommendations_found(
     let page = start_offset / RECS_PAGE_STEP;
     let page_idx = seeded_page(page, seed);
     let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend || c.feed);
+    if let Some(id) = source {
+        enabled_adapters.retain(|a| a.adapter.info().id == id);
+    }
     if target_kind == "short" {
         // The Shorts feed asks only sources that have Shorts.
         enabled_adapters.retain(|a| a.supports_shorts);

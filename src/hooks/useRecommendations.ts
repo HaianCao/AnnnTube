@@ -10,6 +10,8 @@ const MAX_EMPTY_PAGES = 3;
 
 interface FeedOptions {
   enabled: boolean;
+  /** The one source the feed is of; without it, of all of them. */
+  source?: string | null;
   /** How many to ask for at a time. */
   perPage: number;
   kind: "all" | "short";
@@ -22,7 +24,7 @@ interface FeedOptions {
 }
 
 /** A feed of recommendations, page by page, each video once. */
-function useFeed({ enabled, perPage, kind, grows, onRefresh, onReplaced }: FeedOptions) {
+function useFeed({ enabled, source = null, perPage, kind, grows, onRefresh, onReplaced }: FeedOptions) {
   const [items, setItems] = useState<RemoteVideoItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -36,6 +38,8 @@ function useFeed({ enabled, perPage, kind, grows, onRefresh, onReplaced }: FeedO
   // really brings other videos instead of the same first page again.
   const seedRef = useRef(newFeedSeed());
   const genRef = useRef(0);
+  // The source of the feed on screen: its next pages are of the same.
+  const sourceRef = useRef(source);
 
   const setMore = (more: boolean) => {
     hasMoreRef.current = more;
@@ -71,6 +75,7 @@ function useFeed({ enabled, perPage, kind, grows, onRefresh, onReplaced }: FeedO
       setLoading(true);
       if (reseed) seedRef.current = newFeedSeed();
       onRefresh?.(seedRef.current);
+      sourceRef.current = source;
       offsetRef.current = 0;
       urlsRef.current.clear();
       setMore(false);
@@ -78,7 +83,7 @@ function useFeed({ enabled, perPage, kind, grows, onRefresh, onReplaced }: FeedO
     }
     const offset = offsetRef.current;
     try {
-      const list = await pluginRecommendations(perPage, kind, offset, seedRef.current);
+      const list = await pluginRecommendations(perPage, kind, offset, seedRef.current, sourceRef.current);
       if (gen !== genRef.current) return;
       const fresh = list.filter((x) => !urlsRef.current.has(x.webpage_url));
       for (const item of fresh) urlsRef.current.add(item.webpage_url);
@@ -110,13 +115,20 @@ function useFeed({ enabled, perPage, kind, grows, onRefresh, onReplaced }: FeedO
 }
 
 /** Home's recommended videos (Shorts among them), page by page.
- * `perPage`: how many to ask for at a time; `onRefresh` runs with the feed's
+ * `source`: the one to ask, or null for all; `perPage`: how many to ask for
+ * at a time; `onRefresh` runs with the feed's
  * seed each time the feed starts again. */
-export function useRecommendations(enabled: boolean, perPage: number, onRefresh: (seed: number) => void) {
+export function useRecommendations(
+  enabled: boolean,
+  source: string | null,
+  perPage: number,
+  onRefresh: (seed: number) => void,
+) {
   // The Home layout already on screen, which loading more only extends below.
   const recLayoutRef = useRef<{ key: string; blocks: RecBlock[] } | null>(null);
   const feed = useFeed({
     enabled,
+    source,
     perPage,
     kind: "all",
     // Shorts only wait for videos to be placed between them (see planRecBlocks),

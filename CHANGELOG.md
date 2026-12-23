@@ -17,6 +17,7 @@ What users notice in each version. Versions follow
 
 ### Fixed
 
+- Choosing one source on Home shows its videos much sooner: only that source is asked.
 - Videos that would not play or download while signed in to a source ("Requested format is not available", mostly YouTube) are now opened without the account.
 - When a site gives nothing for your account any more, the app has it renew the sign-in once and asks again.
 - The log of an extension tells when the site lists nothing for your account.

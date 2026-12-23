@@ -72,6 +72,42 @@ describe("App", () => {
     await waitFor(() => expect(asked()).toBe(before + 1));
   });
 
+  it("asks only the source chosen on Home", async () => {
+    mockWindows("main");
+    const source = (id: string) => ({
+      id, name: id, version: "1.0.0", author: "a", kind: "source", description: "", domains: [`${id}.test`],
+      enabled: true, media_types: ["video"], card_thumbnail_rules: [],
+      capabilities: { search: true, recommend: true, resolve: true, download: true },
+    });
+    const backend = fakeBackend({
+      "plugin:window|is_maximized": () => false,
+      get_setting: () => "D:\\v",
+      app_paths: () => ({ default_root: "D:\\v" }),
+      scan_videos: () => [],
+      list_plugins: () => [source("tube"), source("clips")],
+      list_remote_media: () => [],
+      list_history: () => [],
+      plugin_recommendations: () => [],
+    });
+    renderApp(<App />);
+    const asked = () => backend.of("plugin_recommendations").map((a) => (a as { source: string | null }).source);
+    await waitFor(() => expect(asked().slice(-1)[0]).toBeNull());
+    await act(async () => {});
+    fireEvent.click(await screen.findByRole("tab", { name: "clips" }));
+    await waitFor(() => expect(asked().slice(-1)[0]).toBe("clips"));
+    await act(async () => {});
+    // The user's own videos need nobody asked.
+    const before = asked().length;
+    fireEvent.click(screen.getAllByRole("tab")[1]);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("tab", { name: "clips" }));
+    await act(async () => {});
+    expect(asked().length).toBe(before);
+    fireEvent.click(screen.getAllByRole("tab")[0]);
+    await waitFor(() => expect(asked().slice(-1)[0]).toBeNull());
+    expect(asked().length).toBe(before + 1);
+  });
+
   it("shows the last shelf of playlists at once, under the videos, and forgets it with the account", async () => {
     mockWindows("main");
     const item = (title: string, kind: string) => ({
