@@ -1,6 +1,6 @@
 [package]
 name = "annntube"
-version = "0.2.0"
+version = "0.2.1"
 description = "Desktop video library and player with extensible sources"
 authors = ["caohao"]
 edition = "2021"

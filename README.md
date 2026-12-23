@@ -62,7 +62,7 @@
 
 ## Cài đặt
 
-Tải bản mới nhất tại mục [Releases](https://github.com/HaianCao/AnnnTube/releases). `ffmpeg` và `ffprobe` đi kèm bộ cài Windows; macOS và Linux có kèm từ bản sau 0.2.0, với bản 0.2.0 hãy cài FFmpeg riêng.
+Tải bản mới nhất tại mục [Releases](https://github.com/HaianCao/AnnnTube/releases). `ffmpeg` và `ffprobe` đi kèm mọi bộ cài.
 
 | Hệ điều hành | Tệp | Cập nhật |
 |---|---|---|
