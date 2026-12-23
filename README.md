@@ -1,154 +1,169 @@
 <div align="center">
 
+<img src="src-tauri/icons/128x128@2x.png" width="96" alt="">
+
 # AnnnTube
 
-**Chỗ xem video của riêng bạn trên máy tính: nguồn trực tuyến và phim trong máy ở cùng một chỗ**  
-*Thêm nguồn bằng extension · Xem tiếp chỗ dở · Shorts · Cửa sổ nhỏ luôn nổi · Hình tự nét · Dữ liệu nằm trên máy bạn*
+### Your own place to watch
 
-![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-2021-CE422B?style=flat-square&logo=rust&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![License](https://img.shields.io/badge/License-GPL--3.0-22C55E?style=flat-square)
-![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=flat-square)
+Videos online and movies on your drive, together in one calm, good-looking player.
+
+[![Release](https://img.shields.io/github/v/release/HaianCao/AnnnTube?include_prereleases&style=flat-square&label=version&color=ff2e63)](https://github.com/HaianCao/AnnnTube/releases) [![CI](https://img.shields.io/github/actions/workflow/status/HaianCao/AnnnTube/ci.yml?branch=main&style=flat-square&label=checks)](https://github.com/HaianCao/AnnnTube/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-GPL--3.0-22c55e?style=flat-square)](LICENSE)
+
+**[Download](https://github.com/HaianCao/AnnnTube/releases)** · **[Website](https://haiancao.github.io/AnnnTube/)** · **[Extensions](https://github.com/HaianCao/annntube-extensions)** · **[Tiếng Việt](README.vi.md)**
+
+<a href="https://haiancao.github.io/AnnnTube/video/annntube-en.mp4"><img src=".github/assets/film-en.webp" width="860" alt="AnnnTube in motion: the home page, a video resuming, playing on in the corner, in a small window, in new colours"></a>
+
+<sub>▶ Click for the whole film, under two minutes, with sound</sub>
 
 </div>
 
-> **English**: AnnnTube is a desktop video player (Windows, macOS, Linux) for online sources and your own files in one place. [Extensions](https://github.com/HaianCao/annntube-extensions) add sources, themes and languages. It resumes where you stopped, plays Shorts, shrinks to a small window above other apps, sharpens the picture to suit your computer and compresses files to AV1. Your history and library stay on your computer. The interface is in Vietnamese and English. See [CONTRIBUTING](CONTRIBUTING.md) to build it.
+## Why you will like it
 
----
+### Never lose your place
 
-## Giới thiệu
+Close it halfway and come back next week. Every video, online or on your drive, waits where you left it.
 
-**AnnnTube** là ứng dụng desktop mã nguồn mở để xem video từ nhiều nguồn trực tuyến và video của bạn trong cùng một thư viện, có gợi ý, lịch sử và xem tiếp. Lần đầu mở, ứng dụng hướng dẫn từng bước: thêm nguồn, xem video, lướt Shorts, tải về. Ứng dụng tự động thích ứng với nhiều cấu hình phần cứng khác nhau (NVIDIA, AMD, Intel hoặc CPU thuần) mà không cần cấu hình thủ công hay máy chủ bên ngoài.
+<img src=".github/assets/continue-en.webp" width="720" alt="A row of videos to continue, each with how far it got">
 
----
+### Do two things at once
 
-## Tính năng chính
+Browse on and the video keeps playing in the corner. Switch to your work and it floats above in a small window you can put anywhere.
 
-- **Quản lý thư viện & Nhập video an toàn**
-  - Quét thư mục đa luồng, tự động tạo và lưu đệm ảnh thu nhỏ (thumbnail).
-  - Chọn hoặc kéo-thả video (kèm phụ đề `.srt`/`.vtt`) để sao chép vào thư viện, tự đặt **Tiêu đề**, **Mô tả**, **Tags** phục vụ tìm kiếm.
-  - Cây tìm kiếm cân bằng giữa **Trong máy** và các **Extension**, gợi ý từ khóa tự động, tách riêng **Video dài** và **Shorts** (lướt dọc liên tục).
-- **Chợ Extensions kiểu VS Code & Kiến trúc Gói mở rộng**
-  - Quản lý nguồn phát, giao diện (`theme`) và gói ngôn ngữ (`language`) qua Chợ Extensions 2 cột (`Details · Features · Changelog`) kết nối với kho Registry mở (`annntube-extensions`).
-  - Bản thân ứng dụng không gắn với trang nào: mỗi nguồn trực tuyến là một extension khai báo (qua `yt-dlp`) hoặc viết bằng JavaScript chạy trong sandbox, chỉ truy cập được các tên miền đã khai báo.
-  - Kho mặc định được ký số; ứng dụng từ chối danh sách bị sửa đổi.
-  - Tải từng video qua hàng đợi, có tiến trình và kiểm tra dung lượng ổ trước khi tải.
-- **Trình phát tối ưu trải nghiệm xem**
-  - Quay lại, tìm kiếm hay chuyển trang thì video **chạy tiếp ở góc**, bấm vào để mở lại hoặc tắt đi.
-  - **Cửa sổ nhỏ** luôn nổi trên các ứng dụng khác, cho cả video lẫn Shorts, kéo và đổi cỡ như cửa sổ thường.
-  - Thanh điều khiển tự ẩn khi không thao tác, hiện ảnh xem trước (preview) khi rê chuột trên thanh tiến trình.
-  - Tự động ghi nhớ chỗ đang xem của từng video, cùng âm lượng và chế độ nét.
-- **Tăng nét hình ảnh theo thời gian thực (`✨ Nét` — không tốn thêm ổ cứng)**
-  - **Tự động** (mặc định): bắt đầu ở mức cao nhất, tự hạ dần nếu máy không theo kịp và nhớ mức hợp với từng cỡ video. Video trên 1440p giữ nguyên bản. Áp dụng cho cả Shorts.
-  - **Nhẹ / Mạnh**: Xử lý trực tiếp trên GPU qua WebGL2 (khử nhiễu, làm nét thích ứng, khử răng cưa và cân chỉnh màu sắc).
-  - **Siêu nét**: Upscale bằng mạng nơ-ron Anime4K trên WebGPU; tự động chuyển về WebGL2 hoặc CSS filter nếu GPU/driver không hỗ trợ WebGPU.
-- **Nén lưu trữ AV1 đa phần cứng**
-  - Tự động phát hiện bộ mã hóa tối ưu trên máy: **NVIDIA NVENC** (`av1_nvenc`), **AMD AMF** (`av1_amf`), **Intel QSV** (`av1_qsv`), **Direct3D 12** (`av1_d3d12va`) hoặc dự phòng bằng **CPU** (`libsvtav1` / `libaom-av1`).
-  - Chia đoạn xử lý hỗ trợ **Tạm dừng / Tiếp tục** và tự khôi phục khi tắt ứng dụng giữa chừng; tệp gốc được đưa vào Thùng rác để có thể khôi phục khi cần.
-- **Giao diện, Đa ngôn ngữ & Quản lý dung lượng**
-  - Hỗ trợ 5 giao diện gốc (3 Dark, 2 Light) cộng thêm **Theme Extension** cài từ Chợ Extensions, **Đa ngôn ngữ (`Tiếng Việt` / `English` + gói ngôn ngữ cộng đồng)** đổi tức thì, co giãn responsive tới kích thước cửa sổ nhỏ (`320×180`).
-  - Mục **Cài đặt** tích hợp thống kê dung lượng, dọn cache thumbnail, dọn tệp tạm và xóa nhanh các video dung lượng lớn.
+<img src=".github/assets/mini-en.webp" width="720" alt="The small window, playing">
 
----
+### A sharper picture, by itself
 
-## Tương thích phần cứng
+Older and smaller videos come out crisper. AnnnTube finds what your computer can do and does not ask you a thing.
 
-| Thành phần | Hỗ trợ GPU rời / tích hợp | Dự phòng (máy cũ / không hỗ trợ) |
+<img src=".github/assets/sharper.webp" width="720" alt="One picture, before on the left and enhanced on the right">
+
+### Make it yours
+
+Five looks built in, day and night, and more to add. The interface speaks English and Vietnamese, and language packs bring others.
+
+<img src=".github/assets/themes-en.webp" width="720" alt="The home page in several colour themes">
+
+### And also
+
+- Shorts with one key to the next
+- Subtitles your way
+- Sound only when you do not need the picture
+- Recommendations worked out on your computer
+- Playlists, channels and series that go on to the next one
+- Videos kept for later, one at a time, through a queue
+
+## Sources are up to you
+
+AnnnTube knows no site by itself. You add the ones you watch from the built-in marketplace, in one click, and it searches them
+together. YouTube, Bilibili, SoundCloud, Niconico, Internet Archive and others are there today, next to themes and languages.
+Your site is missing? [Write an extension](https://github.com/HaianCao/annntube-extensions#write-your-own): often it is one small file.
+
+## Your things stay yours
+
+- No AnnnTube account, and no server of ours in between.
+- History, progress and library are kept on your computer.
+- Sources see what any visitor shows them: your searches, the topics Home looks up for you and the videos you open. The app
+  also asks GitHub for updates, extensions and yt-dlp.
+- The code is all here, under the [GPL-3.0](LICENSE).
+
+## Install
+
+AnnnTube is in **beta**: made to be used every day, with corners still being rounded off.
+
+| System | File | Updates |
 |---|---|---|
-| **Tăng nét Nhẹ / Mạnh** | Mọi GPU hỗ trợ WebGL2 (NVIDIA, AMD, Intel) | CSS filter |
-| **Tăng nét Siêu nét** | GPU hỗ trợ WebGPU (D3D12 / Vulkan) | Tự động hạ về WebGL2 / CSS filter |
-| **Nén video AV1** | `av1_nvenc` (RTX 40+), `av1_amf` (RX 7000+), `av1_qsv` (Intel Arc+), `av1_d3d12va` | CPU (`libsvtav1` / `libaom-av1`) |
+| Windows 10 / 11 (x64) | `.exe` | Inside the app |
+| macOS (Intel and Apple Silicon) | `.dmg` | From the [releases page](https://github.com/HaianCao/AnnnTube/releases) |
+| Linux (x86_64) | `.AppImage`, `.deb`, `.rpm` | From the [releases page](https://github.com/HaianCao/AnnnTube/releases) |
 
----
+**[Get the newest version](https://github.com/HaianCao/AnnnTube/releases)**. The installers do not carry a paid certificate from
+Microsoft or Apple yet, so the system may warn you the first time. Signing in to a source inside the app works on Windows for now.
 
-## Cài đặt
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
 
-Tải bản mới nhất tại mục [Releases](https://github.com/HaianCao/AnnnTube/releases). `ffmpeg` và `ffprobe` đi kèm mọi bộ cài.
-
-| Hệ điều hành | Tệp | Cập nhật |
-|---|---|---|
-| Windows 10/11 (x64) | `.exe` | Ngay trong ứng dụng |
-| macOS (Intel & Apple Silicon) | `.dmg` | Tải bản mới từ Releases |
-| Linux (x86_64) | `.AppImage`, `.deb`, `.rpm` | Tải bản mới từ Releases |
-
-Bộ cài chưa có chứng chỉ ký mã của Windows / Apple, nên hệ điều hành có thể cảnh báo ở lần mở đầu tiên.
-
----
-
-## Phím tắt trình phát
-
-| Phím / Thao tác | Chức năng |
+| Key | Does |
 |---|---|
-| `Space` / `K` | Phát / Tạm dừng |
-| `J` / `L` | Lùi / Tiến `10s` |
-| `←` / `→` | Lùi / Tiến `5s` |
-| `0` – `9` | Nhảy tới `0%` – `90%` thời lượng |
-| `↑` / `↓` | Tăng / Giảm âm lượng `5%` |
-| `M` | Tắt / Bật tiếng |
-| `F` | Toàn màn hình |
-| `I` | Cửa sổ nhỏ luôn nổi trên cùng (bật / tắt) |
-| `Esc` | Đóng bảng cài đặt / Thoát cửa sổ nhỏ hoặc chế độ đầy cửa sổ |
-| Nhấp đúp trái / phải / giữa | Lùi `10s` / Tiến `10s` / Toàn màn hình |
+| `Space` / `K` | Play, pause |
+| `J` / `L` | Back, forward 10 s |
+| `←` / `→` | Back, forward 5 s |
+| `0` to `9` | Jump to 0% to 90% |
+| `↑` / `↓` | Volume |
+| `M` | Mute |
+| `F` | Full screen |
+| `I` | Small window above other apps, on and off |
+| `Esc` | Close the menu, leave the small or full window |
+| Double click left / right / middle | Back 10 s / forward 10 s / full screen |
 
-Trong **Shorts**: `↓` / `J` sang video sau, `↑` / `K` về video trước, `Space` phát / tạm dừng, `Esc` đóng.
+In Shorts: `↓` / `J` next, `↑` / `K` previous, `Space` pause, `Esc` close.
+
+</details>
 
 ---
 
-## Cấu trúc mã nguồn
+# For developers
 
-```text
-AnnnTube/
-├── src/                     # Giao diện (React 19 + TypeScript + Vite)
-│   ├── App.tsx              # Khung ứng dụng, thư viện, điều hướng
-│   ├── api.ts               # Mọi lệnh gọi sang Rust
-│   ├── i18n.ts              # Chuỗi tiếng Việt / tiếng Anh, gói ngôn ngữ
-│   ├── prefs.ts, theme.ts   # Tùy chọn đã lưu, giao diện màu
-│   ├── webglCas.ts, webgpuAnime4k.ts  # Tăng nét bằng GPU
-│   ├── media/               # Đưa video trong máy và trực tuyến về một dạng
-│   ├── hooks/               # Tìm kiếm, đề xuất, kênh & danh sách phát
-│   ├── components/          # Trình phát, Shorts, extension, hàng đợi, cài đặt…
-│   └── __tests__/           # Kiểm thử logic và giao diện (backend giả)
-├── src-tauri/src/           # Lõi (Rust + Tauri v2 + SQLite)
-│   ├── lib.rs               # Khởi tạo & đăng ký lệnh
-│   ├── db.rs                # Tiến độ, lịch sử, metadata, cài đặt
-│   ├── scanner.rs           # Quét thư viện, nhập & xóa tệp
-│   ├── server.rs            # Máy chủ nội bộ 127.0.0.1: Range, proxy, phụ đề
-│   ├── compress/            # Nén AV1: chọn bộ mã hóa, tiến trình, tạm dừng
-│   ├── plugins/             # Extension: registry, yt-dlp, JS, tải về, đề xuất
-│   ├── platform/            # Phần riêng của từng hệ điều hành
-│   └── updater.rs           # Cập nhật có chữ ký
-├── scripts/                 # Phiên bản, chuỗi dịch, thông báo cập nhật
-└── .github/workflows/       # CI & đóng gói phát hành
+[![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app) [![Rust](https://img.shields.io/badge/Rust-2021-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org) [![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+
+A Rust core in a Tauri 2 shell, SQLite for what it remembers, React for what you see. No backend service, no telemetry.
+
+```mermaid
+flowchart LR
+  UI["Interface<br/>React + TypeScript"] -->|commands| Core["Core<br/>Rust + SQLite"]
+  UI -->|video| Server["Local server<br/>127.0.0.1"]
+  Core --> Files[("Your files")]
+  Core --> Ext["Extensions<br/>yt-dlp or sandboxed JS"]
+  Server --> Files
+  Server --> Web(("Sites you added"))
+  Ext --> Web
 ```
 
----
+## Run it
 
-## Build từ mã nguồn & Kiểm thử
+You need **Node.js 22.13+**, stable **Rust**, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) of your
+system, and **FFmpeg** with FFprobe in `PATH`.
 
-### Yêu cầu
-- **Node.js** `>= 22.13`
-- **Rust** toolchain (`stable`)
-- **FFmpeg & FFprobe**: cài sẵn trong `PATH`, hoặc đặt vào `src-tauri/binaries/` khi đóng gói installer.
-
-### Lệnh phát triển
 ```bash
+git clone https://github.com/HaianCao/AnnnTube.git
+cd AnnnTube
 npm install
-npm run tauri dev       # Chạy ứng dụng ở chế độ phát triển
-npm run tauri build     # Đóng gói bản phát hành & installer
+npm run tauri dev        # the app, reloading as you edit
+npm run tauri build      # installers for the system you are on
 ```
 
-### Kiểm thử & Kiểm tra kiểu
+Installed AnnnTube too? [CONTRIBUTING](CONTRIBUTING.md#setting-up) shows how to keep its data apart from your tests.
+`tauri build` puts the FFmpeg programs found in `src-tauri/binaries/` into the installer.
+
+## Check it
+
 ```bash
-npm run typecheck && npm run lint && npm test   # Kiểu, quy tắc mã, kiểm thử giao diện
-npm run build                                   # Build giao diện
-cargo test --manifest-path src-tauri/Cargo.toml # Kiểm thử Rust
+npm run typecheck && npm run lint && npm test && npm run build
+cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --lib
 ```
 
----
+## What does the work
 
-## Đóng góp & Giấy phép
+| Part | How |
+|---|---|
+| Enhancing the picture | WebGL2 shaders, and Anime4K networks on WebGPU. "Auto" starts at the best level and steps down until this computer keeps up; without either, a CSS filter |
+| Making files smaller | AV1 on NVIDIA, AMD, Intel or Direct3D 12 encoders, else on the processor; can be paused and goes on after a restart, and the original goes to the trash |
+| Online sources | yt-dlp guided by the extension's manifest, or its own script in a QuickJS sandbox that reaches only the domains it declares |
+| Recommendations | Ranked on the device from what you watch; a site's own feed when its extension offers one |
+| Trust | Updates and the default registry are accepted only when signed (Ed25519) |
 
-Mọi đóng góp (Pull Request, báo lỗi, đề xuất tính năng hoặc plugin) đều được hoan nghênh: xem [CONTRIBUTING.md](CONTRIBUTING.md). Lỗ hổng bảo mật xin báo theo [SECURITY.md](SECURITY.md); thay đổi từng bản ở [CHANGELOG.md](CHANGELOG.md).  
-Dự án phát hành theo giấy phép [GPL-3.0](LICENSE).
+## Find your way
+
+| Read | For |
+|---|---|
+| [ARCHITECTURE](ARCHITECTURE.md) | How the parts fit together and where things are |
+| [CONTRIBUTING](CONTRIBUTING.md) | Setting up, the checks, how changes are made and released |
+| [annntube-extensions](https://github.com/HaianCao/annntube-extensions) | Writing a source, theme or language pack |
+| [SECURITY](SECURITY.md) | Reporting a vulnerability, and what the app relies on |
+| [CHANGELOG](CHANGELOG.md) | What changed in each version |
+
+Issues and pull requests are welcome, in English or Vietnamese.
+
+## License
+
+[GPL-3.0](LICENSE). AnnnTube plays what the sources you add offer; please respect their terms and the people who made the videos.
