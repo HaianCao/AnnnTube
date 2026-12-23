@@ -938,6 +938,19 @@ mod tests {
             classify_media_kind("https://b.com/@a/video/1", "Dance", long, true, &none),
             "short"
         );
+        // An hour of video is none, even under the link of one.
+        for short_only in [false, true] {
+            assert_eq!(
+                classify_media_kind(
+                    "https://a.com/shorts/1",
+                    "Live",
+                    3600.0,
+                    short_only,
+                    &marked
+                ),
+                "video"
+            );
+        }
         assert!(is_newer_version("1.0.0", "1.1.0"));
         assert!(!is_newer_version("1.1.0", "1.0.0"));
         assert!(!is_newer_version("1.0.0", "1.0.0"));

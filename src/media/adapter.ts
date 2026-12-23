@@ -28,6 +28,8 @@ let sourceNames: Record<string, string> = {};
 /** How long a Short may be, per source; mirrors the backend's `short_max_seconds`. */
 let shortLimits: Record<string, number> = {};
 export const DEFAULT_SHORT_MAX_SECONDS = 62;
+/** Past this nothing is a Short, whatever its source; mirrors the backend. */
+export const LONGEST_SHORT_SECONDS = 600;
 
 export function setSourceNames(
   plugins: { id: string; name: string; media_types?: string[]; short_max_seconds?: number }[],

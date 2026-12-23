@@ -332,6 +332,10 @@ pub struct ShortMarkers {
 /// How long a Short may be when the extension does not say.
 pub const DEFAULT_SHORT_MAX_SECONDS: u32 = 62;
 
+/// Past this nothing is a Short, whatever its link or its source says: some
+/// sites give an hour of video the link of a Short.
+pub const LONGEST_SHORT_SECONDS: u32 = 600;
+
 impl Default for ShortMarkers {
     fn default() -> Self {
         ShortMarkers {
@@ -396,7 +400,8 @@ pub fn classify_for_source(
 }
 
 /// A Short is anything from a Shorts-only source, anything up to the source's
-/// Short length (62 s unless it says otherwise), or what its extension marks.
+/// Short length (62 s unless it says otherwise), or what its extension marks;
+/// but nothing known to be longer than `LONGEST_SHORT_SECONDS`.
 pub fn classify_media_kind(
     url: &str,
     title: &str,
@@ -404,6 +409,9 @@ pub fn classify_media_kind(
     short_only: bool,
     markers: &ShortMarkers,
 ) -> String {
+    if duration > LONGEST_SHORT_SECONDS as f64 {
+        return "video".into();
+    }
     let u = url.to_lowercase();
     let t = title.to_lowercase();
     let has = |text: &str, list: &[String]| {

@@ -1037,6 +1037,41 @@ select option {
   overflow: hidden;
 }
 
+.shorts-seek {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  pointer-events: auto;
+}
+.shorts-seek input {
+  flex: 1;
+  min-width: 0;
+  height: 16px;
+  margin: 0;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+}
+.shorts-seek input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent) var(--at), rgba(255, 255, 255, 0.3) var(--at));
+}
+.shorts-seek input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #fff;
+}
+.shorts-seek-time {
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .shorts-nav-col {
   display: flex;
   flex-direction: column;

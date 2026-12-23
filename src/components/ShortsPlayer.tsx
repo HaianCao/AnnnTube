@@ -23,6 +23,10 @@ import {
   VolumeIcon,
   WinCloseIcon,
 } from "./Icons";
+import { ShortsSeekBar } from "./ShortsSeekBar";
+
+/** How far one press of the left or right arrow goes, in seconds. */
+const SKIP_SECONDS = 5;
 
 interface Props {
   items: UnifiedMediaItem[];
@@ -210,6 +214,11 @@ export function ShortsPlayer({
     else v.pause();
   }, []);
 
+  const skip = useCallback((by: number) => {
+    const v = videoRef.current;
+    if (v && Number.isFinite(v.duration)) v.currentTime = Math.min(v.duration, Math.max(0, v.currentTime + by));
+  }, []);
+
   const toggleMute = useCallback(() => {
     setMuted(!muted);
     setPref(MUTED_KEY, muted ? "0" : "1");
@@ -255,6 +264,9 @@ export function ShortsPlayer({
       } else if (e.key === "ArrowUp" || e.key === "k") {
         e.preventDefault();
         go(-1);
+      } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        skip(e.key === "ArrowRight" ? SKIP_SECONDS : -SKIP_SECONDS);
       } else if (e.key === "Escape") {
         if (isMini) void leaveMini?.();
         else onClose();
@@ -269,7 +281,7 @@ export function ShortsPlayer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, onClose, togglePlay, toggleMute, isMini, leaveMini, toggleMini]);
+  }, [go, onClose, togglePlay, skip, toggleMute, isMini, leaveMini, toggleMini]);
 
   const handleWheel = (e: React.WheelEvent) => {
     const now = Date.now();
@@ -286,7 +298,7 @@ export function ShortsPlayer({
       className={`shorts-viewer${isMini ? " mini" : ""}`}
       onMouseDown={isMini ? dragMiniWindow : undefined}
       onDoubleClick={(e) => {
-        if (!(e.target as HTMLElement).closest("button")) void leaveMini?.();
+        if (!(e.target as HTMLElement).closest("button, input")) void leaveMini?.();
       }}
       onWheel={handleWheel}
       onTouchStart={(e) => {
@@ -405,6 +417,7 @@ export function ShortsPlayer({
           <div className="shorts-overlay-info">
             <div className="shorts-source-pill">{current.sourceName}</div>
             <div className="shorts-title">{resolvedTitles[current.key] ?? current.title}</div>
+            {!loading && !err && src && <ShortsSeekBar key={src} videoRef={videoRef} />}
           </div>
         </div>
 

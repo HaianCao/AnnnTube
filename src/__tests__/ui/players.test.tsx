@@ -110,6 +110,40 @@ describe("ShortsPlayer", () => {
       score: 1,
     });
 
+  it("goes to another place by the bar and the arrows", async () => {
+    fakeBackend({
+      add_history: () => null,
+      upsert_media_meta: () => null,
+      plugin_resolve: (a) => ({ webpage_url: a.url, plugin_id: "demo", title: "x", stream_url: "https://cdn/x", duration: 300 }),
+      remote_proxy_url: () => "http://127.0.0.1/remote",
+    });
+    const { container } = renderApp(<ShortsPlayer items={[short("a"), short("b")]} initialIndex={0} onClose={vi.fn()} />);
+    const v = await waitFor(() => {
+      const el = container.querySelector("video");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(container.querySelector(".shorts-seek")).toBeNull();
+    Object.defineProperty(v, "duration", { configurable: true, value: 300 });
+    fireEvent.loadedMetadata(v);
+    const bar = container.querySelector<HTMLInputElement>(".shorts-seek input")!;
+
+    // While dragged the video stays; let go, it goes there.
+    fireEvent.pointerDown(bar);
+    fireEvent.change(bar, { target: { value: "120" } });
+    expect(v.currentTime).toBe(0);
+    expect(container.querySelector(".shorts-seek-time")!.textContent).toBe("2:00 / 5:00");
+    fireEvent.pointerUp(bar);
+    expect(v.currentTime).toBe(120);
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(v.currentTime).toBe(125);
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(v.currentTime).toBe(115);
+    expect(container.querySelector(".shorts-title")!.textContent).toBe("x");
+  });
+
   it("does not start a Short over when more are loaded behind it", async () => {
     const backend = fakeBackend({
       add_history: () => null,

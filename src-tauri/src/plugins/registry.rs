@@ -1295,7 +1295,9 @@ pub fn validate_format(f: &str) -> Result<(), String> {
 }
 
 fn validate_short_fields(m: &PluginManifest) -> Result<(), String> {
-    if m.short_max_seconds.is_some_and(|n| !(1..=600).contains(&n)) {
+    if m.short_max_seconds
+        .is_some_and(|n| !(1..=super::LONGEST_SHORT_SECONDS).contains(&n))
+    {
         return Err("short_max_seconds must be 1 to 600".into());
     }
     if let Some(sfx) = &m.short_search_suffix {

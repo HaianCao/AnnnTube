@@ -56,6 +56,7 @@ import {
   fromLocalVideo,
   fromRemoteSearch,
   isShortLength,
+  LONGEST_SHORT_SECONDS,
   setSourceNames,
   sourceLabel,
   suggestQueries,
@@ -376,7 +377,8 @@ export default function App() {
 
   const openVideoItem = (v: VideoItem) => {
     const isShort =
-      (!!v.sourceId && shortOnlyPlugins.has(v.sourceId)) || isShortLength(v.sourceId, v.duration);
+      (!!v.sourceId && shortOnlyPlugins.has(v.sourceId) && v.duration <= LONGEST_SHORT_SECONDS) ||
+      isShortLength(v.sourceId, v.duration);
     if (isShort) {
       const idx = allShortsFeed.findIndex((s) => s.key === (v.mediaKey ?? v.path));
       if (idx >= 0) {

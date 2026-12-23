@@ -5,6 +5,14 @@ What users notice in each version. Versions follow
 
 ## Unreleased
 
+### Added
+
+- Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.
+
+### Changed
+
+- A video longer than 10 minutes opens in the usual player, even when its link is that of a Short or a reel.
+
 ### Fixed
 
 - Searching with three sources or more shows everything they found; part of it was left out.
