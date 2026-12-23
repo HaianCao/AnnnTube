@@ -154,6 +154,49 @@ describe("App", () => {
     vi.restoreAllMocks();
   });
 
+  describe("a first start", () => {
+    const newcomer = (more: Parameters<typeof fakeBackend>[0] = {}) => {
+      mockWindows("main");
+      return fakeBackend({
+        "plugin:window|is_maximized": () => false,
+        get_setting: ({ key }) => (key === "library_root" ? "D:\\v" : ""),
+        set_setting: () => null,
+        app_paths: () => ({ default_root: "D:\\v" }),
+        scan_videos: () => [],
+        list_plugins: () => [],
+        list_remote_media: () => [],
+        list_history: () => [],
+        fetch_marketplace_extensions: () => [],
+        ...more,
+      });
+    };
+    const seen = { key: "annntube_onboarded", value: "1" };
+
+    it("welcomes, then shows around from one button to the next", async () => {
+      const backend = newcomer();
+      renderApp(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: /I'm new here/ }));
+      expect(backend.of("set_setting")).toContainEqual(seen);
+      expect(screen.getByRole("dialog", { name: "Add a source of videos" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
+      expect(await screen.findByRole("dialog", { name: "Install your first source" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Leave the guide" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("lets who knows it straight in, and does not greet who used it before", async () => {
+      newcomer();
+      const { unmount } = renderApp(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: /I know my way around/ }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      unmount();
+      const backend = newcomer({ list_history: () => [{ path: "D:\\v\\film.mp4", watched_at: 1 }] });
+      renderApp(<App />);
+      await waitFor(() => expect(backend.of("set_setting")).toContainEqual(seen));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
   it("knows an extension's theme whatever the order of its colours", () => {
     applyCustomThemeVars({ "--bg": "#111", "--text": "#eee" });
     expect(isCustomThemeApplied({ "--text": "#eee", "--bg": "#111" })).toBe(true);

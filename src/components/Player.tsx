@@ -1276,7 +1276,7 @@ export default function Player({
                 <span>{t("player.nextEp")} ⏭</span>
               </button>
             )}
-            <div className="player-settings-wrap wide-only" onClick={(e) => e.stopPropagation()}>
+            <div className="player-settings-wrap wide-only" data-tour="player-settings" onClick={(e) => e.stopPropagation()}>
               {settingsOpen && (
                 <div className="player-settings-menu">
                   {settingsTab === "main" && (
@@ -1522,7 +1522,7 @@ export default function Player({
           </div>
           <div className="player-meta-actions">
             {onDownload && (
-              <button className="ghost-btn" onClick={onDownload}>
+              <button className="ghost-btn" data-tour="download" onClick={onDownload}>
                 <DownloadIcon size={14} />
                 <span>{t("card.download")}</span>
               </button>

@@ -8,6 +8,8 @@ export const MUTED_KEY = "annntube_muted";
 export const ENHANCE_KEY = "annntube_enhance";
 /** How far "auto" had to step down here; only for this WebView, not kept. */
 export const ENHANCE_LIMITS_KEY = "annntube_enhance_limits";
+/** Set once the welcome page was answered. */
+export const ONBOARDED_KEY = "annntube_onboarded";
 export const COMPRESS_PRESET_KEY = "annntube_compress_preset";
 export const THEME_KEY = "annntube_theme";
 

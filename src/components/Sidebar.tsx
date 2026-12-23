@@ -43,6 +43,7 @@ export function Sidebar({
   const item = (id: View, Icon: ComponentType<{ size?: number }>, label: string) => (
     <button
       className={view === id ? "side-item active" : "side-item"}
+      data-tour={`nav-${id}`}
       onClick={() => { onNavigate(id); closeIfNarrow(); }}
     >
       <Icon size={18} />

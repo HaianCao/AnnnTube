@@ -41,6 +41,8 @@ interface Props {
   onRescan: () => void;
   onDeleteVideo: (item: VideoItem) => void;
   onResetAll: () => void;
+  /** Opens the welcome page and the guided tour again. */
+  onShowGuide: () => void;
   /** Shows a failure in the app's own message line. */
   onError: (msg: string) => void;
 }
@@ -60,6 +62,7 @@ export default function SettingsPanel({
   onRescan,
   onDeleteVideo,
   onResetAll,
+  onShowGuide,
   onError,
 }: Props) {
   const { lang, setLang, availableLangs, t } = useI18n();
@@ -177,6 +180,13 @@ export default function SettingsPanel({
               <option key={opt.code} value={opt.code}>{opt.name}</option>
             ))}
           </select>
+        </div>
+        <div className="setting-row" style={{ marginBottom: 12 }}>
+          <div>
+            <div className="setting-label">{t("settings.guide")}</div>
+            <div className="setting-desc">{t("settings.guideDesc")}</div>
+          </div>
+          <button className="ghost-btn" onClick={onShowGuide}>{t("settings.guideBtn")}</button>
         </div>
         <div className="theme-grid">
           {THEMES.map((th) => {

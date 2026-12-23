@@ -75,7 +75,7 @@ export function TopBar({
           </span>
         </div>
       </div>
-      <div className="search-box">
+      <div className="search-box" data-tour="search">
         <SearchIcon size={16} className="search-icon" />
         <input
           ref={inputRef}
@@ -137,6 +137,7 @@ export function TopBar({
       <div className="topbar-actions">
         <button
           className="primary-btn add-top-btn"
+          data-tour="add"
           onClick={onAddVideos}
           title={t("app.importFiles")}
         >

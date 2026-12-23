@@ -40,6 +40,9 @@ interface Props {
 
 const BUILTIN_IDS = new Set(["local"]);
 
+/** A registry's tag for a source that suits someone who has none yet. */
+const STARTER_TAG = "starter";
+
 type SelectedItem =
   | { origin: "installed"; plugin: PluginInfo; market?: MarketplaceItem }
   | { origin: "marketplace"; market: MarketplaceItem };
@@ -281,6 +284,13 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     [market, installedIds, matchQuery],
   );
 
+  // The source the guided tour points a new user at: the registry marks it, else
+  // the first one that can be searched.
+  const starterId = useMemo(() => {
+    const sources = filteredMarketplace.filter((m) => (m.kind ?? "source") === "source" && m.compatible !== false);
+    return (sources.find((m) => m.tags?.includes(STARTER_TAG)) ?? sources.find((m) => m.search_prefix) ?? sources[0])?.id;
+  }, [filteredMarketplace]);
+
   const selected: SelectedItem | null = useMemo(() => {
     const inst = plugins.find((p) => p.id === selectedId);
     if (inst) return { origin: "installed", plugin: inst, market: marketById.get(inst.id) };
@@ -408,6 +418,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     <button
                       key={m.id}
                       className={`ext-row${active ? " active" : ""}`}
+                      data-tour={m.id === starterId ? "source" : undefined}
+                      data-tour-name={m.name}
                       onClick={() => select(m.id)}
                     >
                       <ExtAvatar id={m.id} name={m.name} kind={m.kind ?? "source"} iconSvg={m.icon_svg} />
@@ -600,6 +612,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     ) : (
                       <button
                         className="btn accent"
+                        data-tour={kind !== "source" ? undefined : busyId ? "installing" : "install"}
+                        data-tour-name={name}
                         disabled={!!busyId || selected.market.compatible === false}
                         title={selected.market.compatible === false ? t("ext.incompatible") : undefined}
                         onClick={() => void handleInstallExt(selected.market)}

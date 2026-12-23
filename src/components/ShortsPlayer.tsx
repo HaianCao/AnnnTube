@@ -408,7 +408,7 @@ export function ShortsPlayer({
           </div>
         </div>
 
-        <div className="shorts-nav-col">
+        <div className="shorts-nav-col" data-tour="shorts-buttons">
           <button
             className="shorts-nav-btn"
             disabled={safeIndex <= 0}

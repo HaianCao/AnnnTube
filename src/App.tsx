@@ -18,7 +18,7 @@ import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
 import { detailsForStorage, pickDetails, setCardThumbnailRules, sourceLine, storedDetails } from "./mediaFormat";
 import { applyTheme, loadTheme, restoreCustomThemeVars, THEMES, type ThemeId } from "./theme";
-import { restorePrefs, THEME_KEY } from "./prefs";
+import { ONBOARDED_KEY, restorePrefs, THEME_KEY } from "./prefs";
 import { NO_SUBTITLE } from "./subtitles";
 import { isErrorCode, LANG_KEY, useI18n } from "./i18n";
 import { useCapabilities } from "./capabilities";
@@ -76,6 +76,8 @@ import type { CardMenuItem } from "./components/RemoteCard";
 import { Card } from "./components/LibraryCard";
 import { SearchResults } from "./components/SearchResults";
 import { ShortsPage } from "./components/ShortsPage";
+import { Tour } from "./components/Tour";
+import { Welcome } from "./components/Welcome";
 import { Sidebar, type View } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { VideoContextMenu } from "./components/VideoContextMenu";
@@ -147,6 +149,25 @@ export default function App() {
   /** What plays right now, for work that outlasts the render it began in. */
   const nowRef = useRef({ playing, docked });
   nowRef.current = { playing, docked };
+  /** A new user is welcomed, then shown around if they want to be. */
+  const [intro, setIntro] = useState<"none" | "welcome" | "tour">("none");
+  useEffect(() => {
+    void Promise.all([getSetting(ONBOARDED_KEY), listPlugins(), listHistory()])
+      .then(([seen, installed, watched]) => {
+        if (seen) return;
+        // Someone who used the app before it had a welcome knows it already.
+        if (installed.some((p) => p.id !== "local") || watched.length > 0) {
+          void setSetting(ONBOARDED_KEY, "1").catch(() => undefined);
+        } else {
+          setIntro("welcome");
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+  const leaveWelcome = (next: "none" | "tour") => {
+    void setSetting(ONBOARDED_KEY, "1").catch(() => undefined);
+    setIntro(next);
+  };
   const miniWindow = useMiniWindow(!!playing || !!shortsFeed, showError);
   const mini = caps.window_controls ? miniWindow : undefined;
   const [importModal, setImportModal] = useState<{ paths?: string[]; editItem?: VideoItem | null } | null>(null);
@@ -1319,6 +1340,11 @@ export default function App() {
               onRescan={() => setRefreshKey((k) => k + 1)}
               onDeleteVideo={(v) => void handleDeleteVideo(v)}
               onResetAll={() => void doReset()}
+              onShowGuide={() => {
+                navigate("home");
+                closeMedia();
+                setIntro("welcome");
+              }}
               onError={showError}
             />
           ) : view === "queue" && !watching ? (
@@ -1604,6 +1630,22 @@ export default function App() {
 
       {toast && <div className="app-toast" role="status" aria-live="polite">{toast}</div>}
       <ProgressDock />
+      {!updateRequired && intro === "welcome" && (
+        <Welcome onGuide={() => leaveWelcome("tour")} onSkip={() => leaveWelcome("none")} />
+      )}
+      {!updateRequired && intro === "tour" && (
+        <Tour
+          state={{
+            view,
+            hasSource: sourceOptions.length > 0,
+            playing: !!watching,
+            online: !!playing?.sourceId && playing.sourceId !== "local",
+            shortsOpen: !!shortsFeed,
+            mini: miniWindow.on,
+          }}
+          onEnd={() => setIntro("none")}
+        />
+      )}
       {update?.available && (update.required || updateOpen) && (
         <UpdateModal info={update} onClose={update.required ? undefined : () => setUpdateOpen(false)} />
       )}
