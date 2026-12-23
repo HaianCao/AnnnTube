@@ -3,6 +3,27 @@
 What users notice in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 0.3.0 (beta) - 2026-12-23
+
+### Added
+
+- A new user is welcomed and, if they want, shown around step by step: adding a source, watching, Shorts, their own files. Settings opens the guide again.
+- A small window that stays above other apps, for videos and Shorts, from a button or with I. It can be moved and resized; a double click or Esc goes back.
+- Going back, to another page or to a search keeps the video playing in the corner, from where it opens again or is closed.
+- Shorts are enhanced like other videos.
+
+### Changed
+
+- The picture is enhanced from the start. "Auto", the new default, takes the best level the computer keeps up with, and leaves a picture above 1440p as it is. A level chosen before stays chosen.
+- A playlist or series goes on to its next entry after its page is closed.
+
+### Fixed
+
+- A link to a video pasted while Shorts are open shows that video.
+- Closing a video while the next page of its playlist loads no longer starts another one.
+- Resetting the data no longer keeps the place reached in the video that is playing.
+- Deleting a video no longer closes another one that started while the app was asking.
+
 ## 0.2.1 (beta) - 2026-12-23
 
 ### Added
