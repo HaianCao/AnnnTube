@@ -491,6 +491,7 @@ const VI = {
   "import.skippedMsg": "bỏ qua {n} tệp không hỗ trợ",
   "import.failedMsg": "{n} tệp không sao chép được. {err}",
   "import.subFailedMsg": "Chưa thêm được phụ đề. {err}",
+  "import.metaFailedMsg": "Chưa lưu được tiêu đề, mô tả và tags. {err}",
   "lib.sourceAll": "Mọi nguồn",
   "lib.sourceLocal": "Trong máy",
 
@@ -639,6 +640,7 @@ const VI = {
   "err.engine.download": "Tải yt-dlp thất bại ({e})",
   "err.engine.update": "Không cập nhật được yt-dlp: {e}",
   "err.engine.updateFailed": "Cập nhật yt-dlp thất bại",
+  "err.library.missing": "Không thấy thư mục thư viện {path}. Nếu nó ở ổ đĩa rời, hãy cắm ổ vào rồi bấm Quét lại.",
   "err.link.noSource": "Link chưa khớp với nguồn nào đang bật trong Extensions",
   "err.search.failed": "Tìm kiếm {source} thất bại ({e})",
   "err.search.failedEngine": "Tìm kiếm {source} thất bại (hãy kiểm tra Engine yt-dlp trong Extensions)",
@@ -1111,6 +1113,7 @@ const EN: Record<I18nKey, string> = {
   "import.skippedMsg": "skipped {n} unsupported files",
   "import.failedMsg": "{n} files could not be copied. {err}",
   "import.subFailedMsg": "The subtitles were not added. {err}",
+  "import.metaFailedMsg": "The title, description and tags were not saved. {err}",
   "lib.sourceAll": "All sources",
   "lib.sourceLocal": "On this device",
 
@@ -1258,6 +1261,7 @@ const EN: Record<I18nKey, string> = {
   "err.engine.download": "Downloading yt-dlp failed ({e})",
   "err.engine.update": "Could not update yt-dlp: {e}",
   "err.engine.updateFailed": "Updating yt-dlp failed",
+  "err.library.missing": "The library folder {path} is not there. If it is on a removable drive, connect it and click Rescan.",
   "err.link.noSource": "No source turned on in Extensions handles this link",
   "err.search.failed": "Searching {source} failed ({e})",
   "err.search.failedEngine": "Searching {source} failed (check the yt-dlp engine in Extensions)",

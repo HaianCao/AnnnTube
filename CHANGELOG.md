@@ -3,6 +3,15 @@
 What users notice in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- Clearing the history also forgets the names and links of online videos watched to the end.
+- When a library folder is on a drive that is not connected, the app says so, and does not have to read every video again once it is back.
+- Adding a video whose title could not be saved no longer copies the file a second time.
+- The next video stays the same while something else is searched.
+
 ## 0.3.0 (beta) - 2026-12-23
 
 ### Added

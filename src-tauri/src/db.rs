@@ -187,11 +187,14 @@ const HISTORY_LIMIT: i64 = 2000;
 /// nothing refers to it any more.
 const ONLINE_META_GRACE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
+/// The share of a video after which it counts as watched to the end.
+pub const WATCHED_SHARE: f64 = 0.95;
+
 /// Forgets the details (title, picture, description...) saved for online
 /// videos that are neither in the history nor half-watched, last played
 /// before `before` (ms). They are kept only to show and recommend what the
 /// user watched, so without that they would only pile up. Library files are
-/// left alone: the scan removes theirs with the file. Returns how many went.
+/// left alone. Returns how many went.
 pub fn prune_online_meta(conn: &Connection, before: i64) -> Result<usize, String> {
     conn.execute(
         "DELETE FROM media_meta
@@ -199,8 +202,9 @@ pub fn prune_online_meta(conn: &Connection, before: i64) -> Result<usize, String
            AND (uri LIKE 'http://%' OR uri LIKE 'https://%')
            AND updated_at < ?1
            AND NOT EXISTS (SELECT 1 FROM history h WHERE h.path = media_meta.uri)
-           AND NOT EXISTS (SELECT 1 FROM progress p WHERE p.path = media_meta.uri)",
-        params![before],
+           AND NOT EXISTS (SELECT 1 FROM progress p
+                           WHERE p.path = media_meta.uri AND NOT (p.dur > 1 AND p.pos >= p.dur * ?2))",
+        params![before, WATCHED_SHARE],
     )
     .map_err(|e| e.to_string())
 }
@@ -460,7 +464,7 @@ pub fn list_remote_media(
                 thumbnail: r.get(6)?,
                 duration: eff_dur,
                 progress: pct,
-                watched: pct >= 0.95,
+                watched: pct >= WATCHED_SHARE,
                 updated_at: r.get(10)?,
                 details: r
                     .get::<_, Option<String>>(11)?
@@ -474,6 +478,10 @@ pub fn list_remote_media(
 #[tauri::command]
 pub fn clear_history(db: State<'_, DbState>) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
+    forget_history(&conn)
+}
+
+fn forget_history(conn: &Connection) -> Result<(), String> {
     conn.execute("DELETE FROM history", [])
         .map_err(|e| e.to_string())?;
     // What the feed learned from the history goes with it, and what was
@@ -481,7 +489,15 @@ pub fn clear_history(db: State<'_, DbState>) -> Result<(), String> {
     for t in ["rec_arm", "rec_shown"] {
         let _ = conn.execute(&format!("DELETE FROM {t}"), []);
     }
-    prune_online_meta(&conn, i64::MAX)?;
+    prune_online_meta(conn, i64::MAX)?;
+    // The place reached in a finished one still names its link.
+    conn.execute(
+        "DELETE FROM progress
+         WHERE (path LIKE 'http://%' OR path LIKE 'https://%')
+           AND dur > 1 AND pos >= dur * ?1",
+        params![WATCHED_SHARE],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -895,6 +911,43 @@ mod tests {
             None
         );
         assert_eq!(valid_details(None), None);
+    }
+
+    #[test]
+    fn clearing_the_history_forgets_online_videos_watched_to_the_end() {
+        let dir = std::env::temp_dir().join(format!("annntube_forget_{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let conn = init_db_at(&dir.join("test.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO media_meta(uri,source_id,title,updated_at) VALUES
+               ('https://s.example/end', 'yt', 'Watched to the end', 100),
+               ('https://s.example/half', 'yt', 'Half-watched', 100);
+             INSERT INTO history(path,watched_at) VALUES
+               ('https://s.example/end', 100), ('https://s.example/half', 100);
+             INSERT INTO progress(path,pos,dur,updated_at) VALUES
+               ('https://s.example/end', 599, 600, 100),
+               ('https://s.example/half', 300, 600, 100),
+               ('D:\\v\\a.mp4', 600, 600, 100);",
+        )
+        .unwrap();
+        // While the history has it, it stays.
+        assert_eq!(prune_online_meta(&conn, i64::MAX).unwrap(), 0);
+        forget_history(&conn).unwrap();
+        let all = |sql: &str| -> Vec<String> {
+            let mut st = conn.prepare(sql).unwrap();
+            st.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+        };
+        assert_eq!(
+            all("SELECT uri FROM media_meta"),
+            ["https://s.example/half"]
+        );
+        assert_eq!(
+            all("SELECT path FROM progress ORDER BY path"),
+            ["D:\\v\\a.mp4", "https://s.example/half"],
+            "a library file keeps being watched"
+        );
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -754,7 +754,9 @@ export default function App() {
         const list = await scanVideos(root);
         if (alive) setVideos(list);
       } catch (e) {
-        if (alive) setError(String(e));
+        if (!alive) return;
+        setError(String(e));
+        setVideos([]);
       } finally {
         if (alive) setLoading(false);
       }
@@ -868,10 +870,11 @@ export default function App() {
 
   const nextVideo = useMemo(() => {
     if (!playing || (playing.sourceId && playing.sourceId !== "local")) return null;
-    const ordered = [...localLongVideos].sort(byName);
+    // From the whole library: a search or a filter only changes what is listed.
+    const ordered = localWithMeta.filter((v) => !isShortLength("local", v.duration)).sort(byName);
     const idx = ordered.findIndex((v) => v.path === playing.path);
     return idx >= 0 && idx + 1 < ordered.length ? ordered[idx + 1] : null;
-  }, [playing, localLongVideos]);
+  }, [playing, localWithMeta]);
 
   const remoteAsVideos = useMemo<VideoItem[]>(
     () =>
@@ -942,6 +945,9 @@ export default function App() {
       .filter((v): v is VideoItem => !!v && (!q || v.name.toLowerCase().includes(q)))
       .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter);
   }, [history, localWithMeta, remoteAsVideos, query, sourceFilter]);
+
+  // Home with sources: online videos fill it, not the library.
+  const onlineHome = view === "home" && !query.trim() && hasSearchPlugin;
 
   // "All Videos" lists the whole local library, short clips included; Home keeps
   // shorts in their own shelf.
@@ -1387,10 +1393,10 @@ export default function App() {
             null
           ) : loading ? (
             <div className="empty">{t("lib.scanning")}</div>
-          ) : error ? (
+          ) : error && shown.length === 0 && !(onlineHome && continueList.length > 0) ? (
             <div className="empty error">{t("err.prefix", { err: error })}</div>
           ) : shown.length === 0 ? (
-            view === "home" && !query.trim() && hasSearchPlugin ? (
+            onlineHome ? (
               continueList.length > 0 ? (
                 <section className="continue-row">
                   <h3>{t("lib.continue")}</h3>

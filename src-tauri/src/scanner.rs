@@ -1,5 +1,5 @@
 use crate::compress::is_compress_running;
-use crate::db::{db_path, DbState};
+use crate::db::{db_path, DbState, WATCHED_SHARE};
 use crate::platform::{self, MediaFile};
 use crate::utils::EXTS;
 use rusqlite::params;
@@ -226,7 +226,7 @@ fn read_video(
         thumbnail: make_thumbnail(&file.path, info.duration, app_data),
         subtitle_path: sibling_subtitle(&file.path).map(|p| p.to_string_lossy().to_string()),
         progress: ratio,
-        watched: ratio >= 0.95,
+        watched: ratio >= WATCHED_SHARE,
         watched_at: place.map(|(_, _, at)| at),
         width: info.width,
         height: info.height,
@@ -237,6 +237,55 @@ fn read_video(
     // again by the next scan.
     let entry = (probed && info.duration > 0.0).then_some((file.size, file.modified_ms, info));
     (item, entry)
+}
+
+/// Every video in `root`, newest first, and what to remember of those that had
+/// to be read again. Fails when the folder is not there (a drive taken out):
+/// that is not a library its videos were deleted from.
+fn read_library(
+    root: &Path,
+    progress: &Places,
+    cache: &ProbeCache,
+    app_data: &Path,
+) -> Result<(Vec<VideoItem>, ProbeCache), String> {
+    let files = platform::get().storage.list_media_files(root);
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8);
+    let mut items: Vec<VideoItem> = Vec::with_capacity(files.len());
+    let mut fresh: ProbeCache = HashMap::new();
+    let queue = Mutex::new(files.into_iter());
+    std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..workers {
+            let tx = tx.clone();
+            let queue = &queue;
+            s.spawn(move || loop {
+                let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
+                let Some(file) = next else { break };
+                if tx
+                    .send(read_video(file, progress, cache, app_data))
+                    .is_err()
+                {
+                    break;
+                }
+            });
+        }
+        drop(tx);
+        for (item, entry) in rx {
+            if let Some(e) = entry {
+                fresh.insert(item.path.clone(), e);
+            }
+            items.push(item);
+        }
+    });
+    // Asked last, as it may also go while it is read.
+    if !root.is_dir() {
+        return Err(err!("library.missing", path = root.display()));
+    }
+    items.sort_by_key(|a| std::cmp::Reverse(a.modified));
+    Ok((items, fresh))
 }
 
 #[tauri::command]
@@ -278,44 +327,10 @@ pub async fn scan_videos(
     let scan_root = root_path.clone();
     let thumbs_dir = app_data.join("thumbs");
     let (items, fresh) = tauri::async_runtime::spawn_blocking(move || {
-        let files = platform::get().storage.list_media_files(&scan_root);
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .min(8);
-        let mut items: Vec<VideoItem> = Vec::with_capacity(files.len());
-        let mut fresh: ProbeCache = HashMap::new();
-        let queue = Mutex::new(files.into_iter());
-        std::thread::scope(|s| {
-            let (tx, rx) = std::sync::mpsc::channel();
-            for _ in 0..workers {
-                let tx = tx.clone();
-                let (queue, progress, cache, app_data) = (&queue, &progress, &cache, &app_data);
-                s.spawn(move || loop {
-                    let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
-                    let Some(file) = next else { break };
-                    if tx
-                        .send(read_video(file, progress, cache, app_data))
-                        .is_err()
-                    {
-                        break;
-                    }
-                });
-            }
-            drop(tx);
-            for (item, entry) in rx {
-                if let Some(e) = entry {
-                    fresh.insert(item.path.clone(), e);
-                }
-                items.push(item);
-            }
-        });
-
-        items.sort_by_key(|a| std::cmp::Reverse(a.modified));
-        (items, fresh)
+        read_library(&scan_root, &progress, &cache, &app_data)
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())??;
 
     let gone = match db.0.lock() {
         Ok(conn) => save_probe_cache(&conn, &root_path, &items, &fresh),
@@ -853,6 +868,17 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_library_that_is_not_there_is_not_an_empty_one() {
+        let dir = std::env::temp_dir().join(format!("annntube_missing_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |root: &Path| read_library(root, &Places::new(), &ProbeCache::new(), &dir);
+        assert!(read(&dir).unwrap().0.is_empty());
+        let e = read(&dir.join("gone")).err().unwrap();
+        assert!(e.contains("library.missing"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

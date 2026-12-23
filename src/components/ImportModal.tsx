@@ -156,6 +156,7 @@ export function ImportModal({
       // The videos are in the library by now: what goes wrong from here on is
       // told, but must not have them imported a second time.
       let subFailed = "";
+      let metaFailed = "";
       for (const destVideo of copied) {
         const fallbackName = baseName(destVideo) || "Video";
         const itemTitle = copied.length === 1 && title.trim() ? title.trim() : fallbackName;
@@ -168,23 +169,28 @@ export function ImportModal({
           }
         }
         if (itemTitle !== fallbackName || description.trim() || tags.trim() || savedSub) {
-          await upsertMediaMeta(
-            destVideo,
-            "local",
-            itemTitle,
-            null,
-            0,
-            description.trim() || null,
-            tags.trim() || null,
-            savedSub,
-          );
+          try {
+            await upsertMediaMeta(
+              destVideo,
+              "local",
+              itemTitle,
+              null,
+              0,
+              description.trim() || null,
+              tags.trim() || null,
+              savedSub,
+            );
+          } catch (e) {
+            metaFailed = t("import.metaFailedMsg", { err: String(e) });
+          }
         }
       }
       const parts = [t("import.importedMsg", { n: copied.length })];
       if (report.skipped.length > 0) parts.push(t("import.skippedMsg", { n: report.skipped.length }));
       if (failed) parts.push(failed);
       if (subFailed) parts.push(subFailed);
-      onCompleted(parts.join(" · "), copied, !!(failed || subFailed));
+      if (metaFailed) parts.push(metaFailed);
+      onCompleted(parts.join(" · "), copied, !!(failed || subFailed || metaFailed));
     } catch (e) {
       setErr(String(e));
       setBusy(false);
