@@ -1,39 +1,39 @@
 {
-  "version": "0.2.0",
-  "date": "2026-12-20",
+  "version": "0.2.1",
+  "date": "2026-12-23",
   "required": false,
   "min_version": "0.1.0",
   "notes": {
     "vi": [
-      "Trang chủ gợi ý theo những gì bạn thật sự xem: chủ đề lấy từ các video bạn xem, gợi ý riêng của nguồn khi bạn đã liên kết tài khoản (YouTube), và học dần từ những video bạn mở. Mỗi trang đa dạng hơn, ít video trùng hay cùng một kênh.",
-      "Người mới chưa có lịch sử cũng có gợi ý, theo ngôn ngữ và quốc gia của bạn.",
-      "Không quan tâm: ẩn một video hay cả một kênh khỏi gợi ý ngay từ thẻ. Xem và bỏ ẩn trong Cài đặt.",
-      "Video liên quan (Mix của YouTube), trang kênh, danh sách phát và phim bộ, tự phát tập tiếp theo.",
-      "Trình phát: chế độ chỉ nghe, phụ đề, chế độ cửa sổ, menu cài đặt và thông tin video.",
-      "Extension tự cập nhật, xin quyền rõ ràng hơn, và nhiều sửa lỗi bảo mật.",
-      "Giao diện và thông báo lỗi đầy đủ tiếng Việt và tiếng Anh.",
-      "Từ bản này, AnnnTube tự báo và cài các bản cập nhật đã được ký."
+      "Windows: đăng nhập vào nguồn ngay trong app, cửa sổ tự đóng khi xong, và đăng xuất được. App không thấy mật khẩu; phiên đăng nhập chỉ nằm trên máy bạn.",
+      "Trang chủ hiện video ngay, không phải chờ Shorts và danh sách phát. Khi đã đăng nhập, hàng danh sách phát lấy theo gợi ý của chính nguồn đó.",
+      "Gợi ý học từ việc bạn xem được bao nhiêu của video, ưu tiên nguồn bạn hay xem, và vẫn thử chủ đề mới.",
+      "Tải xuống xếp hàng, hiện tiến độ và kiểm tra ổ đĩa còn đủ chỗ trước khi tải.",
+      "Phát ổn định hơn: link hết hạn giữa chừng thì xem tiếp từ chỗ cũ, các nguồn mã hoá luồng như Niconico phát được, video Vimeo công khai không cần tài khoản.",
+      "Nén video an toàn hơn: không ghi đè file, giữ phụ đề và mọi track âm thanh, tiếp tục được sau khi app tắt đột ngột.",
+      "Extension có phần cài đặt và nhật ký riêng; danh sách extension phải có chữ ký mới được tin.",
+      "Dùng được app bằng bàn phím và trình đọc màn hình; bản macOS và Linux đã kèm FFmpeg."
     ],
     "en": [
-      "Home recommends from what you really watch: topics from the videos you watch, a source's own recommendations once your account is linked (YouTube), and it learns from the videos you open. Each page is more varied, with fewer repeats or videos of one channel.",
-      "New users with no history get recommendations too, in their language and country.",
-      "Not interested: hide a video or a whole channel from recommendations right from its card. See and undo it in Settings.",
-      "Related videos (YouTube's Mix), channel pages, playlists and series, with the next episode played for you.",
-      "Player: audio-only mode, subtitles, window mode, a settings menu and video details.",
-      "Extensions update themselves, ask for access more clearly, and many security fixes.",
-      "The interface and error messages are fully in English and Vietnamese.",
-      "From this version on, AnnnTube offers and installs signed updates by itself."
+      "Windows: sign in to a source right in the app, in a window that closes once you are done, and sign out again. The app never sees your password; the session stays on your computer.",
+      "Home shows videos at once, without waiting for Shorts and playlists. Once you are signed in, the row of playlists follows what the source itself recommends to you.",
+      "Recommendations learn from how much of a video you watch, favor the sources you watch most, and keep trying new topics.",
+      "Downloads wait in a queue, show their progress, and check first that the disk has room.",
+      "Steadier playback: a video whose link expires goes on from the same place, sources with encrypted streams such as Niconico play, and public Vimeo videos need no account.",
+      "Safer compression: it never overwrites a file, keeps subtitles and every audio track, and resumes after a crash.",
+      "Extensions have their own settings and log; the list of extensions is trusted only when signed.",
+      "The app works from the keyboard and with screen readers; the macOS and Linux packages now include FFmpeg."
     ]
   },
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.2.0/AnnnTube_0.2.0_x64-setup.exe",
-      "sha256": "cd7096d9c945de8a13b6e8dfdf1e6a2f0e47cb8d3a92515171216c1384f5cfb4",
-      "size": 63889837
+      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.2.1/AnnnTube_0.2.1_x64-setup.exe",
+      "sha256": "924066fb548af0d4e91e4408917eebe4d7507b5227e062e04d78f58d44e927f1",
+      "size": 64044096
     }
   },
   "signed": {
-    "payload": "{\"version\":\"0.2.0\",\"date\":\"2026-12-20\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Trang chủ gợi ý theo những gì bạn thật sự xem: chủ đề lấy từ các video bạn xem, gợi ý riêng của nguồn khi bạn đã liên kết tài khoản (YouTube), và học dần từ những video bạn mở. Mỗi trang đa dạng hơn, ít video trùng hay cùng một kênh.\",\"Người mới chưa có lịch sử cũng có gợi ý, theo ngôn ngữ và quốc gia của bạn.\",\"Không quan tâm: ẩn một video hay cả một kênh khỏi gợi ý ngay từ thẻ. Xem và bỏ ẩn trong Cài đặt.\",\"Video liên quan (Mix của YouTube), trang kênh, danh sách phát và phim bộ, tự phát tập tiếp theo.\",\"Trình phát: chế độ chỉ nghe, phụ đề, chế độ cửa sổ, menu cài đặt và thông tin video.\",\"Extension tự cập nhật, xin quyền rõ ràng hơn, và nhiều sửa lỗi bảo mật.\",\"Giao diện và thông báo lỗi đầy đủ tiếng Việt và tiếng Anh.\",\"Từ bản này, AnnnTube tự báo và cài các bản cập nhật đã được ký.\"],\"en\":[\"Home recommends from what you really watch: topics from the videos you watch, a source's own recommendations once your account is linked (YouTube), and it learns from the videos you open. Each page is more varied, with fewer repeats or videos of one channel.\",\"New users with no history get recommendations too, in their language and country.\",\"Not interested: hide a video or a whole channel from recommendations right from its card. See and undo it in Settings.\",\"Related videos (YouTube's Mix), channel pages, playlists and series, with the next episode played for you.\",\"Player: audio-only mode, subtitles, window mode, a settings menu and video details.\",\"Extensions update themselves, ask for access more clearly, and many security fixes.\",\"The interface and error messages are fully in English and Vietnamese.\",\"From this version on, AnnnTube offers and installs signed updates by itself.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.2.0/AnnnTube_0.2.0_x64-setup.exe\",\"sha256\":\"cd7096d9c945de8a13b6e8dfdf1e6a2f0e47cb8d3a92515171216c1384f5cfb4\",\"size\":63889837}}}",
-    "signature": "ee0a49f1d4da44d5c5fc02444d462c7dcf7cd4d209f0506379a9a620721ffd4f3734b22ed64fbefe575d5c286c3605ba45af408007ec568e756dfd119e656f06"
+    "payload": "{\"version\":\"0.2.1\",\"date\":\"2026-12-23\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Windows: đăng nhập vào nguồn ngay trong app, cửa sổ tự đóng khi xong, và đăng xuất được. App không thấy mật khẩu; phiên đăng nhập chỉ nằm trên máy bạn.\",\"Trang chủ hiện video ngay, không phải chờ Shorts và danh sách phát. Khi đã đăng nhập, hàng danh sách phát lấy theo gợi ý của chính nguồn đó.\",\"Gợi ý học từ việc bạn xem được bao nhiêu của video, ưu tiên nguồn bạn hay xem, và vẫn thử chủ đề mới.\",\"Tải xuống xếp hàng, hiện tiến độ và kiểm tra ổ đĩa còn đủ chỗ trước khi tải.\",\"Phát ổn định hơn: link hết hạn giữa chừng thì xem tiếp từ chỗ cũ, các nguồn mã hoá luồng như Niconico phát được, video Vimeo công khai không cần tài khoản.\",\"Nén video an toàn hơn: không ghi đè file, giữ phụ đề và mọi track âm thanh, tiếp tục được sau khi app tắt đột ngột.\",\"Extension có phần cài đặt và nhật ký riêng; danh sách extension phải có chữ ký mới được tin.\",\"Dùng được app bằng bàn phím và trình đọc màn hình; bản macOS và Linux đã kèm FFmpeg.\"],\"en\":[\"Windows: sign in to a source right in the app, in a window that closes once you are done, and sign out again. The app never sees your password; the session stays on your computer.\",\"Home shows videos at once, without waiting for Shorts and playlists. Once you are signed in, the row of playlists follows what the source itself recommends to you.\",\"Recommendations learn from how much of a video you watch, favor the sources you watch most, and keep trying new topics.\",\"Downloads wait in a queue, show their progress, and check first that the disk has room.\",\"Steadier playback: a video whose link expires goes on from the same place, sources with encrypted streams such as Niconico play, and public Vimeo videos need no account.\",\"Safer compression: it never overwrites a file, keeps subtitles and every audio track, and resumes after a crash.\",\"Extensions have their own settings and log; the list of extensions is trusted only when signed.\",\"The app works from the keyboard and with screen readers; the macOS and Linux packages now include FFmpeg.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.2.1/AnnnTube_0.2.1_x64-setup.exe\",\"sha256\":\"924066fb548af0d4e91e4408917eebe4d7507b5227e062e04d78f58d44e927f1\",\"size\":64044096}}}",
+    "signature": "14333b3592514fd92fb30dc78a48b92c7866b56cf06497993b44b585c9e471c7a24292ce9e5f9258062b40fb36038fe021bd7204f2f2168cde43709e9410d20c"
   }
 }
