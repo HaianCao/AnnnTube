@@ -51,7 +51,7 @@ nav a:not(.logo):hover,nav button:hover{opacity:1}
 
 /* first screen: the same frame with the enhancement off and on */
 .hero{position:relative;height:max(700px,min(100svh,62vw));overflow:clip;--at:50%;isolation:isolate}
-.shot{position:absolute;inset:0;overflow:hidden}
+.shot{position:absolute;inset:0 0 2px;overflow:hidden}
 .shot img{position:absolute;inset:0;width:100%;height:112%;object-fit:cover;object-position:50% 100%}
 .shot.on{clip-path:inset(0 0 0 var(--at))}
 .hero::before{content:"";position:absolute;inset:0;z-index:1;background:radial-gradient(62% 46% at 50% 32%,#120c36a6,#120c3600),linear-gradient(#0d0a24f2,#160f4080 38%,#0a081700 62%,#0a081700 86%,var(--night))}
@@ -235,7 +235,7 @@ footer::before{animation:sink linear both;animation-timeline:view();animation-ra
 }
 @media(max-width:640px){
 .hero{height:max(760px,100svh)}
-.shot{inset:auto 0 0;height:64%}
+.shot{inset:auto 0 2px;height:64%}
 .shot img{object-position:58% 100%}
 .hero::before{background:linear-gradient(#0f0c26 37%,#0f0c2600 66%,#0a081700 88%,var(--night))}
 .hero{background:#0f0c26}
