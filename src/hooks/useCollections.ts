@@ -138,7 +138,8 @@ export function useCollections(hasCollectionSearch: boolean) {
           thumbnail: c.thumbnail ?? prev.thumbnail,
           itemCount: c.item_count ?? prev.itemCount,
           items: [...base, ...fresh],
-          hasMore: fresh.length > 0 && c.items.length >= COLLECTION_PAGE - 1,
+          // A page repeating the last one is a source that has no pages.
+          hasMore: c.has_more && (fresh.length > 0 || c.items.length === 0),
           loading: false,
           nextOffset: offset + COLLECTION_PAGE,
         };

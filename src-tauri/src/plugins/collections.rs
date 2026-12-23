@@ -49,6 +49,18 @@ pub fn plugin_link_kind(app: AppHandle, db: State<'_, DbState>, url: String) -> 
     link_kind(&info, &url).map(|k| k.as_str().to_string())
 }
 
+/// The furthest a list is read.
+const MAX_OFFSET: u32 = 5000;
+
+/// Whether a list goes on after the page of `limit` entries at `offset`: that
+/// page was full, before any entry was left out of it, or the source counts
+/// more. One entry short is still full, as a source may leave out one itself.
+fn more_after(listed: usize, item_count: Option<u32>, limit: u32, offset: u32) -> bool {
+    let next = offset + limit;
+    next <= MAX_OFFSET
+        && (listed + 1 >= limit.max(2) as usize || item_count.is_some_and(|n| n > next))
+}
+
 /// One page of a channel's or playlist's videos. `kind` is "channel" when the
 /// link came from a video's channel; otherwise it is read from the link.
 #[tauri::command]
@@ -75,10 +87,11 @@ pub async fn plugin_collection(
     }
     let cookies = get_plugin_cookies(&db, &info);
     let limit = limit.unwrap_or(24).clamp(1, 60);
-    let offset = offset.unwrap_or(0).min(5000);
+    let offset = offset.unwrap_or(0).min(MAX_OFFSET);
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = PluginContext::new(&app, ytdlp_path(&app), cookies);
         let mut c = adapter.collection(&ctx, &url, kind, limit, offset)?;
+        c.has_more = more_after(c.listed, c.item_count, limit, offset);
         c.items = without_page(&url, std::mem::take(&mut c.items));
         c.items.truncate(limit as usize);
         mark_collections(&info, &mut c.items);
@@ -230,4 +243,20 @@ async fn collections_found(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_goes_on_after_a_page_with_entries_left_out() {
+        assert!(more_after(24, None, 24, 0));
+        assert!(more_after(23, None, 24, 0));
+        assert!(!more_after(10, None, 24, 48), "the last page");
+        assert!(more_after(20, Some(200), 24, 0), "the source counts more");
+        assert!(!more_after(20, Some(200), 24, 192));
+        assert!(!more_after(0, None, 1, 0));
+        assert!(!more_after(24, None, 24, MAX_OFFSET), "read no further");
+    }
 }

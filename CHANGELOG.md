@@ -13,6 +13,7 @@ What users notice in each version. Versions follow
 - Adding a video whose title could not be saved no longer copies the file a second time.
 - Topics to explore on Home all get their turn; half of them hardly came up.
 - The next video stays the same while something else is searched.
+- A playlist with videos that are no longer available loads to its end.
 - Updating a language or theme no longer switches to it.
 - A source that reaches more sites than before waits for you to update it.
 

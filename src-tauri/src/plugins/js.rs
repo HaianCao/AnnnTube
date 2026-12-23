@@ -1219,6 +1219,9 @@ impl JsSourcePlugin {
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty())
         };
+        let len = |items: Option<&serde_json::Value>| {
+            items.and_then(|i| i.as_array()).map_or(0, Vec::len)
+        };
         match out {
             serde_json::Value::Object(mut o) => Ok(super::RemoteCollection {
                 title: text(&o, "title").unwrap_or_default(),
@@ -1228,10 +1231,12 @@ impl JsSourcePlugin {
                     .get("itemCount")
                     .and_then(|n| n.as_u64())
                     .and_then(|n| u32::try_from(n).ok()),
+                listed: len(o.get("items")),
                 items: self.to_items(o.remove("items").unwrap_or_default(), limit)?,
                 ..Default::default()
             }),
             other => Ok(super::RemoteCollection {
+                listed: len(Some(&other)),
                 items: self.to_items(other, limit)?,
                 ..Default::default()
             }),
@@ -2138,9 +2143,10 @@ mod tests {
         let ch = plugin.to_collection(call("channel"), 10).unwrap();
         assert_eq!(ch.title, "My channel");
         assert_eq!(ch.items.len(), 1, "links of other sites are dropped");
+        assert_eq!(ch.listed, 2, "but count as entries of the page");
         assert_eq!(ch.items[0].webpage_url, "https://example.com/v/20");
         let pl = plugin.to_collection(call("playlist"), 10).unwrap();
-        assert_eq!(pl.title, "");
+        assert_eq!((pl.title.as_str(), pl.listed), ("", 2));
         assert_eq!(pl.items[0].title, "playlist");
         assert!(!caps.collection_search);
 

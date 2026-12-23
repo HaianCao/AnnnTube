@@ -335,4 +335,6 @@ export interface RemoteCollection {
   item_count?: number;
   /** Videos, or collections themselves (a series' seasons). */
   items: RemoteVideoItem[];
+  /** Another page follows, however many entries this one shows. */
+  has_more: boolean;
 }

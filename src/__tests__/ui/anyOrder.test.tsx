@@ -50,7 +50,7 @@ function start(roll: (n: number) => number) {
     plugin_search_collections: () => soon([item("list", "collection")]),
     plugin_link_kind: ({ url: u }) => soon(u === url("list") ? "playlist" : null),
     plugin_collection: ({ offset }) =>
-      soon({ kind: "playlist", title: "List", plugin_name: "Tube", items: offset === 0 ? list : [item("e24"), item("e25")] }),
+      soon({ kind: "playlist", title: "List", plugin_name: "Tube", items: offset === 0 ? list : [item("e24"), item("e25")], has_more: offset === 0 }),
     plugin_related: () => soon([item("n1"), item("n2")]),
     plugin_resolve: ({ url: u }) => {
       const id = String(u).split("/").pop()!;

@@ -89,7 +89,7 @@ pub fn ytdlp_search(
         offset,
         short_only,
     )
-    .map(|(items, _)| items)
+    .map(|l| l.items)
 }
 
 /// Whether a source's `locale_extractor_args` value made a listing fail
@@ -107,6 +107,15 @@ fn refused_locale_args(plugin_id: &str, args: &str, remember: bool) -> bool {
     known
 }
 
+/// What yt-dlp listed.
+pub struct Listing {
+    pub items: Vec<RemoteVideoItem>,
+    /// The page's name (a playlist's or channel's title), when it has one.
+    pub title: Option<String>,
+    /// How many entries it had, those left out of `items` too.
+    pub listed: usize,
+}
+
 /// Same as `ytdlp_list_all` for one page.
 #[allow(clippy::too_many_arguments)]
 pub fn ytdlp_list(
@@ -119,7 +128,7 @@ pub fn ytdlp_list(
     limit: u32,
     offset: u32,
     short_only: bool,
-) -> Result<(Vec<RemoteVideoItem>, Option<String>), String> {
+) -> Result<Listing, String> {
     ytdlp_list_all(
         ctx,
         plugin_id,
@@ -134,8 +143,8 @@ pub fn ytdlp_list(
 }
 
 /// Lists pages one after another in a single yt-dlp, `limit` from each:
-/// starting it takes seconds on some computers, each page about one. Also gives
-/// the first page's name (a playlist's or channel's title) when it has one.
+/// starting it takes seconds on some computers, each page about one. The name
+/// it gives is the first page's.
 #[allow(clippy::too_many_arguments)]
 pub fn ytdlp_list_all(
     ctx: &PluginContext<'_>,
@@ -147,7 +156,7 @@ pub fn ytdlp_list_all(
     limit: u32,
     offset: u32,
     short_only: bool,
-) -> Result<(Vec<RemoteVideoItem>, Option<String>), String> {
+) -> Result<Listing, String> {
     let start = offset.saturating_add(1);
     let end = offset.saturating_add(limit);
     let run = |locale_args: Option<&str>| {
@@ -208,10 +217,12 @@ pub fn ytdlp_list_all(
 
     let mut results = Vec::new();
     let mut page_title: Option<String> = None;
+    let mut listed = 0;
     for (idx, line) in String::from_utf8_lossy(&out.stdout).lines().enumerate() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
+        listed += 1;
         if page_title.is_none() {
             page_title = v["playlist_title"]
                 .as_str()
@@ -319,7 +330,11 @@ pub fn ytdlp_list_all(
             details: details::from_ytdlp(&v, details::SNIPPET_CHARS),
         });
     }
-    Ok((results, page_title))
+    Ok(Listing {
+        items: results,
+        title: page_title,
+        listed,
+    })
 }
 
 pub struct LocalPlugin;

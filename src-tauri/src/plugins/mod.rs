@@ -152,6 +152,11 @@ pub struct RemoteCollection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_count: Option<u32>,
     pub items: Vec<RemoteVideoItem>,
+    /// How many entries this page of the list has, those left out of `items` too.
+    #[serde(skip)]
+    pub listed: usize,
+    /// Whether another page follows; the app works it out from the rest.
+    pub has_more: bool,
 }
 
 /// What kind of media the app is asking a source for. The source decides what

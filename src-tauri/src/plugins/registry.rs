@@ -632,7 +632,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
                     let mut found = found
                         .ok()
                         .and_then(Result::ok)
-                        .map(|(items, _)| items)
+                        .map(|l| l.items)
                         .unwrap_or_default();
                     if found.is_empty() {
                         return searched;
@@ -722,7 +722,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             _ => url.to_string(),
         };
         let short_only = super::only_shorts(&self.manifest.media_types);
-        let (mut items, title) = super::providers::ytdlp_list(
+        let page = super::providers::ytdlp_list(
             ctx,
             &self.manifest.id,
             &self.manifest.name,
@@ -733,7 +733,8 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             offset,
             short_only,
         )?;
-        let mut title = title.unwrap_or_default();
+        let mut items = page.items;
+        let mut title = page.title.unwrap_or_default();
         if kind == super::CollectionKind::Channel {
             // yt-dlp names the page "<channel> - <tab>"; the tab is the suffix's.
             if let Some(tab) = opts
@@ -754,6 +755,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         Ok(super::RemoteCollection {
             title,
             items,
+            listed: page.listed,
             ..Default::default()
         })
     }
@@ -769,7 +771,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         let opts = self.manifest.ytdlp.clone().unwrap_or_default();
         let page = opts.related_url_rule.as_ref().and_then(|r| r.apply(url));
         if let Some(page) = page {
-            let (items, _) = super::providers::ytdlp_list(
+            let items = super::providers::ytdlp_list(
                 ctx,
                 &self.manifest.id,
                 &self.manifest.name,
@@ -780,6 +782,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
                 0,
                 false,
             )
+            .map(|l| l.items)
             .unwrap_or_default();
             let mut items = super::without_page(url, items);
             items.truncate(limit as usize);
@@ -807,7 +810,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         }
         let offset: u32 = cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
         let short_only = super::only_shorts(&self.manifest.media_types);
-        let (items, _) = super::providers::ytdlp_list(
+        let items = super::providers::ytdlp_list(
             ctx,
             &self.manifest.id,
             &self.manifest.name,
@@ -817,7 +820,8 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             limit,
             offset,
             short_only,
-        )?;
+        )
+        .map(|l| l.items)?;
         let cursor = (!items.is_empty()).then(|| offset.saturating_add(limit).to_string());
         Ok(super::FeedPage { items, cursor })
     }
@@ -855,7 +859,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
                 offset,
                 false,
             ) {
-                Ok((items, _)) => out.extend(items.into_iter().map(|mut it| {
+                Ok(l) => out.extend(l.items.into_iter().map(|mut it| {
                     it.media_kind = "collection".into();
                     it.collection_kind = Some(page.kind.clone());
                     it.duration = 0.0;
