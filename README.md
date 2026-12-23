@@ -2,8 +2,8 @@
 
 # AnnnTube
 
-**Trình quản lý & phát video cục bộ chạy hoàn toàn trên máy (Local-first, không cần server)**  
-*Tăng nét GPU thời gian thực · Nén AV1 đa phần cứng · Giao diện OTT hiện đại*
+**Chỗ xem video của riêng bạn trên máy tính: nguồn trực tuyến và phim trong máy ở cùng một chỗ**  
+*Thêm nguồn bằng extension · Xem tiếp chỗ dở · Shorts · Cửa sổ nhỏ luôn nổi · Hình tự nét · Dữ liệu nằm trên máy bạn*
 
 ![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-2021-CE422B?style=flat-square&logo=rust&logoColor=white)
@@ -14,13 +14,13 @@
 
 </div>
 
-> **English**: AnnnTube is a desktop video library and player (Windows, macOS, Linux). It plays local videos with real-time GPU sharpening, compresses them to AV1, and adds online sources, themes and languages through [extensions](https://github.com/HaianCao/annntube-extensions). The interface is in Vietnamese and English. See [CONTRIBUTING](CONTRIBUTING.md) to build it.
+> **English**: AnnnTube is a desktop video player (Windows, macOS, Linux) for online sources and your own files in one place. [Extensions](https://github.com/HaianCao/annntube-extensions) add sources, themes and languages. It resumes where you stopped, plays Shorts, shrinks to a small window above other apps, sharpens the picture to suit your computer and compresses files to AV1. Your history and library stay on your computer. The interface is in Vietnamese and English. See [CONTRIBUTING](CONTRIBUTING.md) to build it.
 
 ---
 
 ## Giới thiệu
 
-**AnnnTube** là ứng dụng desktop mã nguồn mở giúp tổ chức, phát và tối ưu dung lượng thư viện video/anime cá nhân ngay trên máy tính. Ứng dụng tự động thích ứng với nhiều cấu hình phần cứng khác nhau (NVIDIA, AMD, Intel hoặc CPU thuần) mà không cần cấu hình thủ công hay máy chủ bên ngoài.
+**AnnnTube** là ứng dụng desktop mã nguồn mở để xem video từ nhiều nguồn trực tuyến và video của bạn trong cùng một thư viện, có gợi ý, lịch sử và xem tiếp. Lần đầu mở, ứng dụng hướng dẫn từng bước: thêm nguồn, xem video, lướt Shorts, tải về. Ứng dụng tự động thích ứng với nhiều cấu hình phần cứng khác nhau (NVIDIA, AMD, Intel hoặc CPU thuần) mà không cần cấu hình thủ công hay máy chủ bên ngoài.
 
 ---
 
@@ -35,12 +35,15 @@
   - Bản thân ứng dụng không gắn với trang nào: mỗi nguồn trực tuyến là một extension khai báo (qua `yt-dlp`) hoặc viết bằng JavaScript chạy trong sandbox, chỉ truy cập được các tên miền đã khai báo.
   - Kho mặc định được ký số; ứng dụng từ chối danh sách bị sửa đổi.
   - Tải từng video qua hàng đợi, có tiến trình và kiểm tra dung lượng ổ trước khi tải.
+- **Trình phát tối ưu trải nghiệm xem**
+  - Quay lại, tìm kiếm hay chuyển trang thì video **chạy tiếp ở góc**, bấm vào để mở lại hoặc tắt đi.
+  - **Cửa sổ nhỏ** luôn nổi trên các ứng dụng khác, cho cả video lẫn Shorts, kéo và đổi cỡ như cửa sổ thường.
+  - Thanh điều khiển tự ẩn khi không thao tác, hiện ảnh xem trước (preview) khi rê chuột trên thanh tiến trình.
+  - Tự động ghi nhớ chỗ đang xem của từng video, cùng âm lượng và chế độ nét.
 - **Tăng nét hình ảnh theo thời gian thực (`✨ Nét` — không tốn thêm ổ cứng)**
+  - **Tự động** (mặc định): bắt đầu ở mức cao nhất, tự hạ dần nếu máy không theo kịp và nhớ mức hợp với từng cỡ video. Video trên 1440p giữ nguyên bản. Áp dụng cho cả Shorts.
   - **Nhẹ / Mạnh**: Xử lý trực tiếp trên GPU qua WebGL2 (khử nhiễu, làm nét thích ứng, khử răng cưa và cân chỉnh màu sắc).
   - **Siêu nét**: Upscale bằng mạng nơ-ron Anime4K trên WebGPU; tự động chuyển về WebGL2 hoặc CSS filter nếu GPU/driver không hỗ trợ WebGPU.
-- **Trình phát tối ưu trải nghiệm xem**
-  - Thanh điều khiển tự ẩn khi không thao tác, hiện ảnh xem trước (preview) khi rê chuột trên thanh tiến trình.
-  - Tự động ghi nhớ tiến độ xem, âm lượng và chế độ nét cho từng video.
 - **Nén lưu trữ AV1 đa phần cứng**
   - Tự động phát hiện bộ mã hóa tối ưu trên máy: **NVIDIA NVENC** (`av1_nvenc`), **AMD AMF** (`av1_amf`), **Intel QSV** (`av1_qsv`), **Direct3D 12** (`av1_d3d12va`) hoặc dự phòng bằng **CPU** (`libsvtav1` / `libaom-av1`).
   - Chia đoạn xử lý hỗ trợ **Tạm dừng / Tiếp tục** và tự khôi phục khi tắt ứng dụng giữa chừng; tệp gốc được đưa vào Thùng rác để có thể khôi phục khi cần.
@@ -85,7 +88,8 @@ Bộ cài chưa có chứng chỉ ký mã của Windows / Apple, nên hệ đi�
 | `↑` / `↓` | Tăng / Giảm âm lượng `5%` |
 | `M` | Tắt / Bật tiếng |
 | `F` | Toàn màn hình |
-| `Esc` | Đóng bảng cài đặt / Thoát chế độ đầy cửa sổ |
+| `I` | Cửa sổ nhỏ luôn nổi trên cùng (bật / tắt) |
+| `Esc` | Đóng bảng cài đặt / Thoát cửa sổ nhỏ hoặc chế độ đầy cửa sổ |
 | Nhấp đúp trái / phải / giữa | Lùi `10s` / Tiến `10s` / Toàn màn hình |
 
 Trong **Shorts**: `↓` / `J` sang video sau, `↑` / `K` về video trước, `Space` phát / tạm dừng, `Esc` đóng.
