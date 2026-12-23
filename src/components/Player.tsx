@@ -14,13 +14,13 @@ import {
   subtitleUrl,
   thumbUrl,
 } from "../api";
-import { ENHANCE_KEY, MUTED_KEY, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
+import { ENHANCE_MODES, type EnhanceMode } from "../enhance";
+import { useEnhance } from "../hooks/useEnhance";
+import { MUTED_KEY, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
 import type { MediaDetails, RemoteSubtitle } from "../types";
 import { fmtCount, fmtDate, fmtUploadDate, qualityLabel } from "../mediaFormat";
 import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
 import { VerifiedMark } from "./MediaBadges";
-import { WebGLCasRenderer, type CasParams } from "../webglCas";
-import type { WebGPUAnime4KRenderer } from "../webgpuAnime4k";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -75,38 +75,10 @@ interface Props {
   onClose: () => void;
 }
 
-// Realtime enhancement modes:
-//   off     = the picture as it is
-//   sharp   = WebGL2 Mitchell-Netravali + denoise + CAS + FXAA (light)
-//   vivid   = the same, stronger, with vibrance
-//   anime4k = Anime4K on WebGPU (mode A: restore and upscale networks)
-// Without WebGPU, anime4k falls back to WebGL2, and that to a CSS filter.
-type EnhanceMode = "off" | "sharp" | "vivid" | "anime4k";
-
-const ENHANCE_FILTERS: Record<EnhanceMode, string> = {
-  off: "none",
-  sharp: "contrast(1.12) saturate(1.08)",
-  vivid: "contrast(1.18) saturate(1.28) brightness(1.02)",
-  anime4k: "contrast(1.18) saturate(1.28) brightness(1.02)",
-};
-
-const ENHANCE_CAS: Record<"sharp" | "vivid", CasParams> = {
-  sharp: { denoise: 0.35, deblur: 0.3, sharp: 0.45, contrast: 1.06, vibrance: 1.12, brightness: 1.0, aa: 0.75 },
-  vivid: { denoise: 0.5, deblur: 0.55, sharp: 0.72, contrast: 1.12, vibrance: 1.32, brightness: 1.02, aa: 0.9 },
-};
-
 type OsdIcon = "play" | "pause" | "rewind" | "forward" | "vol" | "mute" | "rate";
 interface OsdState {
   icon: OsdIcon;
   text: string;
-}
-
-function loadEnhance(): EnhanceMode {
-  try {
-    const v = localStorage.getItem(ENHANCE_KEY);
-    if (v === "sharp" || v === "vivid" || v === "anime4k" || v === "off") return v;
-  } catch { /* ignore */ }
-  return "off";
 }
 
 /** A time for the controls, where the start reads "0:00". */
@@ -152,11 +124,11 @@ export default function Player({
   const descRef = useRef<HTMLDivElement>(null);
   // Whether the description has more lines than are shown folded.
   const [descClipped, setDescClipped] = useState(false);
+  const [windowMode, setWindowMode] = useState(false);
   useLayoutEffect(() => {
     const el = descRef.current;
     if (el && !descExpanded) setDescClipped(el.scrollHeight > el.clientHeight + 1);
   }, [description, descExpanded]);
-  const [windowMode, setWindowMode] = useState(false);
   const [topBarVisible, setTopBarVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"main" | "speed" | "enhance" | "cc">("main");
@@ -170,6 +142,7 @@ export default function Player({
     setSettingsTab("main");
   }, [storageKey]);
   const enhanceLabels: Record<EnhanceMode, string> = {
+    auto: t("player.enhanceAuto"),
     off: t("player.enhanceOff"),
     sharp: t("player.enhanceSharp"),
     vivid: t("player.enhanceVivid"),
@@ -190,9 +163,6 @@ export default function Player({
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const previewSeekTimer = useRef<number | null>(null);
   const lastPreviewSec = useRef<number>(-1);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const webgpuCanvasRef = useRef<HTMLCanvasElement>(null);
-  const rendererRef = useRef<WebGLCasRenderer | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const seekPreviewRef = useRef<HTMLDivElement>(null);
@@ -216,15 +186,11 @@ export default function Player({
   const [cur, setCur] = useState(0);
   const [dur, setDur] = useState(0);
   const [showResume, setShowResume] = useState<number>(0);
-  const [enhance, setEnhance] = useState<EnhanceMode>(loadEnhance);
-  const [canvasReady, setCanvasReady] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(false);
   const [hoverSeek, setHoverSeek] = useState<{ time: number; x: number; width: number } | null>(null);
   const [previewActive, setPreviewActive] = useState(false);
   const [hasPreviewFrame, setHasPreviewFrame] = useState(false);
   const [osd, setOsd] = useState<OsdState | null>(null);
-  const [webglFailed, setWebglFailed] = useState(false);
-  const [webgpuFailed, setWebgpuFailed] = useState(false);
   const [localSubs, setLocalSubs] = useState<RemoteSubtitle[]>([]);
   const localSubsRef = useRef<RemoteSubtitle[]>([]);
   localSubsRef.current = localSubs;
@@ -237,6 +203,12 @@ export default function Player({
   const [coverUrl, setCoverUrl] = useState("");
 
   const effectiveAudioOnly = isAudioOnly || audioOnlyMode;
+  const enhancer = useEnhance(videoRef, src, !effectiveAudioOnly);
+  /** The mode by name, and for "auto" the level it uses now. */
+  const enhanceName =
+    enhancer.mode === "auto"
+      ? t("player.enhanceAutoNow", { level: enhanceLabels[enhancer.level] })
+      : enhanceLabels[enhancer.mode];
   const audioIsMaster = audioOnlyMode && !!audioSrc;
   const getActiveMedia = useCallback(
     (): HTMLMediaElement | null => (audioIsMaster ? audioRef.current : videoRef.current),
@@ -519,230 +491,11 @@ export default function Player({
     }
   }, [windowMode, pingTopBar]);
 
-  const setEnhanceMode = useCallback((next: EnhanceMode) => {
-    setEnhance(next);
-    // Chosen again: the graphics device may be back.
-    setWebglFailed(false);
-    setWebgpuFailed(false);
-    setPref(ENHANCE_KEY, next);
-  }, []);
-
   useEffect(() => {
     if (showResume <= 3) return;
     const timer = window.setTimeout(() => setShowResume(0), 6000);
     return () => window.clearTimeout(timer);
   }, [showResume]);
-
-  const useAnime4K = enhance === "anime4k" && !webgpuFailed;
-  const activeWebGLMode: "sharp" | "vivid" | null =
-    enhance === "sharp" || enhance === "vivid"
-      ? enhance
-      : enhance === "anime4k" && webgpuFailed
-        ? "vivid"
-        : null;
-
-  // WebGL2 CAS render loop synced to video frames
-  useEffect(() => {
-    if (!activeWebGLMode || webglFailed || effectiveAudioOnly) {
-      rendererRef.current?.destroy();
-      rendererRef.current = null;
-      return;
-    }
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    if (!video || !canvas) return;
-    setCanvasReady(false);
-
-    try {
-      rendererRef.current ??= new WebGLCasRenderer(canvas);
-    } catch {
-      setWebglFailed(true);
-      return;
-    }
-    const renderer = rendererRef.current;
-
-    const params: CasParams = ENHANCE_CAS[activeWebGLMode];
-    let alive = true;
-    let rafId = 0;
-    let rvfcId = 0;
-
-    const draw = () => {
-      if (!alive) return;
-      try {
-        if (renderer.render(video, params)) setCanvasReady(true);
-      } catch {
-        setWebglFailed(true);
-      }
-    };
-
-    // Render immediately for paused/static frames and on seeked
-    draw();
-    video.addEventListener("seeked", draw);
-    video.addEventListener("loadeddata", draw);
-
-    const hasRvfc = "requestVideoFrameCallback" in video;
-    const onVfc = () => {
-      if (!alive) return;
-      draw();
-      if (hasRvfc) {
-        rvfcId = (video as HTMLVideoElement & {
-          requestVideoFrameCallback: (cb: () => void) => number;
-        }).requestVideoFrameCallback(onVfc);
-      }
-    };
-    const onRaf = () => {
-      if (!alive) return;
-      if (!video.paused) draw();
-      rafId = requestAnimationFrame(onRaf);
-    };
-
-    if (hasRvfc) {
-      rvfcId = (video as HTMLVideoElement & {
-        requestVideoFrameCallback: (cb: () => void) => number;
-      }).requestVideoFrameCallback(onVfc);
-    } else {
-      rafId = requestAnimationFrame(onRaf);
-    }
-
-    return () => {
-      alive = false;
-      video.removeEventListener("seeked", draw);
-      video.removeEventListener("loadeddata", draw);
-      if (hasRvfc && rvfcId) {
-        (video as HTMLVideoElement & {
-          cancelVideoFrameCallback?: (id: number) => void;
-        }).cancelVideoFrameCallback?.(rvfcId);
-      }
-      if (rafId) cancelAnimationFrame(rafId);
-    };
-  }, [activeWebGLMode, webglFailed, effectiveAudioOnly, src]);
-
-  // Anime4K WebGPU pipeline (self-managed loop, safe against seek/StrictMode)
-  useEffect(() => {
-    if (!useAnime4K || effectiveAudioOnly) return;
-    setCanvasReady(false);
-    const video = videoRef.current;
-    const canvas = webgpuCanvasRef.current;
-    if (!video || !canvas) return;
-    if (!("gpu" in navigator)) {
-      setWebgpuFailed(true);
-      return;
-    }
-
-    let alive = true;
-    let renderer: WebGPUAnime4KRenderer | null = null;
-    let starting = false;
-    let rvfcId = 0;
-    let rafId = 0;
-    let renderedFrames = 0;
-
-    const draw = () => {
-      if (!alive || !renderer) return;
-      if (renderer.renderFrame(video)) {
-        renderedFrames++;
-        // Wait 2 rendered frames so D3D12/WebGPU swapchain has a presented image
-        // before hiding the underlying <video> (prevents 1-frame black flash).
-        if (renderedFrames >= 2) {
-          setCanvasReady(true);
-        }
-      }
-    };
-
-    const hasRvfc = "requestVideoFrameCallback" in video;
-    const onVfc = () => {
-      if (!alive) return;
-      draw();
-      if (hasRvfc) {
-        rvfcId = (video as HTMLVideoElement & {
-          requestVideoFrameCallback: (cb: () => void) => number;
-        }).requestVideoFrameCallback(onVfc);
-      }
-    };
-    const onRaf = () => {
-      if (!alive) return;
-      if (!video.paused) draw();
-      rafId = requestAnimationFrame(onRaf);
-    };
-
-    const start = async () => {
-      if (!alive || renderer || starting || video.videoWidth === 0 || video.videoHeight === 0) return;
-      starting = true;
-      try {
-        const { WebGPUAnime4KRenderer } = await import("../webgpuAnime4k");
-        if (!alive) return;
-        const created = await WebGPUAnime4KRenderer.create(
-          video,
-          canvas,
-          () => alive,
-          () => {
-            // Too slow for this video, or the device went away: WebGL2 takes over.
-            if (alive) setWebgpuFailed(true);
-          },
-        );
-        if (!created) return;
-        if (!alive) {
-          created.destroy();
-          return;
-        }
-        renderer = created;
-        draw();
-        if (hasRvfc) {
-          rvfcId = (video as HTMLVideoElement & {
-            requestVideoFrameCallback: (cb: () => void) => number;
-          }).requestVideoFrameCallback(onVfc);
-        } else {
-          rafId = requestAnimationFrame(onRaf);
-        }
-      } catch {
-        if (alive) setWebgpuFailed(true);
-      } finally {
-        starting = false;
-      }
-      onResize();
-    };
-
-    const stop = () => {
-      if (hasRvfc && rvfcId) {
-        (video as HTMLVideoElement & {
-          cancelVideoFrameCallback?: (id: number) => void;
-        }).cancelVideoFrameCallback?.(rvfcId);
-      }
-      if (rafId) cancelAnimationFrame(rafId);
-      renderer?.destroy();
-      renderer = null;
-      renderedFrames = 0;
-    };
-
-    // The renderer is built for one picture size; a stream may change it.
-    const onResize = () => {
-      if (!alive || !renderer || renderer.fits(video)) return;
-      stop();
-      setCanvasReady(false);
-      void start();
-    };
-
-    const onReady = () => {
-      if (!renderer) void start();
-      else draw();
-    };
-
-    // Wait until video has buffered & settled hardware decode (canplay / readyState >= 3)
-    // before compiling WebGPU shaders so we don't overload the GPU driver at startup.
-    if (video.readyState >= 3 && video.videoWidth > 0) {
-      void start();
-    }
-    video.addEventListener("canplay", onReady);
-    video.addEventListener("seeked", draw);
-    video.addEventListener("resize", onResize);
-
-    return () => {
-      alive = false;
-      video.removeEventListener("canplay", onReady);
-      video.removeEventListener("seeked", draw);
-      video.removeEventListener("resize", onResize);
-      stop();
-    };
-  }, [useAnime4K, effectiveAudioOnly, src]);
 
   useEffect(() => {
     // A new track starts unheld, with a fresh reload budget.
@@ -759,8 +512,6 @@ export default function Player({
       if (osdTimer.current != null) window.clearTimeout(osdTimer.current);
       if (topBarTimer.current != null) window.clearTimeout(topBarTimer.current);
       if (previewSeekTimer.current != null) window.clearTimeout(previewSeekTimer.current);
-      rendererRef.current?.destroy();
-      rendererRef.current = null;
       for (const s of localSubsRef.current) {
         if (s.url.startsWith("blob:")) URL.revokeObjectURL(s.url);
       }
@@ -1208,13 +959,7 @@ export default function Player({
           ref={videoRef}
           src={audioIsMaster ? undefined : (src || undefined)}
           crossOrigin="anonymous"
-          style={{
-            filter:
-              enhance !== "off" && webglFailed && !useAnime4K
-                ? ENHANCE_FILTERS[enhance === "anime4k" ? "vivid" : enhance]
-                : "none",
-            opacity: enhance !== "off" && canvasReady && (!webglFailed || useAnime4K) ? 0 : 1,
-          }}
+          style={enhancer.videoStyle}
           onClick={togglePlay}
           onPlay={() => {
             setPlaying(true);
@@ -1283,20 +1028,7 @@ export default function Player({
             <div className="audio-cover-label">{title}</div>
           </div>
         )}
-        {activeWebGLMode && !webglFailed && (
-          <canvas
-            ref={canvasRef}
-            className="enhance-canvas"
-            style={{ opacity: canvasReady ? 1 : 0 }}
-          />
-        )}
-        {useAnime4K && (
-          <canvas
-            ref={webgpuCanvasRef}
-            className="enhance-canvas"
-            style={{ opacity: canvasReady ? 1 : 0 }}
-          />
-        )}
+        {enhancer.layer}
         {activeSub !== "off" && subCues.length > 0 && (() => {
           const activeLines: string[] = [];
           for (const c of subCues) {
@@ -1496,7 +1228,7 @@ export default function Player({
                           <SparklesIcon size={13} />
                           {t("player.enhance")}
                         </span>
-                        <span className="psm-val">{enhanceLabels[enhance]} ›</span>
+                        <span className="psm-val">{enhanceName} ›</span>
                       </button>
                       <button className="psm-row" onClick={() => setSettingsTab("speed")}>
                         <span>{t("player.speed")}</span>
@@ -1555,17 +1287,17 @@ export default function Player({
                       <button className="psm-head" onClick={() => setSettingsTab("main")}>
                         ‹ {t("player.enhance")}
                       </button>
-                      {(["off", "sharp", "vivid", "anime4k"] as EnhanceMode[]).map((m) => (
+                      {ENHANCE_MODES.map((m) => (
                         <button
                           key={m}
-                          className={`psm-row${enhance === m ? " active" : ""}`}
+                          className={`psm-row${enhancer.mode === m ? " active" : ""}`}
                           onClick={() => {
-                            setEnhanceMode(m);
+                            enhancer.setMode(m);
                             setSettingsOpen(false);
                           }}
                         >
-                          <span>{enhanceLabels[m]}</span>
-                          {enhance === m && <CheckIcon size={14} />}
+                          <span>{m === "auto" && enhancer.mode === m ? enhanceName : enhanceLabels[m]}</span>
+                          {enhancer.mode === m && <CheckIcon size={14} />}
                         </button>
                       ))}
                     </>
@@ -1596,7 +1328,7 @@ export default function Player({
                 </div>
               )}
               <button
-                className={`ctl-btn${settingsOpen || enhance !== "off" || activeSub !== "off" || rate !== 1 || audioOnlyMode ? " has-active" : ""}`}
+                className={`ctl-btn${settingsOpen || (enhancer.mode !== "auto" && enhancer.mode !== "off") || activeSub !== "off" || rate !== 1 || audioOnlyMode ? " has-active" : ""}`}
                 onClick={() => {
                   setSettingsTab("main");
                   setSettingsOpen((o) => !o);

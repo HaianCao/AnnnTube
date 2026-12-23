@@ -192,6 +192,8 @@ const VI = {
   "player.nextEp": "Tập tiếp",
   "player.ccOff": "CC: Tắt",
   "player.ccPick": "+ Chọn .srt / .vtt...",
+  "player.enhanceAuto": "Tự động",
+  "player.enhanceAutoNow": "Tự động ({level})",
   "player.enhanceOff": "Tắt",
   "player.enhanceSharp": "Nhẹ",
   "player.enhanceVivid": "Mạnh",
@@ -227,6 +229,7 @@ const VI = {
   "shorts.unmute": "Bật tiếng (M)",
   "shorts.save": "Lưu về thư viện",
 
+
   // Settings
   "settings.title": "Cài đặt",
   "settings.sub": "Tuỳ chỉnh giao diện, ngôn ngữ, thư mục lưu trữ, phát lại và dọn dẹp dung lượng",
@@ -258,6 +261,7 @@ const VI = {
   "settings.playback": "Trình phát & Nén AV1",
   "settings.defaultEnhance": "Chế độ Nét mặc định",
   "settings.defaultEnhanceDesc": "Áp dụng tự động mỗi khi mở video",
+  "settings.enhanceAutoOpt": "Tự động (đẹp nhất máy chạy mượt)",
   "settings.enhanceOffOpt": "Tắt (Gốc)",
   "settings.enhanceSharpOpt": "Nhẹ",
   "settings.enhanceVividOpt": "Mạnh",
@@ -759,6 +763,8 @@ const EN: Record<I18nKey, string> = {
   "player.nextEp": "Next",
   "player.ccOff": "CC: Off",
   "player.ccPick": "+ Choose .srt / .vtt...",
+  "player.enhanceAuto": "Auto",
+  "player.enhanceAutoNow": "Auto ({level})",
   "player.enhanceOff": "Off",
   "player.enhanceSharp": "Light",
   "player.enhanceVivid": "Strong",
@@ -794,6 +800,7 @@ const EN: Record<I18nKey, string> = {
   "shorts.unmute": "Unmute (M)",
   "shorts.save": "Save to library",
 
+
   "settings.title": "Settings",
   "settings.sub": "Customize theme, language, library folder, playback, and storage manager",
   "settings.appearance": "Appearance & Language",
@@ -824,6 +831,7 @@ const EN: Record<I18nKey, string> = {
   "settings.playback": "Playback & AV1 Compression",
   "settings.defaultEnhance": "Default Enhance Mode",
   "settings.defaultEnhanceDesc": "Applied automatically whenever you open a video",
+  "settings.enhanceAutoOpt": "Auto (the best this computer runs smoothly)",
   "settings.enhanceOffOpt": "Off (Original)",
   "settings.enhanceSharpOpt": "Light",
   "settings.enhanceVividOpt": "Strong",

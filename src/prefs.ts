@@ -6,6 +6,8 @@ import { getSetting, setSetting } from "./api";
 export const VOLUME_KEY = "annntube_volume";
 export const MUTED_KEY = "annntube_muted";
 export const ENHANCE_KEY = "annntube_enhance";
+/** How far "auto" had to step down here; only for this WebView, not kept. */
+export const ENHANCE_LIMITS_KEY = "annntube_enhance_limits";
 export const COMPRESS_PRESET_KEY = "annntube_compress_preset";
 export const THEME_KEY = "annntube_theme";
 
@@ -35,11 +37,22 @@ export function storedMuted(): boolean {
   }
 }
 
+const watchers = new Map<string, Set<(value: string) => void>>();
+
+/** Runs `onChange` when a preference is set anywhere in the app: Settings may
+ * be open while a video plays. Returns what stops it. */
+export function onPref(key: string, onChange: (value: string) => void): () => void {
+  const watching = watchers.get(key) ?? new Set();
+  watchers.set(key, watching.add(onChange));
+  return () => void watching.delete(onChange);
+}
+
 export function setPref(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch { /* ignore */ }
   void setSetting(key, value).catch(() => undefined);
+  watchers.get(key)?.forEach((onChange) => onChange(value));
 }
 
 /** Puts back the preferences of a WebView whose storage was cleared. */

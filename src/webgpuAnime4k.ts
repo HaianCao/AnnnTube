@@ -49,7 +49,7 @@ export class WebGPUAnime4KRenderer {
   private destroyed = false;
   private inFlight = false;
   private slowStreak = 0;
-  private onUnfit: () => void;
+  private onUnfit: (slow: boolean) => void;
 
   private constructor(
     device: GPUDevice,
@@ -60,7 +60,7 @@ export class WebGPUAnime4KRenderer {
     bindGroup: GPUBindGroup,
     srcW: number,
     srcH: number,
-    onUnfit: () => void,
+    onUnfit: (slow: boolean) => void,
   ) {
     this.device = device;
     this.context = context;
@@ -73,7 +73,7 @@ export class WebGPUAnime4KRenderer {
     this.onUnfit = onUnfit;
     // Driver reset, graphics card unplugged: nothing more can be drawn.
     void device.lost.then(() => {
-      if (!this.destroyed) this.onUnfit();
+      if (!this.destroyed) this.onUnfit(false);
     });
   }
 
@@ -82,12 +82,19 @@ export class WebGPUAnime4KRenderer {
     return video.videoWidth === this.srcW && video.videoHeight === this.srcH;
   }
 
-  /** `onUnfit` runs when the device cannot keep up with the video or is lost. */
+  /** Whether the last frame is still being drawn. */
+  get busy(): boolean {
+    return this.inFlight;
+  }
+
+  /** `onUnfit` runs when the device cannot keep up with the video (`slow`) or is
+   * lost. `fastOnly` refuses a computer that draws without its graphics card. */
   static async create(
     video: HTMLVideoElement,
     canvas: HTMLCanvasElement,
     isAlive: () => boolean,
-    onUnfit: () => void,
+    onUnfit: (slow: boolean) => void,
+    fastOnly = false,
   ): Promise<WebGPUAnime4KRenderer | null> {
     if (!("gpu" in navigator)) {
       throw new Error("WebGPU not supported");
@@ -96,6 +103,7 @@ export class WebGPUAnime4KRenderer {
     if (!adapter) {
       throw new Error("No WebGPU adapter");
     }
+    if (fastOnly && adapter.info.isFallbackAdapter) throw new Error("Software WebGPU adapter");
     if (!isAlive()) return null;
 
     const device = await adapter.requestDevice();
@@ -116,7 +124,7 @@ export class WebGPUAnime4KRenderer {
     device: GPUDevice,
     video: HTMLVideoElement,
     canvas: HTMLCanvasElement,
-    onUnfit: () => void,
+    onUnfit: (slow: boolean) => void,
   ): WebGPUAnime4KRenderer {
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("Failed to get WebGPU canvas context");
@@ -232,7 +240,7 @@ export class WebGPUAnime4KRenderer {
             this.slowStreak += 1;
             if (this.slowStreak >= 12) {
               this.slowStreak = 0;
-              this.onUnfit();
+              this.onUnfit(true);
             }
           } else {
             this.slowStreak = 0;

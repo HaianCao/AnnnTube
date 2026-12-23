@@ -9,6 +9,7 @@ import {
   upsertMediaMeta,
 } from "../api";
 import type { UnifiedMediaItem } from "../media/adapter";
+import { useEnhance } from "../hooks/useEnhance";
 import { MUTED_KEY, setPref, storedMuted, storedVolume } from "../prefs";
 import {
   ArrowLeftIcon,
@@ -57,6 +58,7 @@ export function ShortsPlayer({
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const enhancer = useEnhance(videoRef, src, !loading && !err && !!src);
   const wheelLock = useRef(0);
   const touchY = useRef<number | null>(null);
   const resolvedCache = useRef<Map<string, { src: string; audioSrc?: string; ts: number }>>(
@@ -310,6 +312,7 @@ export function ShortsPlayer({
               playsInline
               muted={muted}
               crossOrigin="anonymous"
+              style={enhancer.videoStyle}
               onClick={togglePlay}
               onError={onBroken}
               onPlay={() => {
@@ -357,6 +360,8 @@ export function ShortsPlayer({
               }}
             />
           )}
+
+          {enhancer.layer}
 
           {paused && !loading && !err && (
             <div className="shorts-paused-badge">

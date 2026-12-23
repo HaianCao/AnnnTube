@@ -12,7 +12,8 @@ import {
   setRegistryUrl as saveRegistryUrl,
   updateYtdlpEngine,
 } from "../api";
-import { COMPRESS_PRESET_KEY, ENHANCE_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
+import { saveEnhance, storedEnhance, type EnhanceMode } from "../enhance";
+import { COMPRESS_PRESET_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
 import { THEMES, type ThemeId } from "../theme";
 import { useI18n, type I18nKey, type Lang } from "../i18n";
 import { useCapabilities } from "../capabilities";
@@ -103,9 +104,7 @@ export default function SettingsPanel({
       .catch(() => undefined);
     void getEngineStatus().then(setEngine).catch(() => undefined);
   }, []);
-  const [enhance, setEnhance] = useState(() => {
-    try { return localStorage.getItem(ENHANCE_KEY) || "off"; } catch { return "off"; }
-  });
+  const [enhance, setEnhance] = useState<EnhanceMode>(storedEnhance);
   const [volume, setVolume] = useState(storedVolume);
   const [preset, setPreset] = useState<CompressPreset>(() => {
     try {
@@ -410,11 +409,12 @@ export default function SettingsPanel({
             className="setting-select"
             value={enhance}
             onChange={(e) => {
-              const v = e.target.value;
+              const v = e.target.value as EnhanceMode;
               setEnhance(v);
-              setPref(ENHANCE_KEY, v);
+              saveEnhance(v);
             }}
           >
+            <option value="auto">{t("settings.enhanceAutoOpt")}</option>
             <option value="off">{t("settings.enhanceOffOpt")}</option>
             <option value="sharp">{t("settings.enhanceSharpOpt")}</option>
             <option value="vivid">{t("settings.enhanceVividOpt")}</option>

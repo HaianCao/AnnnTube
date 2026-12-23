@@ -237,8 +237,8 @@ export interface CasParams {
 }
 
 /** The longest and the shortest side the picture is drawn at. */
-const MAX_LONG_SIDE = 2560;
-const MAX_SHORT_SIDE = 1440;
+export const MAX_LONG_SIDE = 2560;
+export const MAX_SHORT_SIDE = 1440;
 
 /** The size to draw a video at: what its box shows of it, but not below the
  * video's own size nor past the limits, always in the video's proportions. */
@@ -264,6 +264,7 @@ export class WebGLCasRenderer {
   private buf: WebGLBuffer;
   private fboW = 0;
   private fboH = 0;
+  private fence: WebGLSync | null = null;
 
   private uSrcSize: WebGLUniformLocation | null;
   private uSrcTexel: WebGLUniformLocation | null;
@@ -279,13 +280,15 @@ export class WebGLCasRenderer {
   private uFxaaOutTexel: WebGLUniformLocation | null;
   private uFxaaAa: WebGLUniformLocation | null;
 
-  constructor(canvas: HTMLCanvasElement) {
+  /** `fastOnly` refuses a computer that draws without its graphics card. */
+  constructor(canvas: HTMLCanvasElement, fastOnly = false) {
     const gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
       depth: false,
       stencil: false,
       powerPreference: "high-performance",
+      failIfMajorPerformanceCaveat: fastOnly,
       preserveDrawingBuffer: false,
     });
     if (!gl) throw new Error("WebGL2 not supported");
@@ -441,11 +444,21 @@ export class WebGLCasRenderer {
     gl.uniform2f(this.uFxaaOutTexel, 1 / targetW, 1 / targetH);
     gl.uniform1f(this.uFxaaAa, params.aa ?? 0.85);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.deleteSync(this.fence);
+    this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     return true;
+  }
+
+  /** Whether the graphics card is still at work on the last frame drawn. */
+  behind(): boolean {
+    const gl = this.gl;
+    return !!this.fence && gl.getSyncParameter(this.fence, gl.SYNC_STATUS) === gl.UNSIGNALED;
   }
 
   destroy(): void {
     const gl = this.gl;
+    gl.deleteSync(this.fence);
+    this.fence = null;
     gl.deleteFramebuffer(this.fbo);
     gl.deleteTexture(this.texOrig);
     gl.deleteTexture(this.texFbo);
