@@ -124,7 +124,8 @@ async fn search_found(
             }
             return Ok(Vec::new());
         }
-        Ok(interleave_buckets(buckets, (count as usize + 12) * 2))
+        // All of them: the next page goes on after what each source gave here.
+        Ok(interleave_buckets(buckets, usize::MAX))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -968,6 +969,16 @@ mod tests {
         );
         let ids: Vec<&str> = balanced.iter().map(|x| x.plugin_id.as_str()).collect();
         assert_eq!(ids, vec!["yt", "bili", "yt", "bili"]);
+
+        // A search shows all that its sources gave, however many they are.
+        let many: Vec<Vec<RemoteVideoItem>> = (0..6)
+            .map(|s| {
+                (0..16)
+                    .map(|i| make(&format!("s{s}"), &format!("{s}/{i}")))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(interleave_buckets(many, usize::MAX).len(), 6 * 16);
     }
 
     #[test]

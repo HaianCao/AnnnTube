@@ -118,7 +118,7 @@ function ExtAvatar({
 }
 
 export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
-  const { setLang, registerLocale, removeLocale, t } = useI18n();
+  const { lang, setLang, registerLocale, removeLocale, t } = useI18n();
   const caps = useCapabilities();
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [market, setMarket] = useState<MarketplaceItem[]>([]);
@@ -197,7 +197,10 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     }
   }
 
+  /** Installs or updates it. A theme or language is put to use when new; an
+   * update only changes one that is in use. */
   async function handleInstallExt(item: MarketplaceItem) {
+    const old = plugins.find((p) => p.id === item.id);
     setBusyId(item.id);
     setStatusMsg("");
     try {
@@ -211,12 +214,13 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
         const info = (await listPlugins()).find((p) => p.id === item.id);
         if (info?.needs_engine) await ensureEngineForSource();
       }
-      if ((item.kind ?? "source") === "theme" && item.theme_vars) {
+      const themeInUse = !old?.theme_vars || isCustomThemeApplied(old.theme_vars);
+      if ((item.kind ?? "source") === "theme" && item.theme_vars && themeInUse) {
         applyCustomThemeVars(item.theme_vars, item.color_scheme);
       }
       if ((item.kind ?? "source") === "language" && item.locale_code && item.locale_name && item.locale_dict) {
         registerLocale(item.locale_code, item.locale_name, item.locale_dict);
-        setLang(item.locale_code);
+        if (!old || old.locale_code === lang) setLang(item.locale_code);
       }
       await loadAll();
       select(item.id);

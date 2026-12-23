@@ -7,10 +7,14 @@ What users notice in each version. Versions follow
 
 ### Fixed
 
+- Searching with three sources or more shows everything they found; part of it was left out.
 - Clearing the history also forgets the names and links of online videos watched to the end.
 - When a library folder is on a drive that is not connected, the app says so, and does not have to read every video again once it is back.
 - Adding a video whose title could not be saved no longer copies the file a second time.
+- Topics to explore on Home all get their turn; half of them hardly came up.
 - The next video stays the same while something else is searched.
+- Updating a language or theme no longer switches to it.
+- A source that reaches more sites than before waits for you to update it.
 
 ## 0.3.0 (beta) - 2026-12-23
 

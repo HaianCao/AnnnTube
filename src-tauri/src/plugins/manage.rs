@@ -474,6 +474,12 @@ mod tests {
         plain.main_url = None;
         plain.main_sha256 = None;
         assert!(registry::widens_access(&plain, &js("1.1.0", &[], &[])));
+        // A yt-dlp source opens its links and gets their cookies too.
+        let mut same = plain.clone();
+        same.version = "1.1.0".into();
+        assert!(!registry::widens_access(&plain, &same));
+        same.domains.push("elsewhere.com".into());
+        assert!(registry::widens_access(&plain, &same));
         let picked = pick_auto_updates(
             std::slice::from_ref(&old),
             vec![js("1.1.0", &["network"], &["evil.com"])],

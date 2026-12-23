@@ -524,11 +524,8 @@ pub struct MarketplaceItem {
 /// asks for a permission, host or domain the installed version does not have.
 /// Such an update waits for the user to install it by hand.
 pub fn widens_access(old: &PluginManifest, new: &PluginManifest) -> bool {
-    if !new.is_js() {
-        return false;
-    }
     let more = |a: &[String], b: &[String]| b.iter().any(|x| !a.contains(x));
-    !old.is_js()
+    (new.is_js() && !old.is_js())
         || more(&old.permissions, &new.permissions)
         || more(&old.hosts, &new.hosts)
         || more(&old.domains, &new.domains)

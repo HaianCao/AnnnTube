@@ -563,7 +563,7 @@ pub(super) fn pick_page_queries(
     // Every other page takes the explore topic most opened of late, or one
     // hardly tried; the pages between go through them all in turn, so that
     // none is given up for good.
-    let by_turn = topics[page_idx % topics.len()];
+    let by_turn = topics[page_idx / 2 % topics.len()];
     let topic = if page_idx.is_multiple_of(2) {
         by_turn
     } else {
@@ -882,6 +882,7 @@ mod tests {
         ];
         let mut first = std::collections::HashMap::new();
         let mut rare_at_all = 0;
+        let mut turns = std::collections::HashSet::new();
         for page in 0..400 {
             let (own, explore) = picks(&history, &EXPLORE_TOPICS_EN, page, 7);
             rare_at_all += own.iter().filter(|q| *q == "rare").count();
@@ -889,7 +890,8 @@ mod tests {
             assert_ne!(own[0], own[1]);
             let turn = seeded_page(page, 7) as usize;
             if turn.is_multiple_of(2) {
-                assert_eq!(explore, [EXPLORE_TOPICS_EN[turn % EXPLORE_TOPIC_COUNT]]);
+                assert_eq!(explore, [EXPLORE_TOPICS_EN[turn / 2 % EXPLORE_TOPIC_COUNT]]);
+                turns.insert(explore[0].clone());
             }
             *first.entry(own[0].clone()).or_insert(0) += 1;
         }
@@ -898,6 +900,7 @@ mod tests {
                 && first["light"] > first.get("rare").copied().unwrap_or(0)
         );
         assert!(rare_at_all > 0, "a light topic still comes up");
+        assert_eq!(turns.len(), EXPLORE_TOPIC_COUNT, "each has its turn");
         // The same page asks the same again; another seed asks something else.
         assert_eq!(
             picks(&history, &EXPLORE_TOPICS_EN, 3, 7),
