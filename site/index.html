@@ -29,25 +29,30 @@
       <button class="lang" type="button"><span lang="vi">English</span><span lang="en">Tiếng Việt</span></button>
     </div></nav>
 <header class="hero" id="hero">
-  <div class="shot"><img src="img/before.webp" width="1920" height="1080" alt=""></div>
-  <div class="shot on"><img src="img/after.webp" width="1920" height="1080" alt=""></div>
-  <input id="cmp" type="range" min="4" max="96" value="50" aria-label="So sánh hình trước và sau khi làm nét / Compare the picture before and after">
-  <div class="bar" aria-hidden="true"><b><span lang="vi">Trước</span><span lang="en">Before</span></b><b><span lang="vi">Sau</span><span lang="en">After</span></b><i><svg width="30" height="20" viewBox="0 0 30 20" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 3 10l7 7M20 3l7 7-7 7"/></svg></i></div>
+  <video class="reel" lang="vi" muted loop playsinline preload="none" poster="img/reel-vi.webp" data-src="video/reel-vi.mp4" aria-hidden="true" tabindex="-1"></video>
+  <video class="reel" lang="en" muted loop playsinline preload="none" poster="img/reel-en.webp" data-src="video/reel-en.mp4" aria-hidden="true" tabindex="-1"></video>
   <div class="wrap pitch">
       <h1><span lang="vi">Chỗ xem video của riêng bạn</span><span lang="en">Your own place to watch</span></h1>
       <p><span lang="vi">Video trên mạng và phim trong máy, chung một chỗ. Hình tự nét lên. Xem dở thì lần sau xem tiếp, bận việc thì thu nhỏ để bên cạnh.</span><span lang="en">Videos online and movies on your drive, all in one place. The picture sharpens itself, you pick up where you stopped, and it shrinks to a corner while you work.</span></p>
       <a class="btn" data-main data-f="exe" href="https://github.com/HaianCao/AnnnTube/releases/download/v0.3.0/AnnnTube_0.3.0_x64-setup.exe"><span lang="vi">Tải miễn phí cho <span class="os-name">Windows</span></span><span lang="en">Free download for <span class="os-name">Windows</span></span></a>
+      <button class="play" type="button" id="play"><svg width="26" height="28" viewBox="0 0 26 28" aria-hidden="true"><path d="M4 3.2v21.6c0 1 1.1 1.6 2 1.1l17-10.8c.8-.5.8-1.7 0-2.2L6 2.1c-.9-.5-2 .1-2 1.1z" fill="currentColor"/></svg><span lang="vi">Xem video</span><span lang="en">Watch the film</span></button>
       <small><span lang="vi">Không quảng cáo, không cần tạo tài khoản</span><span lang="en">No ads, no account needed</span></small>
     </div>
+  <button class="still" type="button" id="still" aria-pressed="false" aria-label="Dừng hình nền / Pause the background" hidden><i></i><i></i></button>
 </header>
+<dialog class="film" id="film" aria-label="Video AnnnTube">
+  <video lang="vi" controls playsinline preload="none" width="1920" height="1080" poster="img/film-vi.webp" aria-label="Video giới thiệu AnnnTube"><source src="video/annntube-vi.mp4" type="video/mp4"></video>
+  <video lang="en" controls playsinline preload="none" width="1920" height="1080" poster="img/film-en.webp" aria-label="The AnnnTube film"><source src="video/annntube-en.mp4" type="video/mp4"></video>
+  <button type="button" class="shut" aria-label="Đóng / Close"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="m4 4 14 14M18 4 4 18"/></svg></button>
+</dialog>
 <main>
   <section class="ext" id="extensions"><div class="wrap">
     <h2><span lang="vi">Thích gì thì gắn thêm nấy</span><span lang="en">Make it yours, piece by piece</span></h2>
     <p class="big"><span lang="vi">Mỗi extension mở ra một điều mới. Ghép chúng lại, bạn có một AnnnTube không giống ai.</span><span lang="en">Every extension opens up something new. Put them together and AnnnTube is like no one else’s.</span></p>
     <div class="kinds">
       <article class="src">
-        <h3><span lang="vi">Mọi nguồn bạn mê, về chung một nhà</span><span lang="en">Everything you love, under one roof</span></h3>
-        <div class="belt" id="belt"><ul><li>YouTube</li><li>TikTok</li><li>Internet Archive</li><li>Twitch</li><li>Vimeo</li></ul><ul><li>Bilibili</li><li>SoundCloud</li><li>Niconico</li><li>Facebook</li><li>Dailymotion</li></ul></div>
+        <h3><span lang="vi">Kho extension không ngừng lớn thêm</span><span lang="en">A store that keeps growing</span></h3>
+        <div class="belt" id="belt"><ul><li data-id="youtube"><img src="img/ext/youtube.svg" width="72" height="72" alt="">YouTube</li><li data-id="tiktok"><img src="img/ext/tiktok.svg" width="72" height="72" alt="">TikTok</li><li data-id="internet-archive"><img src="img/ext/internet-archive.svg" width="72" height="72" alt="">Internet Archive</li><li data-id="dracula"><img src="img/ext/dracula.svg" width="72" height="72" alt="">Dracula</li><li data-id="twitch"><img src="img/ext/twitch.svg" width="72" height="72" alt="">Twitch</li><li data-id="vimeo"><img src="img/ext/vimeo.svg" width="72" height="72" alt="">Vimeo</li></ul><ul><li data-id="bilibili"><img src="img/ext/bilibili.svg" width="72" height="72" alt="">Bilibili</li><li data-id="soundcloud"><img src="img/ext/soundcloud.svg" width="72" height="72" alt="">SoundCloud</li><li data-id="lang-ja"><img src="img/ext/lang-ja.svg" width="72" height="72" alt="">日本語</li><li data-id="niconico"><img src="img/ext/niconico.svg" width="72" height="72" alt="">Niconico</li><li data-id="facebook"><img src="img/ext/facebook.svg" width="72" height="72" alt="">Facebook</li><li data-id="dailymotion"><img src="img/ext/dailymotion.svg" width="72" height="72" alt="">Dailymotion</li></ul></div>
       </article>
       <article><h3><span lang="vi">Diện mạo mới</span><span lang="en">A new look</span></h3><div class="pic"><img lang="vi" loading="lazy" src="img/theme-extra-vi.webp" width="1100" height="660" alt="AnnnTube với giao diện Dracula"><img lang="en" loading="lazy" src="img/theme-extra-en.webp" width="1100" height="660" alt="AnnnTube in the Dracula look"></div></article>
       <article><h3><span lang="vi">Ngôn ngữ mới</span><span lang="en">A new language</span></h3><div class="pic"><img loading="lazy" src="img/language.webp" width="1000" height="600" alt=""></div></article>
@@ -74,6 +79,12 @@
 
   <section id="picture"><div class="wrap">
     <h2><span lang="vi">Video mờ? Đã có app lo.</span><span lang="en">Blurry video? Leave it to the app.</span></h2>
+    <div class="cmp" id="sides">
+      <div class="shot"><img loading="lazy" src="img/before.webp" width="1920" height="1080" alt=""></div>
+      <div class="shot on"><img loading="lazy" src="img/after.webp" width="1920" height="1080" alt=""></div>
+      <input id="cmp" type="range" min="4" max="96" value="50" aria-label="So sánh hình trước và sau khi làm nét / Compare the picture before and after">
+      <div class="bar" aria-hidden="true"><b><span lang="vi">Trước</span><span lang="en">Before</span></b><b><span lang="vi">Sau</span><span lang="en">After</span></b><i><svg width="30" height="20" viewBox="0 0 30 20" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 3 10l7 7M20 3l7 7-7 7"/></svg></i></div>
+    </div>
     <div class="eyes glow"><i class="aura" style="background-image:url(img/eye-ultra.webp)"></i>
       <figure><img loading="lazy" src="img/eye-off.webp" width="1120" height="980" alt=""><figcaption><span lang="vi">Video gốc</span><span lang="en">Original</span></figcaption></figure>
       <figure><img id="eye" loading="lazy" src="img/eye-ultra.webp" width="1120" height="980" alt=""><figcaption id="eye-name"><span lang="vi">Siêu nét</span><span lang="en">Ultra</span></figcaption></figure>

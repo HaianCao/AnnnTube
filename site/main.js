@@ -14,7 +14,47 @@
   $(".lang").onclick = () => {
     setLang(root.lang === "vi" ? "en" : "vi");
     store(root.lang);
+    reel();
   };
+
+  // Behind the first screen the app plays without sound, only while it is seen.
+  // Someone who asked for less movement or less data gets a still picture.
+  const hero = $("#hero"), still = $("#still");
+  let run = !calm && !navigator.connection?.saveData, seen1 = true;
+  const reel = () => {
+    still.setAttribute("aria-pressed", !run);
+    $$(".reel").forEach((v) => {
+      if (!run || !seen1 || film.open || v.lang !== root.lang) return v.pause();
+      if (!v.src) v.src = v.dataset.src;
+      v.play().catch(() => {});
+    });
+  };
+  still.hidden = false;
+  still.onclick = () => {
+    run = !run;
+    reel();
+  };
+
+  // The whole film opens over the page, with its sound.
+  const film = $("#film");
+  $("#play").onclick = () => {
+    film.showModal();
+    reel();
+    $(`video[lang=${root.lang}]`, film).play().catch(() => {});
+  };
+  film.onclose = () => {
+    $$("video", film).forEach((v) => v.pause());
+    reel();
+  };
+  film.onclick = (e) => {
+    if (e.target === film || e.target.closest(".shut")) film.close();
+  };
+  if ("IntersectionObserver" in window)
+    new IntersectionObserver(([e]) => {
+      seen1 = e.isIntersecting;
+      reel();
+    }).observe(hero);
+  else reel();
 
   addEventListener("scroll", () => root.classList.toggle("scrolled", scrollY > 24), { passive: true });
   root.classList.toggle("scrolled", scrollY > 24);
@@ -29,7 +69,7 @@
       }),
       { rootMargin: "0px 0px -9% 0px" },
     );
-    $$("main h2,main .big,.eyes,.levels,.kinds article,.pick,.days article,.two>div,.os a,.end h2").forEach((e) => {
+    $$("main h2,main .big,.cmp,.eyes,.levels,.kinds article,.pick,.days article,.two>div,.os a,.end h2").forEach((e) => {
       e.classList.add("rv");
       const kin = [...e.parentElement.children].filter((x) => x.tagName === e.tagName);
       if (kin.length > 1) e.style.setProperty("--i", kin.indexOf(e) % 3);
@@ -49,33 +89,34 @@
   }, { passive: true });
 
   // The comparison: it sharpens the frame once by itself, then waits for a hand.
-  const hero = $("#hero"), cmp = $("#cmp");
-  let at = 50, held = calm;
-  const split = (v) => {
-    at = v;
-    hero.style.setProperty("--at", v + "%");
-  };
+  const sides = $("#sides"), cmp = $("#cmp");
+  let held = calm;
+  const split = (v) => sides.style.setProperty("--at", v + "%");
   cmp.value = 50;
   cmp.oninput = () => {
     held = true;
     split(+cmp.value);
   };
-  if (!calm) {
-    const t0 = performance.now(), ease = (x) => 1 - (1 - x) ** 4;
-    split(100);
-    const sweep = (t) => {
-      if (held) return;
-      const s = (t - t0) / 1000;
-      if (s < 2.6) split(100 - 50 * ease(Math.max(0, (s - 0.25) / 2.35)));
-      else if (scrollY < innerHeight) split(50 + 7 * Math.sin((s - 2.6) / 2.2));
-      cmp.value = at;
+  if (!calm && "IntersectionObserver" in window) {
+    split(96);
+    const eye = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) return;
+      eye.disconnect();
+      const t0 = performance.now();
+      const sweep = (t) => {
+        if (held) return;
+        const k = Math.min(1, Math.max(0, (t - t0 - 500) / 2300)), v = 96 - 46 * (1 - (1 - k) ** 4);
+        split(v);
+        cmp.value = v;
+        if (k < 1) requestAnimationFrame(sweep);
+      };
       requestAnimationFrame(sweep);
-    };
-    requestAnimationFrame(sweep);
+    }, { threshold: 0.45 });
+    eye.observe(sides);
   }
 
-  // Lights in the air. On the first screen those on the "before" side are out of focus.
-  const lights = (box, { count, colours, below }) => {
+  // Lights in the air.
+  const lights = (box, { count, colours }) => {
     if (calm) return;
     const cv = document.createElement("canvas"), g = cv.getContext("2d");
     cv.setAttribute("aria-hidden", "true");
@@ -90,16 +131,16 @@
       g.setTransform(d, 0, 0, d, 0, 0);
     };
     new ResizeObserver(size).observe(box);
-    const dot = (rgb, soft) => {
+    const dot = (rgb) => {
       const c = document.createElement("canvas"), x = c.getContext("2d"), q = x.createRadialGradient(64, 64, 0, 64, 64, 64);
       c.width = c.height = 128;
-      const stops = soft ? [[0, 0.34], [0.62, 0.3], [0.8, 0.12], [1, 0]] : [[0, 1], [0.1, 0.95], [0.2, 0.34], [0.5, 0.09], [1, 0]];
+      const stops = [[0, 1], [0.1, 0.95], [0.2, 0.34], [0.5, 0.09], [1, 0]];
       stops.forEach(([o, a]) => q.addColorStop(o, `rgba(${rgb},${a})`));
       x.fillStyle = q;
       x.fillRect(0, 0, 128, 128);
       return c;
     };
-    const sharp = colours.map((c) => dot(c, false)), blur = colours.map((c) => dot(c, true));
+    const dots = colours.map(dot);
     const all = Array.from({ length: innerWidth < 700 ? count / 2 : count }, (_, i) => ({
       x: Math.random(), y: Math.random(), z: 0.35 + Math.random() * 0.65, p: Math.random() * 7, c: i % colours.length,
     }));
@@ -109,9 +150,9 @@
       g.globalCompositeOperation = "lighter";
       for (const m of all) {
         const y = 1 - ((m.y + (t / 1000) * 0.011 * m.z) % 1), x = (m.x + 0.018 * Math.sin(t / 3800 + m.p)) * w;
-        const off = below && x < (at / 100) * w, r = (off ? 27 : 15) * m.z;
+        const r = 15 * m.z;
         g.globalAlpha = Math.min(1, y * 5) * Math.min(1, (1 - y) * 7) * (0.62 + 0.38 * Math.sin(t / 900 + m.p * 3));
-        g.drawImage((off ? blur : sharp)[m.c], x - r, y * h - r, r * 2, r * 2);
+        g.drawImage(dots[m.c], x - r, y * h - r, r * 2, r * 2);
       }
       requestAnimationFrame(draw);
     };
@@ -121,7 +162,6 @@
       if (on) requestAnimationFrame(draw);
     }).observe(box);
   };
-  lights(hero, { count: 46, colours: ["255,205,110", "255,150,120", "150,215,255"], below: true });
   lights($(".get"), { count: 44, colours: ["255,226,160", "255,190,110"] });
 
   // Swaps a picture by drawing the next one over it.
@@ -198,11 +238,18 @@
     .then((all) => {
       if (!all.length) return;
       $$(".count").forEach((e) => (e.textContent = all.length));
-      const shown = new Set([...$$("#belt li")].map((li) => li.textContent));
-      const fresh = all.filter((x) => x.kind === "source" && ![...shown].some((n) => x.name.startsWith(n)));
+      const shown = new Set([...$$("#belt li")].map((li) => li.dataset.id));
+      const fresh = all.filter((x) => !shown.has(x.id));
       fresh.forEach((x, i) => {
         const li = document.createElement("li");
+        li.dataset.id = x.id;
         li.textContent = x.name;
+        if (x.icon_svg) {
+          const img = new Image(72, 72);
+          img.alt = "";
+          img.src = "data:image/svg+xml," + encodeURIComponent(x.icon_svg.trim());
+          li.prepend(img);
+        }
         $$("#belt ul")[i % 2].prepend(li);
       });
       if (fresh.length) belt();
