@@ -16,6 +16,9 @@ What users notice in each version. Versions follow
 
 ### Fixed
 
+- Videos that would not play or download while signed in to a source ("Requested format is not available", mostly YouTube) are now opened without the account.
+- When a site gives nothing for your account any more, the app has it renew the sign-in once and asks again.
+- The log of an extension tells when the site lists nothing for your account.
 - Searching with three sources or more shows everything they found; part of it was left out.
 - Clearing the history also forgets the names and links of online videos watched to the end.
 - When a library folder is on a drive that is not connected, the app says so, and does not have to read every video again once it is back.

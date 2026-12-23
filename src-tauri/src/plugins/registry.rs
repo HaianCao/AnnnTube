@@ -810,18 +810,31 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         }
         let offset: u32 = cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
         let short_only = super::only_shorts(&self.manifest.media_types);
-        let items = super::providers::ytdlp_list(
-            ctx,
-            &self.manifest.id,
-            &self.manifest.name,
-            &opts,
-            &short_markers(&self.manifest),
-            &url,
-            limit,
-            offset,
-            short_only,
-        )
-        .map(|l| l.items)?;
+        let list = || {
+            super::providers::ytdlp_list(
+                ctx,
+                &self.manifest.id,
+                &self.manifest.name,
+                &opts,
+                &short_markers(&self.manifest),
+                &url,
+                limit,
+                offset,
+                short_only,
+            )
+            .map(|l| l.items)
+        };
+        let mut items = list()?;
+        // A session the site takes no longer gets an empty list, not an error.
+        if items.is_empty()
+            && offset == 0
+            && opts.feed_needs_login
+            && ctx
+                .cookies
+                .renew(ctx.app, self.manifest.homepage.as_deref())
+        {
+            items = list()?;
+        }
         let cursor = (!items.is_empty()).then(|| offset.saturating_add(limit).to_string());
         Ok(super::FeedPage { items, cursor })
     }

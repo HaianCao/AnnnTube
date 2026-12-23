@@ -107,6 +107,20 @@ fn refused_locale_args(plugin_id: &str, args: &str, remember: bool) -> bool {
     known
 }
 
+/// The errors yt-dlp printed, without its warnings; all of it if none is
+/// marked as one.
+fn errors_in(stderr: &str) -> String {
+    let errors: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.trim_start().starts_with("ERROR"))
+        .collect();
+    if errors.is_empty() {
+        stderr.trim().to_string()
+    } else {
+        errors.join("\n")
+    }
+}
+
 /// What yt-dlp listed.
 pub struct Listing {
     pub items: Vec<RemoteVideoItem>,
@@ -164,13 +178,16 @@ pub fn ytdlp_list_all(
         cmd.args([
             "--dump-json",
             "--flat-playlist",
-            "--no-warnings",
             "--ignore-errors",
             "--playlist-start",
             &start.to_string(),
             "--playlist-end",
             &end.to_string(),
         ]);
+        // With an account they may say why a list comes back empty.
+        if !ctx.cookies.any() {
+            cmd.arg("--no-warnings");
+        }
         let _cookies = ctx.cookies.apply(ctx.app, &mut cmd);
         if let Some(args) = locale_args {
             cmd.args(["--extractor-args", args]);
@@ -206,7 +223,7 @@ pub fn ytdlp_list_all(
         out = run(None)?;
     }
     if failed(&out) {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let err = errors_in(&String::from_utf8_lossy(&out.stderr));
         super::logs::error(plugin_id, &format!("yt-dlp {}: {err}", targets.join(" ")));
         return Err(if err.is_empty() {
             err!("search.failedEngine", source = plugin_name)
@@ -330,6 +347,18 @@ pub fn ytdlp_list_all(
             details: details::from_ytdlp(&v, details::SNIPPET_CHARS),
         });
     }
+    if listed == 0 && offset == 0 && ctx.cookies.any() {
+        // A site that no longer takes the sign-in often just lists nothing.
+        let said = String::from_utf8_lossy(&out.stderr);
+        super::logs::error(
+            plugin_id,
+            &format!(
+                "yt-dlp {}: nothing listed for the account. {}",
+                targets.join(" "),
+                said.trim()
+            ),
+        );
+    }
     Ok(Listing {
         items: results,
         title: page_title,
@@ -411,6 +440,13 @@ pub fn builtin_adapters() -> Vec<Box<dyn SourcePlugin>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_error_is_told_without_the_warnings_before_it() {
+        let said = "WARNING: old\nERROR: no\n";
+        assert_eq!(errors_in(said), "ERROR: no");
+        assert_eq!(errors_in(" odd \n"), "odd");
+    }
 
     #[test]
     fn search_limit_setting_is_parsed() {

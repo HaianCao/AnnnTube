@@ -47,6 +47,12 @@ impl SignInSite {
         })
     }
 
+    /// Whether `url` is a secure page of the site.
+    fn has_page(&self, url: &str) -> bool {
+        reqwest::Url::parse(url)
+            .is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| self.owns(h)))
+    }
+
     pub(super) fn owns(&self, host: &str) -> bool {
         let host = host.trim_start_matches('.');
         self.domains
@@ -143,6 +149,47 @@ impl Cookies {
         Some(account::AccountCookies::parse(site.clone(), &text))
     }
 
+    /// Has the site renew the session, for one it seems to take no longer: its
+    /// `homepage` is opened out of sight with the account's own profile, as a
+    /// browser would, and the cookies are read again. Returns whether there
+    /// are new ones; tried once in `RENEW_EVERY` for each source.
+    pub(super) fn renew(&self, app: &AppHandle, homepage: Option<&str>) -> bool {
+        let Cookies::Session(site) = self else {
+            return false;
+        };
+        let Some(url) = homepage.filter(|h| site.has_page(h)) else {
+            return false;
+        };
+        if under_way(&site.id).is_some() || !may_renew(&site.id) {
+            return false;
+        }
+        let before = session(app, site);
+        match window::visit(app, site, url) {
+            Ok(Some(text)) => {
+                let old: std::collections::HashSet<&str> =
+                    before.as_deref().unwrap_or("").lines().collect();
+                let new = text.lines().filter(|l| !old.contains(l)).count();
+                // Signed out of meanwhile: nothing is kept.
+                if signed_in(app, &site.id) {
+                    keep_session(&site.id, Some(text));
+                }
+                logs::error(
+                    &site.id,
+                    &format!("the site was visited to renew the sign-in; {new} cookies are new"),
+                );
+                new > 0
+            }
+            Ok(None) => {
+                logs::error(&site.id, "the site no longer takes the sign-in");
+                false
+            }
+            Err(e) => {
+                logs::error(&site.id, &format!("renewing the sign-in: {e}"));
+                false
+            }
+        }
+    }
+
     /// Adds the cookies to a yt-dlp command. Keep what it returns until
     /// yt-dlp has ended.
     pub fn apply(&self, app: &AppHandle, cmd: &mut std::process::Command) -> Option<CookieFile> {
@@ -178,6 +225,29 @@ impl Cookies {
         }
         true
     }
+}
+
+const RENEW_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// Whether a source's session may be renewed now; if so, not again for a while.
+fn may_renew(id: &str) -> bool {
+    static LAST: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let Ok(mut guard) = LAST.lock() else {
+        return false;
+    };
+    let last = guard.get_or_insert_with(HashMap::new);
+    if last.get(id).is_some_and(|at| at.elapsed() < RENEW_EVERY) {
+        return false;
+    }
+    last.insert(id.to_string(), Instant::now());
+    true
+}
+
+fn signed_in(app: &AppHandle, id: &str) -> bool {
+    app.state::<DbState>()
+        .0
+        .lock()
+        .is_ok_and(|c| setting(&c, &signed_in_key(id)).as_deref() == Some("1"))
 }
 
 fn cookie_file_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -466,6 +536,10 @@ mod window {
         format!("sign-in-{id}")
     }
 
+    fn renewing(id: &str) -> String {
+        format!("renew-{id}")
+    }
+
     fn profile(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
         let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
         Ok(dir.join("accounts").join(id))
@@ -482,8 +556,10 @@ mod window {
     }
 
     pub fn close(app: &AppHandle, id: &str) {
-        if let Some(w) = app.get_webview_window(&label(id)) {
-            let _ = w.destroy();
+        for label in [label(id), renewing(id)] {
+            if let Some(w) = app.get_webview_window(&label) {
+                let _ = w.destroy();
+            }
         }
     }
 
@@ -540,6 +616,54 @@ mod window {
         let _ = w.destroy();
         let cookies = cookies?;
         Ok(is_signed_in(&cookies, site).then(|| as_file(&cookies)))
+    }
+
+    /// How long a page may take to load when it is visited to renew a session.
+    const PAGE_LOADS_WITHIN: Duration = Duration::from_secs(12);
+    /// Sites renew their cookies from scripts that run after the page is there.
+    const PAGE_WORKS_FOR: Duration = Duration::from_secs(3);
+
+    /// Opens `url` out of sight with the account's profile and gives the
+    /// cookies it then holds; `None` when they are not of a signed-in user.
+    pub fn visit(
+        app: &AppHandle,
+        site: &SignInSite,
+        url: &str,
+    ) -> Result<Option<Arc<str>>, String> {
+        let url: Url = url.parse().map_err(|_| "homepage")?;
+        let (tx, loaded) = channel();
+        let w = WebviewWindowBuilder::new(app, renewing(&site.id), WebviewUrl::External(url))
+            .visible(false)
+            .skip_taskbar(true)
+            .data_directory(profile(app, &site.id)?)
+            .on_download(|_, _| false)
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .on_navigation(is_web)
+            .on_page_load(move |_, p| {
+                if p.event() == tauri::webview::PageLoadEvent::Finished {
+                    let _ = tx.send(());
+                }
+            })
+            .build()
+            .map_err(|e| e.to_string())?;
+        let _ = loaded.recv_timeout(PAGE_LOADS_WITHIN);
+        std::thread::sleep(PAGE_WORKS_FOR);
+        let cookies = own_cookies(&w, site).map(|c| settled(&w, site, c));
+        if let Ok(cookies) = &cookies {
+            keep_past_the_window(&w, cookies);
+        }
+        let _ = w.destroy();
+        let cookies = cookies?;
+        Ok(is_signed_in(&cookies, site).then(|| as_file(&cookies)))
+    }
+
+    /// Gives cookies that would end with the window an expiry.
+    fn keep_past_the_window(w: &WebviewWindow, cookies: &[Cookie<'static>]) {
+        for c in cookies.iter().filter(|c| c.expires_datetime().is_none()) {
+            let mut c = c.clone();
+            c.set_max_age(KEEP_SESSION_COOKIES);
+            let _ = w.set_cookie(c);
+        }
     }
 
     /// Deletes the profile of a sign-in that came to nothing.
@@ -734,11 +858,7 @@ mod window {
                     // Closed meanwhile: the extension was uninstalled.
                     return Ok(None);
                 }
-                for c in cookies.iter().filter(|c| c.expires_datetime().is_none()) {
-                    let mut c = c.clone();
-                    c.set_max_age(KEEP_SESSION_COOKIES);
-                    let _ = w.set_cookie(c);
-                }
+                keep_past_the_window(&w, &cookies);
                 let _ = w.destroy();
                 return Ok(Some(as_file(&cookies)));
             }
@@ -793,6 +913,9 @@ mod window {
     pub fn read_profile(_: &AppHandle, _: &SignInSite) -> Result<Option<Arc<str>>, String> {
         Ok(None)
     }
+    pub fn visit(_: &AppHandle, _: &SignInSite, _: &str) -> Result<Option<Arc<str>>, String> {
+        Ok(None)
+    }
     pub fn forget_profile(_: &AppHandle, _: &str) -> Result<(), String> {
         Ok(())
     }
@@ -809,6 +932,21 @@ mod window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_sites_own_pages_renew_a_session_and_not_often() {
+        let site = SignInSite {
+            id: "renew-test".into(),
+            login_cookie: "SID".into(),
+            domains: vec!["tube.test".into()],
+        };
+        assert!(site.has_page("https://www.tube.test/"));
+        assert!(!site.has_page("http://www.tube.test/"));
+        assert!(!site.has_page("https://eviltube.test/"));
+        assert!(may_renew(&site.id));
+        assert!(!may_renew(&site.id));
+        assert!(may_renew("renew-test-2"));
+    }
 
     #[test]
     fn only_a_known_browser_counts_as_cookies() {

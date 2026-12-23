@@ -269,6 +269,22 @@ pub fn default_ytdlp_download(
         // A public video downloads without them.
         result = run_ytdlp(ctx, &job, dest_dir, url, &output_tpl, &mut cookies_failed);
     }
+    if ctx.cookies.any()
+        && !DOWNLOAD_CANCELLED.load(Ordering::SeqCst)
+        && result.as_ref().is_err_and(|e| super::found_no_format(e))
+    {
+        let mut apart = ctx.clone();
+        apart.cookies = super::Cookies::None;
+        result = run_ytdlp(
+            &apart,
+            &job,
+            dest_dir,
+            url,
+            &output_tpl,
+            &mut cookies_failed,
+        )
+        .or(result);
+    }
     job.finish(dest_dir, result)
 }
 

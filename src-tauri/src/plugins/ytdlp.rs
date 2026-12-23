@@ -144,6 +144,88 @@ pub(super) fn playlist_has_drm(body: &str) -> bool {
     })
 }
 
+/// Whether yt-dlp found the video but nothing in it to play. Some sites hand
+/// signed-in users links only a JavaScript engine can open, and give everyone
+/// else plain ones.
+pub(super) fn found_no_format(message: &str) -> bool {
+    message.contains("Requested format is not available")
+}
+
+/// How the user's account last did at opening a source's videos.
+#[derive(Clone, Copy, PartialEq)]
+enum AccountDoes {
+    Well,
+    /// Videos opened without it only.
+    Harm,
+}
+
+/// How long that is gone by before both ways are tried again.
+const ACCOUNT_KNOWN_FOR: Duration = Duration::from_secs(30 * 60);
+
+type AccountNotes = std::collections::HashMap<String, (AccountDoes, std::time::Instant)>;
+static ACCOUNT_NOTES: std::sync::Mutex<Option<AccountNotes>> = std::sync::Mutex::new(None);
+
+fn how_account_does(plugin_id: &str) -> Option<AccountDoes> {
+    let guard = ACCOUNT_NOTES.lock().ok()?;
+    let (does, at) = guard.as_ref()?.get(plugin_id)?;
+    (at.elapsed() < ACCOUNT_KNOWN_FOR).then_some(*does)
+}
+
+fn note_account(plugin_id: &str, does: AccountDoes) {
+    if let Ok(mut guard) = ACCOUNT_NOTES.lock() {
+        guard
+            .get_or_insert_with(Default::default)
+            .insert(plugin_id.to_string(), (does, std::time::Instant::now()));
+    }
+}
+
+/// Runs `read` with the user's account and, should that fail, without it. Each
+/// takes seconds, so both start together until it is known how the account
+/// does at this source, and one that is in the way is tried last. When both
+/// fail, the answer is the one the account got: it sees more than others do.
+fn with_or_without_account<T: Send>(
+    plugin_id: &str,
+    signed_in: bool,
+    read: impl Fn(bool) -> Result<T, String> + Sync,
+    refusal: impl Fn(&T) -> Option<String>,
+) -> Result<T, String> {
+    if !signed_in {
+        return read(false);
+    }
+    let plays = |r: &Result<T, String>| r.as_ref().is_ok_and(|out| refusal(out).is_none());
+    let (own, other) = match how_account_does(plugin_id) {
+        Some(AccountDoes::Harm) => {
+            let other = read(false);
+            return if plays(&other) { other } else { read(true) };
+        }
+        Some(AccountDoes::Well) => (read(true), None),
+        None => std::thread::scope(|s| {
+            let other = s.spawn(|| read(false));
+            (read(true), other.join().ok())
+        }),
+    };
+    if plays(&own) {
+        note_account(plugin_id, AccountDoes::Well);
+        return own;
+    }
+    let other = other.unwrap_or_else(|| read(false));
+    if !plays(&other) {
+        return own;
+    }
+    let why = match &own {
+        Ok(out) => refusal(out).unwrap_or_default(),
+        Err(e) => e.clone(),
+    };
+    if found_no_format(&why) {
+        note_account(plugin_id, AccountDoes::Harm);
+    }
+    logs::error(
+        plugin_id,
+        &format!("not with the account, going on without it: {why}"),
+    );
+    other
+}
+
 /// `format` replaces `STREAM_FORMAT` when a source's manifest sets `ytdlp.format`.
 pub fn default_ytdlp_resolve(
     ctx: &PluginContext<'_>,
@@ -151,7 +233,7 @@ pub fn default_ytdlp_resolve(
     url: &str,
     format: Option<&str>,
 ) -> Result<RemoteStreamInfo, String> {
-    let run = || {
+    let run = |account: bool| {
         let (mut cmd, _temp) = engine_cmd(&ctx.ytdlp_bin);
         cmd.args([
             "-f",
@@ -160,26 +242,24 @@ pub fn default_ytdlp_resolve(
             "--no-warnings",
             "--dump-single-json",
         ]);
-        let _cookies = ctx.cookies.apply(ctx.app, &mut cmd);
+        let _cookies = account
+            .then(|| ctx.cookies.apply(ctx.app, &mut cmd))
+            .flatten();
         apply_extra_args(&mut cmd, ctx);
         // Last, after "--": a link can never be read as an option.
         cmd.args(["--", url]);
         run_output_with_timeout(cmd, Duration::from_secs(25))
             .map_err(|e| err!("stream.failed", e = e))
     };
-    let mut out = run()?;
-    if !out.status.success()
-        && ctx
-            .cookies
-            .failed_to_read(&String::from_utf8_lossy(&out.stderr))
-    {
-        // A public video plays without them.
-        logs::error(
-            plugin_id,
-            "the browser's cookies cannot be read; going on without them",
-        );
-        out = run()?;
-    }
+    // A public video plays without the account.
+    let out = with_or_without_account(plugin_id, ctx.cookies.any(), run, |out| {
+        (!out.status.success()).then(|| {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            // Browser cookies that cannot be read are left out from here on.
+            ctx.cookies.failed_to_read(&why);
+            why
+        })
+    })?;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -413,6 +493,60 @@ pub(super) fn extract_subtitles(v: &serde_json::Value) -> Vec<RemoteSubtitle> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_the_account_cannot_play_is_read_without_it() {
+        const NONE: &str = "ERROR: [x] 1: Requested format is not available.";
+        let asked = Mutex::new(Vec::new());
+        // Answers what reading gave, with (true) or without the account, and
+        // which ways were asked.
+        let read = |id: &str, own: Option<&'static str>, other: Option<&'static str>| {
+            let got = with_or_without_account(
+                id,
+                true,
+                |account| {
+                    asked.lock().unwrap().push(account);
+                    Ok((account, if account { own } else { other }))
+                },
+                |(_, why)| why.map(String::from),
+            )
+            .unwrap();
+            let mut ways = std::mem::take(&mut *asked.lock().unwrap());
+            ways.sort();
+            (got, ways)
+        };
+        let (own, other, both) = (vec![true], vec![false], vec![false, true]);
+
+        assert_eq!(read("a", None, None), ((true, None), both.clone()));
+        assert_eq!(read("a", None, None), ((true, None), own.clone()));
+
+        // One video that fails for another reason changes nothing for the next.
+        assert_eq!(
+            read("a", Some("ERROR: 500"), None),
+            ((false, None), both.clone())
+        );
+        assert_eq!(read("a", None, None).1, own);
+
+        // Both fail: what the account was told.
+        assert_eq!(read("a", Some(NONE), Some("private")).0, (true, Some(NONE)));
+
+        assert_eq!(read("a", Some(NONE), None).0, (false, None));
+        assert_eq!(
+            read("a", Some(NONE), None).1,
+            other,
+            "no wait for what fails"
+        );
+        // Only for members: the account after all.
+        assert_eq!(
+            read("a", None, Some("members")),
+            ((true, None), both.clone())
+        );
+        assert_eq!(
+            read("b", None, None).1,
+            both,
+            "other sources are not touched"
+        );
+    }
 
     #[test]
     fn a_language_without_a_vtt_of_its_own_falls_back_to_the_automatic_one() {
