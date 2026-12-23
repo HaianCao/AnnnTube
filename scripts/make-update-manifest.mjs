@@ -43,7 +43,7 @@ const SIGNING_CONTEXT = "AnnnTube update manifest v1\n";
  * signing, and the same manifest as signed text, which newer apps read. */
 function signed(manifest) {
   const key = loadKey(opt("--key") ?? DEFAULT_KEY);
-  const appKey = /UPDATE_PUBLIC_KEY: &str = "([0-9a-f]{64})"/.exec(
+  const appKey = /UPDATE_PUBLIC_KEY: &str =\s*"([0-9a-f]{64})"/.exec(
     readFileSync(join(root, "src-tauri", "src", "updater.rs"), "utf8"),
   )?.[1];
   if (appKey !== publicKeyHex(key)) {
