@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AnnnTube: xem gì cũng nét hơn</title>
-<meta name="description" content="Trình xem video miễn phí cho máy tính: làm nét hình ngay khi xem, thêm nguồn bạn thích bằng extension.">
+<title>AnnnTube: chỗ xem video của riêng bạn</title>
+<meta name="description" content="Trình xem video miễn phí cho máy tính: video trên mạng và phim trong máy ở cùng một chỗ, hình tự nét lên, thu nhỏ để vừa xem vừa làm việc.">
 <meta name="theme-color" content="#0a0817">
 <link rel="canonical" href="https://haiancao.github.io/AnnnTube/">
 <link rel="icon" href="img/icon.png">
 <meta property="og:type" content="website">
-<meta property="og:title" content="AnnnTube: xem gì cũng nét hơn">
-<meta property="og:description" content="Trình xem video miễn phí cho máy tính: làm nét hình ngay khi xem, thêm nguồn bạn thích bằng extension.">
+<meta property="og:title" content="AnnnTube: chỗ xem video của riêng bạn">
+<meta property="og:description" content="Trình xem video miễn phí cho máy tính: video trên mạng và phim trong máy ở cùng một chỗ, hình tự nét lên, thu nhỏ để vừa xem vừa làm việc.">
 <meta property="og:url" content="https://haiancao.github.io/AnnnTube/">
 <meta property="og:image" content="https://haiancao.github.io/AnnnTube/img/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -22,8 +22,9 @@
 <body>
 <nav><div class="wrap">
       <a class="logo" href="#hero"><img src="img/icon.png" width="40" height="40" alt="">AnnnTube</a>
-      <a class="hide" href="#picture"><span lang="vi">Hình ảnh</span><span lang="en">Picture</span></a>
       <a class="hide" href="#extensions">Extensions</a>
+      <a class="hide" href="#everyday"><span lang="vi">Hằng ngày</span><span lang="en">Every day</span></a>
+      <a class="hide" href="#picture"><span lang="vi">Hình ảnh</span><span lang="en">Picture</span></a>
       <a class="hide" href="#download"><span lang="vi">Tải về</span><span lang="en">Download</span></a>
       <button class="lang" type="button"><span lang="vi">English</span><span lang="en">Tiếng Việt</span></button>
     </div></nav>
@@ -33,26 +34,13 @@
   <input id="cmp" type="range" min="4" max="96" value="50" aria-label="So sánh hình trước và sau khi làm nét / Compare the picture before and after">
   <div class="bar" aria-hidden="true"><b><span lang="vi">Trước</span><span lang="en">Before</span></b><b><span lang="vi">Sau</span><span lang="en">After</span></b><i><svg width="30" height="20" viewBox="0 0 30 20" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 3 10l7 7M20 3l7 7-7 7"/></svg></i></div>
   <div class="wrap pitch">
-      <h1><span lang="vi">Xem gì cũng nét hơn</span><span lang="en">Everything you watch, sharper</span></h1>
-      <p><span lang="vi">AnnnTube là trình xem video cho máy tính, làm nét hình ngay trong lúc bạn xem. Phim trong máy hay video trên mạng đều được.</span><span lang="en">AnnnTube is a video player for your computer that sharpens the picture while you watch, from the movies on your drive to videos online.</span></p>
+      <h1><span lang="vi">Chỗ xem video của riêng bạn</span><span lang="en">Your own place to watch</span></h1>
+      <p><span lang="vi">Video trên mạng và phim trong máy, chung một chỗ. Hình tự nét lên. Xem dở thì lần sau xem tiếp, bận việc thì thu nhỏ để bên cạnh.</span><span lang="en">Videos online and movies on your drive, all in one place. The picture sharpens itself, you pick up where you stopped, and it shrinks to a corner while you work.</span></p>
       <a class="btn" data-main data-f="exe" href="https://github.com/HaianCao/AnnnTube/releases/download/v0.2.1/AnnnTube_0.2.1_x64-setup.exe"><span lang="vi">Tải miễn phí cho <span class="os-name">Windows</span></span><span lang="en">Free download for <span class="os-name">Windows</span></span></a>
       <small><span lang="vi">Không quảng cáo, không cần tạo tài khoản</span><span lang="en">No ads, no account needed</span></small>
     </div>
 </header>
 <main>
-  <section id="picture"><div class="wrap">
-    <h2><span lang="vi">Video mờ? Bật lên là khác ngay.</span><span lang="en">Blurry video? Turn it on and see.</span></h2>
-    <div class="eyes glow"><i class="aura" style="background-image:url(img/eye-ultra.webp)"></i>
-      <figure><img loading="lazy" src="img/eye-off.webp" width="1120" height="980" alt=""><figcaption><span lang="vi">Video gốc</span><span lang="en">Original</span></figcaption></figure>
-      <figure><img id="eye" loading="lazy" src="img/eye-ultra.webp" width="1120" height="980" alt=""><figcaption id="eye-name"><span lang="vi">Siêu nét</span><span lang="en">Ultra</span></figcaption></figure>
-    </div>
-    <div class="levels" id="levels">
-      <button type="button" data-l="light" aria-pressed="false"><strong><span lang="vi">Nhẹ</span><span lang="en">Light</span></strong><span lang="vi">Trong và tự nhiên</span><span lang="en">Clear and natural</span></button>
-      <button type="button" data-l="strong" aria-pressed="false"><strong><span lang="vi">Mạnh</span><span lang="en">Strong</span></strong><span lang="vi">Rực rỡ, nổi khối</span><span lang="en">Bright and bold</span></button>
-      <button type="button" data-l="ultra" aria-pressed="true"><strong><span lang="vi">Siêu nét</span><span lang="en">Ultra</span></strong><span lang="vi">Từng nét vẽ sắc lẹm</span><span lang="en">Every line razor sharp</span></button>
-    </div>
-  </div></section>
-
   <section class="ext" id="extensions"><div class="wrap">
     <h2><span lang="vi">Thích gì thì gắn thêm nấy</span><span lang="en">Make it yours, piece by piece</span></h2>
     <p class="big"><span lang="vi">Mỗi extension mở ra một điều mới. Ghép chúng lại, bạn có một AnnnTube không giống ai.</span><span lang="en">Every extension opens up something new. Put them together and AnnnTube is like no one else’s.</span></p>
@@ -71,6 +59,32 @@
     </div>
   </div></section>
 
+  <section id="everyday"><div class="wrap">
+    <h2><span lang="vi">Mở lên là muốn xem tiếp</span><span lang="en">Made to keep you watching</span></h2>
+    <div class="days">
+      <article class="float"><div><h3><span lang="vi">Làm việc cứ làm,<br>phim cứ chạy</span><span lang="en">Keep working, keep watching</span></h3></div><div class="desk"><div class="sheet" aria-hidden="true"><b></b><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><img lang="vi" loading="lazy" src="img/mini.webp" width="960" height="539" alt="Cửa sổ nhỏ của AnnnTube nổi trên một app khác"><img lang="en" loading="lazy" src="img/mini.webp" width="960" height="539" alt="AnnnTube's small window above another app"></div></article>
+      <article class="wide"><div><h3><span lang="vi">Đang dở chỗ nào, xem tiếp chỗ đó</span><span lang="en">Pick up where you left off</span></h3></div><img lang="vi" loading="lazy" src="img/continue-vi.webp" width="1400" height="398" alt="Hàng Tiếp tục xem trên trang chủ"><img lang="en" loading="lazy" src="img/continue-en.webp" width="1400" height="398" alt="The Continue Watching row on Home"></article>
+      <article class="tall"><div><h3><span lang="vi">Lướt Shorts thả ga</span><span lang="en">Shorts, one after another</span></h3></div><img lang="vi" loading="lazy" src="img/shorts-vi.webp" width="563" height="1001" alt="Một video ngắn đang phát"><img lang="en" loading="lazy" src="img/shorts-en.webp" width="563" height="1001" alt="A short video playing"></article>
+      <article><div><h3><span lang="vi">Không sót một câu thoại</span><span lang="en">Never miss a line</span></h3></div><img lang="vi" loading="lazy" src="img/subtitles-vi.webp" width="1000" height="568" alt="Phụ đề hiện trên video"><img lang="en" loading="lazy" src="img/subtitles-en.webp" width="1000" height="568" alt="Subtitles over a video"></article>
+      <article><div><h3><span lang="vi">Tắt hình, giữ tiếng</span><span lang="en">Sound only</span></h3><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div><img lang="vi" loading="lazy" src="img/audio-vi.webp" width="1000" height="568" alt="Chế độ chỉ nghe"><img lang="en" loading="lazy" src="img/audio-en.webp" width="1000" height="568" alt="Audio-only mode"></article>
+      <article class="find"><div><h3><span lang="vi">Tìm một lần, ra khắp nơi</span><span lang="en">Search once, find it anywhere</span></h3></div><div class="ask" aria-hidden="true"><b><span lang="vi">mèo con</span><span lang="en">kittens</span></b><i><span lang="vi">Trong máy</span><span lang="en">This computer</span></i><i>YouTube</i><i>SoundCloud</i><i>Internet Archive</i><i>…</i></div></article>
+      <article class="full"><div><h3><span lang="vi">Ổ đĩa sắp đầy? Thu nhỏ video lại.</span><span lang="en">Running out of space? Shrink your videos.</span></h3><p><span lang="vi">Bản gốc vẫn nằm trong Thùng rác, phòng khi bạn đổi ý.</span><span lang="en">Originals wait in the trash, in case you change your mind.</span></p></div><div class="bars" aria-hidden="true"><i><span lang="vi">Trước</span><span lang="en">Before</span></i><i><span lang="vi">Sau</span><span lang="en">After</span></i></div></article>
+    </div>
+  </div></section>
+
+  <section id="picture"><div class="wrap">
+    <h2><span lang="vi">Video mờ? Đã có app lo.</span><span lang="en">Blurry video? Leave it to the app.</span></h2>
+    <div class="eyes glow"><i class="aura" style="background-image:url(img/eye-ultra.webp)"></i>
+      <figure><img loading="lazy" src="img/eye-off.webp" width="1120" height="980" alt=""><figcaption><span lang="vi">Video gốc</span><span lang="en">Original</span></figcaption></figure>
+      <figure><img id="eye" loading="lazy" src="img/eye-ultra.webp" width="1120" height="980" alt=""><figcaption id="eye-name"><span lang="vi">Siêu nét</span><span lang="en">Ultra</span></figcaption></figure>
+    </div>
+    <div class="levels" id="levels">
+      <button type="button" data-l="light" aria-pressed="false"><strong><span lang="vi">Nhẹ</span><span lang="en">Light</span></strong><span lang="vi">Trong và tự nhiên</span><span lang="en">Clear and natural</span></button>
+      <button type="button" data-l="strong" aria-pressed="false"><strong><span lang="vi">Mạnh</span><span lang="en">Strong</span></strong><span lang="vi">Rực rỡ, nổi khối</span><span lang="en">Bright and bold</span></button>
+      <button type="button" data-l="ultra" aria-pressed="true"><strong><span lang="vi">Siêu nét</span><span lang="en">Ultra</span></strong><span lang="vi">Từng nét vẽ sắc lẹm</span><span lang="en">Every line razor sharp</span></button>
+    </div>
+  </div></section>
+
   <section class="look" data-t="studio"><div class="wrap">
     <div class="head">
       <div><h2><span lang="vi">Khoác màu bạn muốn</span><span lang="en">Dress it your way</span></h2></div>
@@ -83,17 +97,6 @@
       </div>
     </div>
     <div class="stage"><div class="win glow" lang="vi"><i class="aura" style="background-image:url(img/theme-studio-vi.webp)"></i><div class="clip"><img data-l="vi" loading="lazy" src="img/theme-studio-vi.webp" width="1600" height="1000" alt="Trang chủ của AnnnTube"></div></div><div class="win glow" lang="en"><i class="aura" style="background-image:url(img/theme-studio-vi.webp)"></i><div class="clip"><img data-l="en" loading="lazy" src="img/theme-studio-en.webp" width="1600" height="1000" alt="AnnnTube's home"></div></div></div>
-  </div></section>
-
-  <section id="everyday"><div class="wrap">
-    <h2><span lang="vi">Mở lên là muốn xem tiếp</span><span lang="en">Made to keep you watching</span></h2>
-    <div class="days">
-      <article class="wide"><div><h3><span lang="vi">Đang dở chỗ nào, xem tiếp chỗ đó</span><span lang="en">Pick up where you left off</span></h3></div><img lang="vi" loading="lazy" src="img/continue-vi.webp" width="1400" height="398" alt="Hàng Tiếp tục xem trên trang chủ"><img lang="en" loading="lazy" src="img/continue-en.webp" width="1400" height="398" alt="The Continue Watching row on Home"></article>
-      <article class="tall"><div><h3><span lang="vi">Lướt Shorts thả ga</span><span lang="en">Shorts, one after another</span></h3></div><img lang="vi" loading="lazy" src="img/shorts-vi.webp" width="563" height="1001" alt="Một video ngắn đang phát"><img lang="en" loading="lazy" src="img/shorts-en.webp" width="563" height="1001" alt="A short video playing"></article>
-      <article><div><h3><span lang="vi">Không sót một câu thoại</span><span lang="en">Never miss a line</span></h3></div><img lang="vi" loading="lazy" src="img/subtitles-vi.webp" width="1000" height="568" alt="Phụ đề hiện trên video"><img lang="en" loading="lazy" src="img/subtitles-en.webp" width="1000" height="568" alt="Subtitles over a video"></article>
-      <article><div><h3><span lang="vi">Tắt hình, giữ tiếng</span><span lang="en">Sound only</span></h3><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div><img lang="vi" loading="lazy" src="img/audio-vi.webp" width="1000" height="568" alt="Chế độ chỉ nghe"><img lang="en" loading="lazy" src="img/audio-en.webp" width="1000" height="568" alt="Audio-only mode"></article>
-      <article class="full"><div><h3><span lang="vi">Ổ đĩa sắp đầy? Thu nhỏ video lại.</span><span lang="en">Running out of space? Shrink your videos.</span></h3><p><span lang="vi">Bản gốc vẫn nằm trong Thùng rác, phòng khi bạn đổi ý.</span><span lang="en">Originals wait in the trash, in case you change your mind.</span></p></div><div class="bars" aria-hidden="true"><i><span lang="vi">Trước</span><span lang="en">Before</span></i><i><span lang="vi">Sau</span><span lang="en">After</span></i></div></article>
-    </div>
   </div></section>
 
   <section class="own-data" id="privacy"><div class="wrap">
@@ -109,7 +112,7 @@
 
   <section class="get" id="download"><div class="wrap grid"><div>
     <h2><span lang="vi">Cài hôm nay, tối xem luôn</span><span lang="en">Install today, watch tonight</span></h2>
-    <p class="big"><span lang="vi">Miễn phí. Bản <span class="ver">0.2.1</span> beta.</span><span lang="en">Free. Version <span class="ver">0.2.1</span> beta.</span></p>
+    <p class="big"><span lang="vi">Miễn phí. Bản <span class="ver">0.2.1</span><span class="beta"> beta</span>.</span><span lang="en">Free. Version <span class="ver">0.2.1</span><span class="beta"> beta</span>.</span></p>
     <div class="os">
       <a data-os="Windows" data-f="exe" href="https://github.com/HaianCao/AnnnTube/releases/download/v0.2.1/AnnnTube_0.2.1_x64-setup.exe"><strong><span lang="vi">Tải cho Windows</span><span lang="en">Get it for Windows</span></strong><span lang="vi">Windows 10 và 11</span><span lang="en">Windows 10 and 11</span></a>
       <a data-os="macOS" data-f="dmg" href="https://github.com/HaianCao/AnnnTube/releases/download/v0.2.1/AnnnTube_0.2.1_universal.dmg"><strong><span lang="vi">Tải cho Mac</span><span lang="en">Get it for Mac</span></strong><span lang="vi">Chip Apple hoặc Intel</span><span lang="en">Apple or Intel chip</span></a>
@@ -123,13 +126,13 @@
   <section id="faq"><div class="wrap faq">
     <h2><span lang="vi">Có thể bạn đang thắc mắc</span><span lang="en">You may be wondering</span></h2>
     <div>
-      <details open><summary><span lang="vi">Máy tôi có chạy được không?</span><span lang="en">Will it run on my computer?</span></summary><p><span lang="vi">Xem video thì máy phổ thông là đủ. Mức Siêu nét cần card đồ họa khỏe hơn, máy không theo kịp thì app tự chuyển sang mức nhẹ hơn.</span><span lang="en">An ordinary computer is enough for watching. Ultra needs a stronger graphics card, and the app steps down by itself when yours cannot keep up.</span></p></details>
+      <details open><summary><span lang="vi">Tôi chưa dùng bao giờ, có khó không?</span><span lang="en">I have never used it. Is it hard?</span></summary><p><span lang="vi">Không. Lần đầu mở, app chỉ cho bạn từng bước: thêm nguồn, xem video, lướt Shorts, đưa phim trong máy vào. Mất khoảng hai phút, quen rồi thì bỏ qua cũng được.</span><span lang="en">No. The first time you open it, the app walks you through adding a source, watching, browsing Shorts and adding your own movies. It takes about two minutes, and you can skip it.</span></p></details>
+      <details><summary><span lang="vi">Máy tôi có chạy được không?</span><span lang="en">Will it run on my computer?</span></summary><p><span lang="vi">Xem video thì máy phổ thông là đủ. App tự chọn mức làm nét cao nhất mà máy bạn chạy mượt, máy yếu thì dùng mức nhẹ hơn. Nếu muốn đỡ tốn pin, bạn tắt làm nét trong lúc xem.</span><span lang="en">An ordinary computer is enough for watching. The app picks the sharpest level yours runs smoothly and uses a lighter one when it cannot keep up. To save battery, turn sharpening off while you watch.</span></p></details>
       <details><summary><span lang="vi">App có gửi dữ liệu gì về không?</span><span lang="en">Does the app send anything back?</span></summary><p><span lang="vi">Không. App chỉ tự lên mạng để xem có bản mới không, lấy danh sách extension, tải những phần cần để phát video và hỏi gợi ý từ các nguồn bạn đã cài.</span><span lang="en">No. On its own it goes online only to check for a new version, get the extension list, fetch the parts it needs to play videos, and ask the sources you installed for suggestions.</span></p></details>
       <details><summary><span lang="vi">Extension có an toàn không?</span><span lang="en">Are extensions safe?</span></summary><p><span lang="vi">Trước khi cài, app cho bạn thấy extension được phép làm gì và kết nối tới đâu. Bạn tắt hoặc gỡ lúc nào cũng được.</span><span lang="en">Before you install one, the app shows what it may do and which sites it connects to. Turn it off or remove it any time.</span></p></details>
       <details><summary><span lang="vi">Sao máy cảnh báo khi tôi mở bộ cài?</span><span lang="en">Why does my computer warn me about the installer?</span></summary><p><span lang="vi">Vì AnnnTube còn mới và chưa có chứng chỉ trả phí của Microsoft và Apple. Trên Windows, chọn “Thông tin thêm” rồi “Vẫn chạy”. Trên Mac, cho phép mở trong Cài đặt hệ thống, mục Quyền riêng tư &amp; Bảo mật. Chỉ làm vậy với file tải từ trang này.</span><span lang="en">AnnnTube is new and does not have the paid certificates of Microsoft and Apple yet. On Windows, choose “More info”, then “Run anyway”. On a Mac, allow it in System Settings, under Privacy &amp; Security. Do this only for files from this page.</span></p></details>
       <details><summary><span lang="vi">Có xem được mọi video trên mạng không?</span><span lang="en">Can it play every video online?</span></summary><p><span lang="vi">Không phải tất cả. Phim có khóa bản quyền của các dịch vụ trả phí không phát được, và một số nguồn cần bạn đăng nhập.</span><span lang="en">Not every one. Copy-protected movies from paid services do not play, and some sources need you to sign in.</span></p></details>
       <details><summary><span lang="vi">Cập nhật có phiền không?</span><span lang="en">Are updates a hassle?</span></summary><p><span lang="vi">Trên Windows, app báo khi có bản mới và bạn bấm để cập nhật. Trên Mac và Linux, bạn tải bản mới ở trang này.</span><span lang="en">On Windows, the app tells you about a new version and you click to update. On Mac and Linux, get the new version from this page.</span></p></details>
-      <details><summary><span lang="vi">Beta nghĩa là sao?</span><span lang="en">What does beta mean?</span></summary><p><span lang="vi">App dùng được hằng ngày nhưng vẫn có thể có lỗi, nhất là trên Mac và Linux. Gặp lỗi, bạn báo giúp để bản sau tốt hơn.</span><span lang="en">It is ready for everyday use but may still have bugs, more so on Mac and Linux. Tell us when you meet one and the next version will be better.</span></p></details>
     </div>
   </div></section>
 </main>
@@ -141,7 +144,7 @@
   <div class="wrap">
     <div class="cols">
       <div><a class="logo" href="#hero"><img src="img/icon.png" width="40" height="40" alt="">AnnnTube</a><p><span lang="vi">Trình xem video miễn phí cho Windows, Mac và Linux.</span><span lang="en">A free video player for Windows, Mac and Linux.</span></p></div>
-      <div><h3><span lang="vi">Khám phá</span><span lang="en">Explore</span></h3><a href="#picture"><span lang="vi">Hình ảnh</span><span lang="en">Picture</span></a><a href="#extensions">Extensions</a><a href="#privacy"><span lang="vi">Quyền riêng tư</span><span lang="en">Privacy</span></a><a href="#download"><span lang="vi">Tải về</span><span lang="en">Download</span></a></div>
+      <div><h3><span lang="vi">Khám phá</span><span lang="en">Explore</span></h3><a href="#extensions">Extensions</a><a href="#everyday"><span lang="vi">Hằng ngày</span><span lang="en">Every day</span></a><a href="#picture"><span lang="vi">Hình ảnh</span><span lang="en">Picture</span></a><a href="#privacy"><span lang="vi">Quyền riêng tư</span><span lang="en">Privacy</span></a><a href="#download"><span lang="vi">Tải về</span><span lang="en">Download</span></a></div>
       <div><h3><span lang="vi">Trợ giúp</span><span lang="en">Help</span></h3><a href="#faq"><span lang="vi">Câu hỏi thường gặp</span><span lang="en">Questions</span></a><a href="https://github.com/HaianCao/AnnnTube/issues"><span lang="vi">Báo lỗi, góp ý</span><span lang="en">Report a problem</span></a><a href="https://github.com/HaianCao/AnnnTube/releases"><span lang="vi">Các phiên bản</span><span lang="en">All versions</span></a></div>
       <div><h3><span lang="vi">Lập trình viên</span><span lang="en">Developers</span></h3><a href="https://github.com/HaianCao/AnnnTube"><span lang="vi">Mã nguồn</span><span lang="en">Source code</span></a><a href="https://github.com/HaianCao/annntube-extensions"><span lang="vi">Viết extension</span><span lang="en">Build an extension</span></a></div>
     </div>

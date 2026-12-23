@@ -8,7 +8,7 @@
   };
   const setLang = (l) => {
     root.lang = l;
-    document.title = l === "vi" ? "AnnnTube: xem gì cũng nét hơn" : "AnnnTube: everything you watch, sharper";
+    document.title = l === "vi" ? "AnnnTube: chỗ xem video của riêng bạn" : "AnnnTube: your own place to watch";
   };
   setLang(store() || (/^vi/i.test(navigator.language) ? "vi" : "en"));
   $(".lang").onclick = () => {
@@ -245,6 +245,7 @@
         if (r.draft || need.some((f) => !at[f])) continue;
         $$("[data-f]").forEach((a) => (a.href = at[a.dataset.f]));
         $$(".ver").forEach((e) => (e.textContent = r.tag_name.replace(/^v/, "")));
+        $$(".beta").forEach((e) => (e.hidden = !r.prerelease));
         break;
       }
     })
