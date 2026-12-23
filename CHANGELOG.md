@@ -11,6 +11,7 @@ What users notice in each version. Versions follow
 
 ### Changed
 
+- On Windows, videos, searches and Home start sooner: yt-dlp is kept unpacked, so it no longer unpacks itself each time it runs. It is downloaded once more for this (24 MB).
 - A video longer than 10 minutes opens in the usual player, even when its link is that of a Short or a reel.
 
 ### Fixed

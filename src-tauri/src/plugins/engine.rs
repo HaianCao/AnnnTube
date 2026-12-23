@@ -23,8 +23,129 @@ pub(super) fn app_engine_path(app: &AppHandle) -> PathBuf {
     dir.join(engine_bin_name())
 }
 
+/// yt-dlp for Windows also comes unpacked, as a folder. The single file unpacks
+/// itself anew each time it starts, which takes seconds. Each version gets a
+/// folder of its own, `yt-dlp-<time>`: one in use can be neither replaced nor
+/// renamed. A folder has that name only once it is complete.
+const UNPACKED: &str = "yt-dlp-";
+const UNPACKED_ASSET: &str = "yt-dlp_win.zip";
+
+/// The unpacked versions in `bin`, newest first.
+fn unpacked_engines(bin: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<(u64, PathBuf)> = std::fs::read_dir(bin)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let at = e
+                .file_name()
+                .to_str()?
+                .strip_prefix(UNPACKED)?
+                .parse()
+                .ok()?;
+            Some((at, e.path()))
+        })
+        .collect();
+    found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    found.into_iter().map(|(_, dir)| dir).collect()
+}
+
+fn unpacked_engine(bin: &Path) -> Option<PathBuf> {
+    unpacked_engines(bin)
+        .into_iter()
+        .map(|dir| dir.join(engine_bin_name()))
+        .find(|exe| exe.is_file())
+}
+
+/// Deletes what the newest unpacked version replaces, as far as nothing runs
+/// from it.
+fn remove_replaced_engines(bin: &Path) {
+    let Some(current) = unpacked_engine(bin) else {
+        return;
+    };
+    for dir in unpacked_engines(bin) {
+        // The program first: while it runs it cannot be deleted, and then its
+        // folder has to stay whole.
+        if !current.starts_with(&dir) && std::fs::remove_file(dir.join(engine_bin_name())).is_ok() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    let _ = std::fs::remove_file(bin.join(engine_bin_name()));
+}
+
+/// Unpacks `zip` into a new folder of `bin`.
+fn unpack_engine(zip: &Path, bin: &Path) -> Result<(), String> {
+    let at = crate::utils::now_ms();
+    let part = bin.join(format!("unpacking-{at}"));
+    let result = (|| {
+        std::fs::create_dir_all(&part).map_err(|e| e.to_string())?;
+        // Part of Windows 10 and later; by its full path, so that no other
+        // program of that name runs.
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let mut cmd = silent_cmd(Path::new(&root).join("System32").join("tar.exe"));
+        cmd.arg("-xf").arg(zip).arg("-C").arg(&part);
+        let out = run_output_with_timeout(cmd, Duration::from_secs(120))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        if !part.join(engine_bin_name()).is_file() {
+            return Err(format!("no {} in the archive", engine_bin_name()));
+        }
+        let done = bin.join(format!("{UNPACKED}{at}"));
+        // A virus scanner may still be reading the new files.
+        for _ in 0..20 {
+            if std::fs::rename(&part, &done).is_ok() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        std::fs::rename(&part, &done).map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&part);
+    }
+    result
+}
+
+fn asset_url(name: &str) -> String {
+    format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{name}")
+}
+
+fn download_unpacked(
+    app: &AppHandle,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), String> {
+    let single = app_engine_path(app);
+    let bin = single.parent().ok_or("no folder")?;
+    let zip = bin.join(UNPACKED_ASSET);
+    let result = crate::utils::download_to_file(&asset_url(UNPACKED_ASSET), &zip, on_progress)
+        .and_then(|()| unpack_engine(&zip, bin));
+    let _ = std::fs::remove_file(&zip);
+    result?;
+    remove_replaced_engines(bin);
+    Ok(())
+}
+
+/// Gets the unpacked version for someone who has the single file, which goes
+/// on working meanwhile and if this fails.
+fn unpack_in_background(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _guard = engine_lock();
+        let single = app_engine_path(&app);
+        if single.parent().and_then(unpacked_engine).is_none() {
+            if let Err(e) = download_unpacked(&app, &mut |_, _| {}) {
+                eprintln!("[engine] the unpacked yt-dlp: {e}");
+            }
+        }
+    });
+}
+
 pub fn ytdlp_path(app: &AppHandle) -> PathBuf {
     let local = app_engine_path(app);
+    if let Some(unpacked) = local.parent().and_then(unpacked_engine) {
+        return unpacked;
+    }
     if local.exists() {
         return local;
     }
@@ -91,13 +212,21 @@ fn engine_asset() -> &'static str {
 pub(super) fn download_engine(app: &AppHandle) -> Result<(), String> {
     let dest = app_engine_path(app);
     crate::utils::remove_stale_copies(&dest);
-    let url = format!(
-        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/{}",
-        engine_asset()
-    );
     let mut progress = crate::utils::ProgressEmitter::new(app, "engine-download");
+    if cfg!(windows) {
+        match download_unpacked(app, &mut |got, total| progress.update(got, total)) {
+            Ok(()) => {
+                progress.finish(None);
+                return Ok(());
+            }
+            // The single file needs no unpacking by the app.
+            Err(e) => eprintln!("[engine] the unpacked yt-dlp: {e}"),
+        }
+    }
     let result =
-        crate::utils::download_to_file(&url, &dest, &mut |got, total| progress.update(got, total));
+        crate::utils::download_to_file(&asset_url(engine_asset()), &dest, &mut |got, total| {
+            progress.update(got, total)
+        });
     progress.finish(result.as_ref().err());
     result.map_err(|e| err!("engine.download", e = e))?;
     #[cfg(unix)]
@@ -134,9 +263,19 @@ pub(super) async fn ensure_engine(app: &AppHandle) -> Result<(), String> {
             return Ok(());
         }
         // Copies set aside last run while they were running are free by now.
-        crate::utils::remove_stale_copies(&app_engine_path(&app));
-        if !plugin_engine_status(app.clone()).installed {
+        let single = app_engine_path(&app);
+        crate::utils::remove_stale_copies(&single);
+        if let Some(bin) = single.parent() {
+            remove_replaced_engines(bin);
+        }
+        // One the app downloaded is whole once it is there. Only another
+        // one, found on the computer, is tried first: that takes seconds.
+        let own = ytdlp_path(&app).is_absolute();
+        if !own && !plugin_engine_status(app.clone()).installed {
             download_engine(&app)?;
+        }
+        if cfg!(windows) && single.is_file() {
+            unpack_in_background(&app);
         }
         READY.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
@@ -157,6 +296,17 @@ pub async fn install_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String
     .map_err(|e| e.to_string())?
 }
 
+/// The version of the newest release: the page of the latest one leads to its own.
+fn latest_version() -> Option<String> {
+    let resp = crate::utils::http_client()
+        .get("https://github.com/yt-dlp/yt-dlp/releases/latest")
+        .timeout(Duration::from_secs(15))
+        .send()
+        .ok()?;
+    let (_, tag) = resp.url().path().split_once("/releases/tag/")?;
+    Some(tag.to_string())
+}
+
 #[tauri::command]
 pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String> {
     crate::platform::require(crate::platform::capabilities().external_engine, "engine")?;
@@ -167,6 +317,22 @@ pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String>
         let mut progress = crate::utils::ProgressEmitter::new(&app, "engine-update");
         progress.update(0, None);
         let bin = ytdlp_path(&app);
+        if app_engine_path(&app)
+            .parent()
+            .is_some_and(|dir| bin.starts_with(dir) && unpacked_engine(dir).is_some())
+        {
+            // An unpacked yt-dlp does not update itself.
+            let now = plugin_engine_status(app.clone());
+            let result = if now.version.is_some() && now.version == latest_version() {
+                Ok(())
+            } else {
+                download_unpacked(&app, &mut |got, total| progress.update(got, total))
+                    .map_err(|e| err!("engine.update", e = e))
+            };
+            progress.finish(result.as_ref().err());
+            result?;
+            return Ok(plugin_engine_status(app));
+        }
         let (mut cmd, _temp) = engine_cmd(&bin);
         let result = cmd
             .arg("-U")
@@ -187,4 +353,69 @@ pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String>
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_unpacked_version_is_used_and_the_others_go() {
+        let bin = std::env::temp_dir().join(format!("annntube-engine-{}", now_ms()));
+        let put = |dir: &str| {
+            std::fs::create_dir_all(bin.join(dir)).unwrap();
+            std::fs::write(bin.join(dir).join(engine_bin_name()), "x").unwrap();
+        };
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(engine_bin_name()), "x").unwrap();
+        assert_eq!(unpacked_engine(&bin), None);
+        remove_replaced_engines(&bin);
+        assert!(bin.join(engine_bin_name()).exists(), "nothing replaces it");
+
+        put("yt-dlp-900");
+        put("yt-dlp-1000");
+        put("unpacking-2000");
+        // One whose program is gone, deleted by a virus scanner say.
+        std::fs::create_dir_all(bin.join("yt-dlp-3000")).unwrap();
+        let newest = bin.join("yt-dlp-1000").join(engine_bin_name());
+        assert_eq!(unpacked_engine(&bin), Some(newest.clone()));
+        remove_replaced_engines(&bin);
+        assert!(newest.exists());
+        assert!(!bin.join("yt-dlp-900").exists());
+        assert!(!bin.join(engine_bin_name()).exists());
+        std::fs::remove_dir_all(bin).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn an_archive_is_unpacked_whole_or_not_at_all() {
+        let bin = std::env::temp_dir().join(format!("annntube-unpack-{}", now_ms()));
+        std::fs::create_dir_all(bin.join("src/_internal")).unwrap();
+        std::fs::write(bin.join("src/yt-dlp.exe"), "x").unwrap();
+        std::fs::write(bin.join("src/_internal/a.dll"), "y").unwrap();
+        let pack = |name: &str, what: &str| {
+            let ok = std::process::Command::new("C:\\Windows\\System32\\tar.exe")
+                .args(["-a", "-cf"])
+                .arg(bin.join(name))
+                .arg("-C")
+                .arg(bin.join("src"))
+                .arg(what)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+            bin.join(name)
+        };
+        let without = pack("no.zip", "_internal");
+        assert!(unpack_engine(&without, &bin).is_err());
+        assert_eq!(unpacked_engine(&bin), None);
+        unpack_engine(&pack("all.zip", "."), &bin).unwrap();
+        let exe = unpacked_engine(&bin).unwrap();
+        assert!(exe.with_file_name("_internal").join("a.dll").exists());
+        let left = std::fs::read_dir(&bin).unwrap().flatten();
+        assert!(!left
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .any(|n| n.starts_with("unpacking-")));
+        std::fs::remove_dir_all(bin).unwrap();
+    }
 }
