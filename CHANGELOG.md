@@ -7,6 +7,7 @@ What users notice in each version. Versions follow
 
 ### Added
 
+- A source that opens videos by link only says so on its page in Extensions.
 - Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.
 
 ### Changed

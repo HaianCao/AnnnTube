@@ -499,6 +499,10 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           const canRecommend = isInst ? selected.plugin.capabilities.recommend : !!selected.market.search_prefix;
           const canDownload = isInst ? selected.plugin.capabilities.download : kind === "source";
           const hasFeed = isInst && !!selected.plugin.capabilities.feed;
+          // Nothing to browse: videos of this source open by their link. What a
+          // script offers is known once it is installed.
+          const linkOnly =
+            kind === "source" && id !== "local" && !canSearch && !canRecommend && !hasFeed && (isInst || !marketItem?.main_url);
           const feedLogin = isInst && !!selected.plugin.capabilities.feed_login;
           // An update waiting for review shows what the new version asks for.
           const showNew = !isInst || !!marketItem?.update_needs_review;
@@ -520,11 +524,13 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     <span className="pill-tag">v{version}</span>
                     <span className="pill-tag">{kindLabel(kind)}</span>
                     {id === "local" && <span className="pill-tag">{t("ext.defaultTag")}</span>}
+                    {linkOnly && <span className="pill-tag">{t("ext.linkOnly")}</span>}
                   </div>
                   <div className="ext-detail-author">
                     {author}{license ? ` · ${license}` : ""}
                   </div>
                   <p className="ext-detail-desc">{desc}</p>
+                  {linkOnly && <p className="ext-review-note">{t("ext.linkOnlyNote")}</p>}
 
                   {isInst && marketItem?.has_update && marketItem.update_needs_review && (
                     <p className="ext-review-note">{t("ext.updateNeedsReview")}</p>
