@@ -14,7 +14,7 @@ Video trên mạng và phim trong máy, chung một trình phát đẹp và gọ
 
 <a href="https://haiancao.github.io/AnnnTube/video/annntube-vi.mp4"><img src=".github/assets/film-vi.webp" width="860" alt="AnnnTube khi đang dùng: trang chủ, xem tiếp chỗ dở, chạy tiếp ở góc, trong cửa sổ nhỏ, với nhiều màu giao diện"></a>
 
-<sub>▶ Bấm để xem trọn video, chưa đến 2 phút, có nhạc</sub>
+<sub>▶ Bấm để xem trọn video, hơn 2 phút, có nhạc</sub>
 
 </div>
 

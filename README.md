@@ -14,7 +14,7 @@ Videos online and movies on your drive, together in one calm, good-looking playe
 
 <a href="https://haiancao.github.io/AnnnTube/video/annntube-en.mp4"><img src=".github/assets/film-en.webp" width="860" alt="AnnnTube in motion: the home page, a video resuming, playing on in the corner, in a small window, in new colours"></a>
 
-<sub>▶ Click for the whole film, under two minutes, with sound</sub>
+<sub>▶ Click for the whole film, just over two minutes, with sound</sub>
 
 </div>
 
