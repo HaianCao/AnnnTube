@@ -267,6 +267,69 @@ button:active:not(:disabled) { transform: scale(0.97); }
 
 .main { flex: 1; overflow-y: auto; padding: 18px 24px 44px; }
 
+/* ---------- What a theme adds (decor.ts) ---------- */
+.decor { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+/* Under the page, which has no background of its own, and over the body's. */
+.decor-behind { z-index: -1; }
+/* Over the cards and what is on them, under the top bar and all that opens. */
+.decor-front { z-index: 7; }
+.decor-canvas { position: absolute; inset: 0; }
+.decor-piece { display: block; }
+.decor-piece img { display: block; }
+.decor-piece > span { display: block; height: 100%; }
+.decor-tap { cursor: pointer; pointer-events: auto; }
+.decor-strip { width: 100%; background-repeat: repeat-x; background-size: auto 100%; }
+.decor-place-topbar { position: absolute; top: 56px; left: 0; right: 0; }
+.decor-at-topbar { position: absolute; inset: 0 0 auto; }
+.decor-place-ground { position: absolute; inset: 0; }
+.decor-at-ground { position: absolute; bottom: 0; }
+.decor-at-ground:not(.decor-strip) { transform: translateX(-50%); }
+.decor-at-ground img { transform-origin: 50% 100%; }
+.logo { position: relative; }
+.decor-place-logo { position: absolute; left: 0; top: 0; width: 30px; pointer-events: none; }
+.decor-at-logo { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); }
+.decor-at-logo img { max-width: none; }
+/* Stands on the note at the bottom: smaller where the menu leaves less room,
+   and gone where it would be too small to make out. */
+.decor-place-sidebar {
+  position: relative; container-type: size; min-height: 0; margin: auto 0 -5px;
+  anchor-name: --decor-sidebar;
+}
+/* Around the pictures of the sidebar, wherever they are, and out of it. Not
+   where the system's web view cannot place it by them. */
+.decor-spread { display: none; }
+@supports (top: anchor(top)) {
+  .decor-spread {
+    display: block; position: fixed; z-index: -1; pointer-events: none; position-anchor: --decor-sidebar;
+    width: calc(anchor-size(height) * var(--spread)); height: calc(anchor-size(height) * var(--spread));
+    left: calc(anchor(center) - anchor-size(height) * var(--spread) / 2);
+    top: calc(anchor(top) + anchor-size(height) * (var(--y) - var(--spread) / 2));
+  }
+}
+.decor-place-sidebar + .side-note { margin-top: 0; }
+.decor-at-sidebar { position: absolute; inset: 0; }
+.decor-at-sidebar img { width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; transform-origin: 50% 100%; }
+@container (max-height: 80px) { .decor-at-sidebar { display: none; } }
+.decor-passer { position: absolute; left: 0; animation: decor-cross 20s linear; }
+.decor-passer img { display: block; animation: decor-glide 3.4s ease-in-out infinite alternate; }
+.decor-sway { animation: decor-sway 4.5s ease-in-out infinite alternate; }
+.decor-bob { animation: decor-bob 2.4s ease-in-out infinite alternate; }
+.decor-hop { transform-origin: 50% 100%; animation: decor-hop .7s ease-out; }
+.decor-glow { animation: decor-glow 3.8s ease-in-out infinite alternate; }
+@keyframes decor-glow { 0% { opacity: .72; } 35% { opacity: 1; } 55% { opacity: .82; } 100% { opacity: .95; } }
+@keyframes decor-cross { from { transform: translateX(-110%); } to { transform: translateX(100vw); } }
+@keyframes decor-glide { from { transform: translateY(-10px) rotate(-2.5deg); } to { transform: translateY(12px) rotate(2deg); } }
+@keyframes decor-sway { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }
+@keyframes decor-bob { from { transform: translateY(0); } to { transform: translateY(-5px); } }
+@keyframes decor-hop {
+  0% { transform: scale(1, 1); }
+  15% { transform: scale(1.1, .86); }
+  45% { transform: translateY(-20px) scale(.95, 1.06); }
+  75% { transform: scale(1.06, .93); }
+  100% { transform: scale(1, 1); }
+}
+@media (prefers-reduced-motion: reduce) { .decor-sway, .decor-bob, .decor-glow, .decor-hop { animation: none; } }
+
 /* ---------- Library Toolbar & Cards ---------- */
 .continue-row h3 { margin: 2px 0 12px; font-size: 16.5px; font-weight: 600; }
 /* One row of cards with round buttons on its sides, centred on the thumbnails. */
@@ -1568,7 +1631,7 @@ select option {
 .ext-settings { display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
 .ext-setting { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .ext-setting .field-input, .ext-setting .setting-select { width: 100%; }
-.ext-setting input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.ext-setting input[type="checkbox"], .setting-check { width: 18px; height: 18px; accent-color: var(--accent); }
 .ext-setting-forget { font-size: 12px; padding: 4px 10px; }
 .ext-settings-error { font-size: 12px; color: #ef4444; align-self: center; }
 .ext-logs-list {

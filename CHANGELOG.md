@@ -7,6 +7,7 @@ What users notice in each version. Versions follow
 
 ### Added
 
+- Themes can do more than colours: things that fall, pictures in the menu and on the logo, pictures that fly by and, on Windows, pictures that reach out over the corners of the window. They stop while a video fills the window, follow the system's setting for less movement, and can be turned off in Settings.
 - A source that opens videos by link only says so on its page in Extensions.
 - Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.
 

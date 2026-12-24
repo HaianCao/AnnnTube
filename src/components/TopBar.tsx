@@ -12,6 +12,7 @@ import {
   WinMinIcon,
   WinRestoreIcon,
 } from "./Icons";
+import { DecorPlace } from "./ThemeDecor";
 
 /** The bar at the top: menu, logo, search with suggestions and the window's
  * own buttons. The window is moved by any part of it that is not a control. */
@@ -62,6 +63,7 @@ export function TopBar({
         </button>
         <div className="logo" {...pressable(onHome, t("nav.home"))}>
           <BrandLogo size={30} />
+          <DecorPlace place="logo" />
           <span className="logo-text">
             Annn<span className="logo-accent">Tube</span>
           </span>

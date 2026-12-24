@@ -17,6 +17,7 @@ import { CollectionPage } from "./components/CollectionPage";
 import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
 import { detailsForStorage, pickDetails, setCardThumbnailRules, sourceLine, storedDetails } from "./mediaFormat";
+import { ThemeDecor } from "./components/ThemeDecor";
 import { applyTheme, loadTheme, restoreCustomThemeVars, THEMES, type ThemeId } from "./theme";
 import { ONBOARDED_KEY, restorePrefs, THEME_KEY } from "./prefs";
 import { NO_SUBTITLE } from "./subtitles";
@@ -1130,6 +1131,7 @@ export default function App() {
 
   return (
     <div className={`app${maximized ? " is-max" : ""}`}>
+      <ThemeDecor paused={watching || !!shortsFeed} />
       <TopBar
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((o) => !o)}

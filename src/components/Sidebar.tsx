@@ -14,6 +14,7 @@ import {
   SettingsIcon,
   ShortsIcon,
 } from "./Icons";
+import { DecorPlace } from "./ThemeDecor";
 
 export type View = "home" | "shorts" | "continue" | "all" | "history" | "queue" | "extensions" | "settings";
 
@@ -88,6 +89,7 @@ export function Sidebar({
             <span className="update-badge">{update.version}</span>
           </button>
         )}
+        <DecorPlace place="sidebar" />
         <div className="side-note">
           <div className="side-note-label">{t("nav.scanningDir")}</div>
           <div className="side-path" title={root}>{root || "..."}</div>

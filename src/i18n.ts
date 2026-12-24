@@ -281,6 +281,8 @@ const VI = {
   "tour.end": "Bạn đã biết mọi thứ cần để bắt đầu. Muốn xem lại hướng dẫn, vào Cài đặt.",
   "settings.guide": "Hướng dẫn sử dụng",
   "settings.guideDesc": "Xem lại màn chào và đi từng bước cùng app",
+  "settings.decor": "Hiệu ứng của theme",
+  "settings.decorDesc": "Hình rơi, hình trang trí và hình bay ngang. Tắt đi thì chỉ còn màu sắc",
   "settings.guideBtn": "Xem hướng dẫn",
 
   // Settings
@@ -909,6 +911,8 @@ const EN: Record<I18nKey, string> = {
   "tour.end": "That's all you need to start. To see this guide again, go to Settings.",
   "settings.guide": "How to use the app",
   "settings.guideDesc": "See the welcome page and the step by step guide again",
+  "settings.decor": "Theme effects",
+  "settings.decorDesc": "Pictures that fall, decorate and fly by. Off, only the colours stay",
   "settings.guideBtn": "Show the guide",
 
   "settings.title": "Settings",

@@ -13,7 +13,8 @@ import {
   updateYtdlpEngine,
 } from "../api";
 import { saveEnhance, storedEnhance, type EnhanceMode } from "../enhance";
-import { COMPRESS_PRESET_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
+import { decorIsOn, useThemeDecor } from "../decor";
+import { COMPRESS_PRESET_KEY, DECOR_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
 import { THEMES, type ThemeId } from "../theme";
 import { useI18n, type I18nKey, type Lang } from "../i18n";
 import { useCapabilities } from "../capabilities";
@@ -67,6 +68,8 @@ export default function SettingsPanel({
 }: Props) {
   const { lang, setLang, availableLangs, t } = useI18n();
   const caps = useCapabilities();
+  const themeDecor = useThemeDecor();
+  const [decorOn, setDecorOn] = useState(decorIsOn);
   const [dbDir, setDbDir] = useState("");
   const [defaultRoot, setDefaultRoot] = useState("");
   const [stats, setStats] = useState<StorageStats | null>(null);
@@ -188,6 +191,24 @@ export default function SettingsPanel({
           </div>
           <button className="ghost-btn" onClick={onShowGuide}>{t("settings.guideBtn")}</button>
         </div>
+        {themeDecor && (
+          <div className="setting-row" style={{ marginBottom: 12 }}>
+            <div>
+              <div className="setting-label">{t("settings.decor")}</div>
+              <div className="setting-desc">{t("settings.decorDesc")}</div>
+            </div>
+            <input
+              type="checkbox"
+              className="setting-check"
+              aria-label={t("settings.decor")}
+              checked={decorOn}
+              onChange={(e) => {
+                setDecorOn(e.target.checked);
+                setPref(DECOR_KEY, e.target.checked ? "on" : "off");
+              }}
+            />
+          </div>
+        )}
         <div className="theme-grid">
           {THEMES.map((th) => {
             const active = theme === th.id;
