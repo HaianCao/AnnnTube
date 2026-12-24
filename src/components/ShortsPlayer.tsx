@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
-import { detailsForStorage } from "../mediaFormat";
+import { detailsForStorage, isLive } from "../mediaFormat";
 import {
   addHistory,
   pluginResolve,
@@ -453,7 +453,7 @@ export function ShortsPlayer({
               <MiniWindowIcon size={16} />
             </button>
           )}
-          {current.canDownload && onDownload && (
+          {current.canDownload && onDownload && !isLive(current.details) && (
             <button
               className="shorts-nav-btn"
               onClick={() => onDownload(current.key, resolvedTitles[current.key] ?? current.title)}

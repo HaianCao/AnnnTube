@@ -44,6 +44,28 @@ describe("cards from the keyboard", () => {
     expect(onPlay).not.toHaveBeenCalled();
   });
 
+  it("offers no download of what is on air, which never ends", () => {
+    fakeBackend();
+    const card = (live_status: "is_live" | "was_live") => (
+      <RemoteCard
+        title="VOV"
+        subtitle="Radio"
+        thumbnail={null}
+        duration={0}
+        details={{ live_status }}
+        canDownload
+        onPlay={vi.fn()}
+        onDownload={vi.fn()}
+      />
+    );
+    const { unmount } = renderApp(card("is_live"));
+    expect(screen.getByRole("button", { name: "Watch" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    unmount();
+    renderApp(card("was_live"));
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+  });
+
   it("a list card opens with Enter and says what it is", async () => {
     const user = userEvent.setup();
     fakeBackend();

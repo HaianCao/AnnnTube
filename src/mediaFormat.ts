@@ -127,6 +127,9 @@ const DETAIL_KEYS = [
   "language",
 ] as const satisfies readonly (keyof MediaDetails)[];
 
+/** On air now: it has no end, so downloading it would fill the disk. */
+export const isLive = (details: MediaDetails | null | undefined) => details?.live_status === "is_live";
+
 /** Copies only the MediaDetails fields out of a larger object. */
 export function pickDetails(src: MediaDetails | null | undefined): MediaDetails {
   const out: MediaDetails = {};

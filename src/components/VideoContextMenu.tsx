@@ -1,5 +1,6 @@
 import { clearProgress, markWatched, revealInFolder } from "../api";
 import { useI18n } from "../i18n";
+import { isLive } from "../mediaFormat";
 import type { VideoItem } from "../types";
 import { ContextMenu } from "./ContextMenu";
 import { CheckIcon, DownloadIcon, FolderIcon, PlusIcon, RotateCcwIcon, TrashIcon } from "./Icons";
@@ -65,17 +66,19 @@ export function VideoContextMenu({
         </button>
       )}
       {menu.item.sourceId && menu.item.sourceId !== "local" ? (
-        <button
-          role="menuitem"
-          onClick={() => {
-            const item = menu.item;
-            onClose();
-            onDownload(item);
-          }}
-        >
-          <DownloadIcon size={15} />
-          <span>{t("ctx.download")}</span>
-        </button>
+        !isLive(menu.item.details) && (
+          <button
+            role="menuitem"
+            onClick={() => {
+              const item = menu.item;
+              onClose();
+              onDownload(item);
+            }}
+          >
+            <DownloadIcon size={15} />
+            <span>{t("ctx.download")}</span>
+          </button>
+        )
       ) : (
         <>
           <button

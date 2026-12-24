@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { pressable } from "../a11y";
 import { fmtDuration } from "../api";
 import { useI18n } from "../i18n";
-import { cardThumbnail } from "../mediaFormat";
+import { cardThumbnail, isLive } from "../mediaFormat";
 import type { MediaDetails } from "../types";
 import { CardTitle } from "./CardTitle";
 import { ContextMenu } from "./ContextMenu";
@@ -114,10 +114,12 @@ export function RemoteCard({
               <PlaySolidIcon size={12} />
               <span>{resolving ? (isShort ? "..." : t("card.opening")) : t("card.watch")}</span>
             </button>
-            <button className="btn" onClick={onDownload}>
-              <DownloadIcon size={13} />
-              <span>{isShort ? t("card.save") : t("card.download")}</span>
-            </button>
+            {!isLive(details) && (
+              <button className="btn" onClick={onDownload}>
+                <DownloadIcon size={13} />
+                <span>{isShort ? t("card.save") : t("card.download")}</span>
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -20,7 +20,7 @@ import { useEnhance } from "../hooks/useEnhance";
 import { MUTED_KEY, onPref, parseVolume, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import type { MediaDetails, RemoteSubtitle } from "../types";
-import { fmtCount, fmtDate, fmtUploadDate, qualityLabel } from "../mediaFormat";
+import { fmtCount, fmtDate, fmtUploadDate, isLive, qualityLabel } from "../mediaFormat";
 import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
 import { VerifiedMark } from "./MediaBadges";
 import {
@@ -348,8 +348,8 @@ export default function Player({
   }, []);
 
   const isRemote = path.startsWith("http://") || path.startsWith("https://");
-  const isLive = isRemote && details?.live_status === "is_live";
-  const liveSound = useLiveSound(videoRef, src, isLive && !audioSrc);
+  const live = isRemote && isLive(details);
+  const liveSound = useLiveSound(videoRef, src, live && !audioSrc);
   const uploadedText = fmtUploadDate(uploadDate, lang);
   const quality = qualityLabel(details?.width, details?.height);
 
@@ -471,7 +471,7 @@ export default function Player({
     const key = playingKey.current;
     const place = lastPlace.current;
     // A live one goes on from now.
-    pendingSeekRef.current = !isLive && place?.key === key && place.time > 3 ? { time: place.time, play: true } : null;
+    pendingSeekRef.current = !live && place?.key === key && place.time > 3 ? { time: place.time, play: true } : null;
     const ok = await onReloadStream().catch(() => false);
     if (playingKey.current !== key) return;
     if (!ok) setMediaErr(true);
@@ -1525,7 +1525,7 @@ export default function Player({
             ) : null}
           </div>
           <div className="player-meta-actions">
-            {onDownload && (
+            {onDownload && !live && (
               <button className="ghost-btn" data-tour="download" onClick={onDownload}>
                 <DownloadIcon size={14} />
                 <span>{t("card.download")}</span>
