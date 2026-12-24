@@ -26,7 +26,6 @@ export function HomeFeed({
   onRefresh,
   onOpenCollection,
   onPlayUrl,
-  onDownload,
   onOpenShort,
   onSearchNow,
   menuFor,
@@ -47,7 +46,6 @@ export function HomeFeed({
   onRefresh: () => void;
   onOpenCollection: (r: RemoteVideoItem) => void;
   onPlayUrl: (url: string, title: string) => void;
-  onDownload: (url: string, title: string) => void;
   /** Opens the Shorts player at this one of the Shorts in `items`. */
   onOpenShort: (index: number) => void;
   onSearchNow: () => void;
@@ -117,9 +115,7 @@ export function HomeFeed({
                     duration={r.duration}
                     details={r}
                     resolving={resolvingUrl === r.webpage_url}
-                    canDownload
                     onPlay={() => onPlayUrl(r.webpage_url, r.title)}
-                    onDownload={() => onDownload(r.webpage_url, r.title)}
                     menu={menuFor(r)}
                   />
                 )}
@@ -147,9 +143,7 @@ export function HomeFeed({
                       details={r}
                       isShort
                       resolving={resolvingUrl === r.webpage_url}
-                      canDownload
                       onPlay={() => onOpenShort(b.start + i)}
-                      onDownload={() => onDownload(r.webpage_url, r.title)}
                       menu={menuFor(r)}
                     />
                   )}

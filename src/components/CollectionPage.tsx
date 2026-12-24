@@ -34,10 +34,9 @@ interface Props {
   onLoadMore: () => void;
   onPlay: (item: RemoteVideoItem) => void;
   onOpen: (item: RemoteVideoItem) => void;
-  onDownload: (item: RemoteVideoItem) => void;
 }
 
-export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoadMore, onPlay, onOpen, onDownload }: Props) {
+export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoadMore, onPlay, onOpen }: Props) {
   const { t } = useI18n();
   const [descOpen, setDescOpen] = useState(false);
   const kindLabel = t(collectionKindLabel(view.kind));
@@ -86,9 +85,7 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
                 isShort={r.media_kind === "short"}
                 details={r}
                 resolving={resolvingUrl === r.webpage_url}
-                canDownload
                 onPlay={() => onPlay(r)}
-                onDownload={() => onDownload(r)}
               />
             )
           }

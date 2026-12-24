@@ -44,26 +44,20 @@ describe("cards from the keyboard", () => {
     expect(onPlay).not.toHaveBeenCalled();
   });
 
-  it("offers no download of what is on air, which never ends", () => {
+  it("opens by its picture alone, and shows that it is opening", async () => {
+    const user = userEvent.setup();
     fakeBackend();
-    const card = (live_status: "is_live" | "was_live") => (
-      <RemoteCard
-        title="VOV"
-        subtitle="Radio"
-        thumbnail={null}
-        duration={0}
-        details={{ live_status }}
-        canDownload
-        onPlay={vi.fn()}
-        onDownload={vi.fn()}
-      />
+    const onPlay = vi.fn();
+    const card = (resolving: boolean) => (
+      <RemoteCard title="VOV" subtitle="Radio" thumbnail={null} duration={0} resolving={resolving} onPlay={onPlay} />
     );
-    const { unmount } = renderApp(card("is_live"));
-    expect(screen.getByRole("button", { name: "Watch" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    const { unmount } = renderApp(card(false));
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Play VOV" }));
+    expect(onPlay).toHaveBeenCalledTimes(1);
     unmount();
-    renderApp(card("was_live"));
-    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+    renderApp(card(true));
+    expect(screen.getByRole("status", { name: "Opening..." })).toBeTruthy();
   });
 
   it("a list card opens with Enter and says what it is", async () => {

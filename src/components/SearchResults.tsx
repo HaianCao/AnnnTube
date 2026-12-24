@@ -28,7 +28,6 @@ export function SearchResults({
   onOpenCollection,
   onPlayLocal,
   onPlayUrl,
-  onDownload,
   onOpenShort,
 }: {
   kindFilter: "all" | MediaKind;
@@ -47,7 +46,6 @@ export function SearchResults({
   onOpenCollection: (r: RemoteVideoItem) => void;
   onPlayLocal: (v: VideoItem) => void;
   onPlayUrl: (url: string, title: string) => void;
-  onDownload: (url: string, title: string) => void;
   /** Opens the Shorts player at this one of `shorts`. */
   onOpenShort: (index: number) => void;
 }) {
@@ -100,14 +98,12 @@ export function SearchResults({
                 duration={item.duration}
                 details={item.details}
                 resolving={resolvingUrl === item.key}
-                canDownload={item.canDownload}
                 customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
                 onPlay={() =>
                   item.rawLocal
                     ? onPlayLocal(item.rawLocal)
                     : onPlayUrl(item.key, item.title)
                 }
-                onDownload={() => onDownload(item.key, item.title)}
               />
             );
             const renderShortCard = (item: UnifiedMediaItem, globalIdx: number) => (
@@ -120,10 +116,8 @@ export function SearchResults({
                 details={item.details}
                 isShort
                 resolving={resolvingUrl === item.key}
-                canDownload={item.canDownload}
                 customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
                 onPlay={() => onOpenShort(globalIdx)}
-                onDownload={() => onDownload(item.key, item.title)}
               />
             );
 

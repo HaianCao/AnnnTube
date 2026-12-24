@@ -418,7 +418,7 @@ select option {
   background: rgba(15, 15, 18, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.22); color: #fff;
 }
-.card:hover .thumb-play-hover { opacity: 1; }
+.card:hover .thumb-play-hover, .thumb-play-hover.opening { opacity: 1; }
 
 /* Badges repeat on every card, so no backdrop-filter here: each one makes the GPU
    keep a separate blurred layer, and over a dark 85% background the blur was not
@@ -924,19 +924,6 @@ select option {
   margin-top: 28px;
   padding-top: 20px;
   border-top: 1px solid var(--border);
-}
-
-.remote-card-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.remote-card-actions .btn {
-  flex: 1;
-  justify-content: center;
-  padding: 6px 10px;
-  font-size: 12px;
 }
 
 .search-box { position: relative; }
@@ -2140,7 +2127,6 @@ select option {
   gap: 18px; overflow-x: auto; padding: 12px 2px 8px; scroll-snap-type: x proximity;
 }
 .collection-shelf-row > .card { scroll-snap-align: start; }
-.collection-shelf-row .skeleton-button { height: 36px; margin-top: 10px; border-radius: 10px; }
 .collection-cover { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; flex: none; }
 .collection-trail { opacity: .75; }
 .collection-desc {

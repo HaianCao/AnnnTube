@@ -1324,13 +1324,11 @@ export default function App() {
                             isShort={r.media_kind === "short"}
                             details={r}
                             resolving={resolvingUrl === r.webpage_url}
-                            canDownload
                             onPlay={() =>
                               r.media_kind === "collection"
                                 ? openCollectionItem(r)
                                 : void playRemoteUrl(r.webpage_url, r.title)
                             }
-                            onDownload={() => void downloadRemote(r.webpage_url, r.title)}
                           />
                         )}
                       />
@@ -1410,7 +1408,6 @@ export default function App() {
               onLoadMore={() => void loadCollection(collection.url, collection.kind, "append")}
               onPlay={(r) => void playRemoteUrl(r.webpage_url, r.title)}
               onOpen={(r) => openCollectionItem(r, true)}
-              onDownload={(r) => void downloadRemote(r.webpage_url, r.title)}
             />
           ) : view === "shorts" && !watching ? (
             <ShortsPage
@@ -1425,7 +1422,6 @@ export default function App() {
               onRefresh={() => void loadShortRecommendations(false, true)}
               onOpenShort={(index) => openShorts({ mode: "feed", index })}
               onMenu={(x, y, item) => setCtxMenu({ x, y, item })}
-              onDownload={(url, title) => void downloadRemote(url, title)}
               onOpenExtensions={() => navigate("extensions")}
               onSearchNow={focusSearch}
               menuFor={recMenu}
@@ -1575,7 +1571,6 @@ export default function App() {
                 onOpenCollection={(r) => openCollectionItem(r)}
                 onPlayLocal={playLocal}
                 onPlayUrl={(url, title) => void playRemoteUrl(url, title)}
-                onDownload={(url, title) => void downloadRemote(url, title)}
                 onOpenShort={(index) => openShorts({ mode: "search", index })}
               />
             )}
@@ -1622,7 +1617,6 @@ export default function App() {
                 onRefresh={() => void loadRecommendations(false, true)}
                 onOpenCollection={(r) => openCollectionItem(r)}
                 onPlayUrl={(url, title) => void playRemoteUrl(url, title)}
-                onDownload={(url, title) => void downloadRemote(url, title)}
                 onOpenShort={(index) => openShorts({ mode: "recs", index })}
                 onSearchNow={focusSearch}
                 menuFor={recMenu}

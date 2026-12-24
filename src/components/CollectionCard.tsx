@@ -42,12 +42,6 @@ export function CollectionCard({ item, onOpen }: { item: RemoteVideoItem; onOpen
       <div className="card-meta">
         <CardTitle text={item.title} />
         <div className="card-sub">{sourceLine(item.plugin_name, item.uploader)}</div>
-        <div className="remote-card-actions">
-          <button className="btn accent" onClick={onOpen}>
-            <GridIcon size={12} />
-            <span>{t("coll.open")}</span>
-          </button>
-        </div>
       </div>
     </div>
   );
@@ -82,7 +76,6 @@ export function CollectionShelf({
                 <div className="card-meta">
                   <div className="skeleton-line skeleton-block" />
                   <div className="skeleton-line short skeleton-block" />
-                  <div className="skeleton-button skeleton-block" />
                 </div>
               </div>
             ))

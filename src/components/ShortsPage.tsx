@@ -18,7 +18,6 @@ export function ShortsPage({
   onRefresh,
   onOpenShort,
   onMenu,
-  onDownload,
   onOpenExtensions,
   onSearchNow,
   menuFor,
@@ -36,7 +35,6 @@ export function ShortsPage({
   /** Opens the Shorts player at this one of the clips, then the recommended ones. */
   onOpenShort: (index: number) => void;
   onMenu: (x: number, y: number, item: VideoItem) => void;
-  onDownload: (url: string, title: string) => void;
   onOpenExtensions: () => void;
   onSearchNow: () => void;
   /** The menu of a recommended Short (Not interested). */
@@ -129,9 +127,7 @@ export function ShortsPage({
                       details={r}
                       isShort
                       resolving={resolvingUrl === r.webpage_url}
-                      canDownload
                       onPlay={() => onOpenShort(localShorts.length + idx)}
-                      onDownload={() => onDownload(r.webpage_url, r.title)}
                       menu={menuFor(r)}
                     />
                   )}
