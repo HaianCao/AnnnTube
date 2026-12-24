@@ -197,6 +197,9 @@ pub struct PluginInfo {
     pub homepage: Option<String>,
     pub kind: String,
     pub description: String,
+    /// See `PluginManifest::description_i18n`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub description_i18n: std::collections::BTreeMap<String, String>,
     pub tags: Vec<String>,
     pub media_types: Vec<String>,
     pub color_scheme: Option<String>,
@@ -742,6 +745,7 @@ mod tests {
                 homepage: None,
                 kind: "source".into(),
                 description: "Sample source".into(),
+                description_i18n: Default::default(),
                 tags: vec![],
                 media_types: vec!["video".into()],
                 color_scheme: None,

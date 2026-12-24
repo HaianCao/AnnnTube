@@ -1,6 +1,6 @@
 use super::{PluginCapabilities, PluginContext, PluginInfo, RemoteVideoItem, SourcePlugin};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
@@ -62,6 +62,9 @@ pub struct PluginManifest {
     #[serde(default)]
     pub homepage: Option<String>,
     pub description: String,
+    /// The description in other languages, by language code (`vi`, `zh-CN`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub description_i18n: BTreeMap<String, String>,
     #[serde(default = "default_kind")]
     pub kind: String,
     #[serde(default)]
@@ -462,6 +465,7 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
         homepage: m.homepage.clone(),
         kind: m.kind.clone(),
         description: m.description.clone(),
+        description_i18n: m.description_i18n.clone(),
         tags: m.tags.clone(),
         media_types: m.media_types.clone(),
         color_scheme: m.color_scheme.clone(),
@@ -960,6 +964,13 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     }
     if !is_text_up_to(&m.description, 200) {
         return Err("Invalid description (1–200 characters)".into());
+    }
+    if m.description_i18n.len() > 50
+        || m.description_i18n
+            .iter()
+            .any(|(lang, d)| !is_text_up_to(lang, 20) || !is_text_up_to(d, 200))
+    {
+        return Err("Invalid description_i18n (1–200 characters for each language)".into());
     }
     if !matches!(m.kind.as_str(), "source" | "theme" | "language") {
         return Err("Invalid kind (source, theme or language)".into());
@@ -1710,6 +1721,18 @@ mod tests {
     }
 
     #[test]
+    fn a_description_comes_in_the_languages_the_author_wrote() {
+        let mut v = theme("one");
+        v["description_i18n"] = serde_json::json!({ "vi": "Màu tối", "zh-CN": "深色" });
+        let m: PluginManifest = serde_json::from_value(v.clone()).unwrap();
+        validate_manifest(&m).unwrap();
+        assert_eq!(manifest_info(&m).description_i18n["vi"], "Màu tối");
+        v["description_i18n"] = serde_json::json!({ "vi": "a".repeat(201) });
+        let long: PluginManifest = serde_json::from_value(v).unwrap();
+        assert!(validate_manifest(&long).is_err());
+    }
+
+    #[test]
     fn text_limits_count_characters_not_bytes() {
         let mut m: PluginManifest = serde_json::from_value(theme("vi")).unwrap();
         m.description = "ệ".repeat(200);
@@ -1760,6 +1783,7 @@ mod tests {
             homepage: None,
             kind: "source".into(),
             description: "desc".into(),
+            description_i18n: Default::default(),
             tags: vec![],
             media_types: vec!["video".into()],
             color_scheme: None,
@@ -1807,6 +1831,7 @@ mod tests {
             homepage: None,
             kind: "source".into(),
             description: "desc".into(),
+            description_i18n: Default::default(),
             tags: vec![],
             media_types: vec!["video".into()],
             color_scheme: None,
@@ -1855,6 +1880,7 @@ mod tests {
             homepage: None,
             kind: "source".into(),
             description: "Twitch clips".into(),
+            description_i18n: Default::default(),
             tags: vec![],
             media_types: vec!["video".into()],
             color_scheme: None,

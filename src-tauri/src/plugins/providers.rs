@@ -391,6 +391,7 @@ impl SourcePlugin for LocalPlugin {
             description:
                 "Nguồn video gốc trên máy: quét thư mục, nhập kèm mô tả/tags, phụ đề rời và nén AV1"
                     .into(),
+            description_i18n: Default::default(),
             tags: vec!["local".into(), "av1".into(), "subtitles".into()],
             media_types: vec!["video".into(), "short".into(), "audio".into()],
             color_scheme: None,
