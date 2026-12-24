@@ -18,8 +18,8 @@ import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
 import { detailsForStorage, pickDetails, setCardThumbnailRules, sourceLine, storedDetails } from "./mediaFormat";
 import { ThemeDecor } from "./components/ThemeDecor";
-import { applyTheme, loadTheme, restoreCustomThemeVars, THEMES, type ThemeId } from "./theme";
-import { ONBOARDED_KEY, restorePrefs, THEME_KEY } from "./prefs";
+import { extensionThemes, recoverTheme, restoreTheme, syncExtensionTheme } from "./theme";
+import { ONBOARDED_KEY, restorePrefs } from "./prefs";
 import { NO_SUBTITLE } from "./subtitles";
 import { isErrorCode, LANG_KEY, useI18n } from "./i18n";
 import { useCapabilities } from "./capabilities";
@@ -32,6 +32,7 @@ import {
   UploadCloudIcon,
 } from "./components/Icons";
 import {
+  autoUpdateExtensions,
   checkFfmpeg,
   clearHistory,
   deleteVideo,
@@ -51,7 +52,6 @@ import {
   setSetting,
   upsertMediaMeta,
 } from "./api";
-import { updateExtensionsAndTheme } from "./extensionUpdates";
 import {
   balancedSearchTree,
   fromLocalVideo,
@@ -134,7 +134,6 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth > 720 : true,
   );
-  const [theme, setTheme] = useState<ThemeId>(loadTheme);
   const [sortBy, setSortBy] = useState<SortBy>("recent");
   const [filterBy, setFilterBy] = useState<FilterBy>("all");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
@@ -239,7 +238,12 @@ export default function App() {
   /** How many times each source's account was signed in or out in this run. */
   const [accountChanges, setAccountChanges] = useState<Record<string, number>>({});
   const reloadPlugins = () => {
-    void listPlugins().then(setPlugins).catch(() => undefined);
+    void listPlugins()
+      .then((list) => {
+        setPlugins(list);
+        syncExtensionTheme(list);
+      })
+      .catch(() => undefined);
   };
 
   // Extension updates: shortly after start, when the network comes back and
@@ -249,7 +253,7 @@ export default function App() {
     const check = () => {
       if (running || !navigator.onLine) return;
       running = true;
-      void updateExtensionsAndTheme()
+      void autoUpdateExtensions()
         .then((names) => {
           if (names.length > 0) reloadPlugins();
         })
@@ -728,26 +732,12 @@ export default function App() {
     setVisibleLimit(60);
   }, [view, query, sortBy, filterBy, root]);
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = loadTheme();
-    restoreCustomThemeVars();
-  }, []);
-  const changeTheme = (id: ThemeId) => {
-    setTheme(id);
-    applyTheme(id);
-  };
+  useEffect(restoreTheme, []);
 
   useEffect(() => {
     void checkFfmpeg().then((ok) => setFfmpegMissing(!ok)).catch(() => undefined);
     restorePrefs();
-    void getSetting(THEME_KEY).then((v) => {
-      const known = THEMES.find((x) => x.id === v);
-      // Only when the storage lost it: applying it takes an extension's off.
-      if (known && known.id !== loadTheme()) {
-        setTheme(known.id);
-        applyTheme(known.id);
-      }
-    }).catch(() => undefined);
+    void recoverTheme().then((found) => found && reloadPlugins()).catch(() => undefined);
     (async () => {
       try {
         const saved = await getSetting("library_root");
@@ -1376,8 +1366,7 @@ export default function App() {
             />
           ) : view === "settings" && !watching ? (
             <SettingsPanel
-              theme={theme}
-              onChangeTheme={changeTheme}
+              themes={extensionThemes(plugins)}
               root={root}
               videos={videos}
               onChooseFolder={() => void chooseFolder()}

@@ -1,6 +1,6 @@
 import { confirm as askConfirm } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useI18n } from "../i18n";
+import { useI18n, type I18nKey } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import {
   fetchMarketplaceExtensions,
@@ -13,7 +13,7 @@ import {
   uninstallMarketplaceExtension,
 } from "../api";
 import { setPref } from "../prefs";
-import { applyCustomThemeVars, applyTheme, isCustomThemeApplied, loadTheme } from "../theme";
+import { applyExtensionTheme, useThemeInUse } from "../theme";
 import { AccountCard } from "./AccountCard";
 import { MarkdownView } from "./MarkdownView";
 import { ExtensionLogs } from "./ExtensionLogs";
@@ -120,6 +120,7 @@ function ExtAvatar({
 export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const { lang, setLang, registerLocale, removeLocale, t } = useI18n();
   const caps = useCapabilities();
+  const themeInUse = useThemeInUse();
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [market, setMarket] = useState<MarketplaceItem[]>([]);
   const [marketError, setMarketError] = useState("");
@@ -197,8 +198,8 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     }
   }
 
-  /** Installs or updates it. A theme or language is put to use when new; an
-   * update only changes one that is in use. */
+  /** Installs or updates it. A theme or language is put to use when new; the
+   * theme in use follows an update by itself (see `syncExtensionTheme`). */
   async function handleInstallExt(item: MarketplaceItem) {
     const old = plugins.find((p) => p.id === item.id);
     setBusyId(item.id);
@@ -214,10 +215,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
         const info = (await listPlugins()).find((p) => p.id === item.id);
         if (info?.needs_engine) await ensureEngineForSource();
       }
-      const themeInUse = !old?.theme_vars || isCustomThemeApplied(old.theme_vars);
-      if ((item.kind ?? "source") === "theme" && item.theme_vars && themeInUse) {
-        applyCustomThemeVars(item.theme_vars, item.color_scheme, item.decor);
-      }
+      if (!old && item.kind === "theme" && item.theme_vars) applyExtensionTheme(item);
       if ((item.kind ?? "source") === "language" && item.locale_code && item.locale_name && item.locale_dict) {
         registerLocale(item.locale_code, item.locale_name, item.locale_dict);
         if (!old || old.locale_code === lang) setLang(item.locale_code);
@@ -242,7 +240,6 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     try {
       await uninstallMarketplaceExtension(id);
       // What it gave the app goes with it.
-      if (gone?.theme_vars && isCustomThemeApplied(gone.theme_vars)) applyTheme(loadTheme(), false);
       if (gone?.locale_code) removeLocale(gone.locale_code);
       await loadAll();
       // Shown again from the marketplace, or the app's own when it is not there.
@@ -310,6 +307,16 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     return null;
   }, [selectedId, plugins, market, marketById, filteredInstalled, filteredMarketplace]);
 
+  /** What the list says of an installed one. Of the themes and languages one is
+   * in use, which matters more than that the others are on. */
+  const statusOf = (p: PluginInfo): I18nKey | null => {
+    if (p.id === "local") return "ext.alwaysOn";
+    if (!p.enabled) return "ext.disabledBadge";
+    if ((p.kind ?? "source") === "source") return "ext.enabledBadge";
+    const inUse = p.kind === "theme" ? "extension" in themeInUse && themeInUse.extension === p.id : p.locale_code === lang;
+    return inUse ? "ext.inUse" : null;
+  };
+
   const kindLabel = (k: ExtensionKind) =>
     k === "theme" ? t("ext.kindTheme") : k === "language" ? t("ext.kindLanguage") : t("ext.kindSource");
 
@@ -371,6 +378,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                 const displayName = p.id === "local" ? t("ext.localName") : p.name;
                 const displayDesc = p.id === "local" ? t("ext.localDesc") : p.description;
                 const active = selected?.origin === "installed" && selected.plugin.id === p.id;
+                const status = statusOf(p);
                 const hasUpdate = marketById.get(p.id)?.has_update;
                 return (
                   <button
@@ -387,7 +395,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                       <div className="ext-row-desc">{displayDesc}</div>
                       <div className="ext-row-meta">
                         <span>{p.author}</span>
-                        <span>· {p.id === "local" ? t("ext.alwaysOn") : p.enabled ? t("ext.enabledBadge") : t("ext.disabledBadge")}</span>
+                        {status && <span>· {t(status)}</span>}
                       </div>
                     </div>
                   </button>
@@ -476,10 +484,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           const themeVars = isInst
             ? (selected.plugin.theme_vars ?? selected.market?.theme_vars ?? null)
             : (selected.market.theme_vars ?? null);
-          const colorScheme = isInst
-            ? (selected.plugin.color_scheme ?? selected.market?.color_scheme ?? null)
-            : (selected.market.color_scheme ?? null);
-          const decor = isInst ? (selected.plugin.decor ?? selected.market?.decor) : selected.market.decor;
+          const themeInUseHere = "extension" in themeInUse && themeInUse.extension === id;
           const license = isInst
             ? (selected.plugin.license || selected.market?.license || null)
             : (selected.market.license || null);
@@ -591,21 +596,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                           </button>
                         )}
                         {kind === "theme" && themeVars && (
-                          <>
-                            <button
-                              className="btn accent"
-                              onClick={() => applyCustomThemeVars(themeVars, colorScheme, decor)}
-                            >
-                              <PaletteIcon size={14} />
-                              <span>{t("ext.applyTheme")}</span>
-                            </button>
-                            <button
-                              className="btn"
-                              onClick={() => applyTheme(loadTheme(), false)}
-                            >
-                              <span>{t("ext.revertTheme")}</span>
-                            </button>
-                          </>
+                          <button
+                            className="btn accent"
+                            disabled={themeInUseHere}
+                            onClick={() => applyExtensionTheme(selected.plugin)}
+                          >
+                            {themeInUseHere ? <CheckIcon size={14} /> : <PaletteIcon size={14} />}
+                            <span>{t(themeInUseHere ? "ext.inUse" : "ext.applyTheme")}</span>
+                          </button>
                         )}
                         {kind === "language" && localeCode && localeName && localeDict && (
                           <button
@@ -699,7 +697,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                       <div className="ext-detail-block" style={{ marginBottom: 18 }}>
                         <h4>{t("ext.themePalette")}</h4>
                         <div className="ext-domain-list">
-                          {Object.entries(themeVars).map(([k, v]) => (
+                          {Object.entries(themeVars).sort().map(([k, v]) => (
                             <span key={k} className="ext-domain-chip" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                               <i style={{ width: 12, height: 12, borderRadius: "50%", background: v, display: "inline-block", border: "1px solid var(--border)" }} />
                               <span>{k}</span>

@@ -1,5 +1,5 @@
 import { confirm as askConfirm, message } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   clearHistory,
   clearThumbsCache,
@@ -13,12 +13,12 @@ import {
   updateYtdlpEngine,
 } from "../api";
 import { saveEnhance, storedEnhance, type EnhanceMode } from "../enhance";
-import { decorIsOn, useThemeDecor } from "../decor";
+import { artUrl, decorIsOn, useThemeDecor } from "../decor";
 import { COMPRESS_PRESET_KEY, DECOR_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
-import { THEMES, type ThemeId } from "../theme";
-import { useI18n, type I18nKey, type Lang } from "../i18n";
+import { applyExtensionTheme, applyTheme, baseTheme, safeThemeVars, THEMES, useThemeInUse } from "../theme";
+import { useI18n, type Lang } from "../i18n";
 import { useCapabilities } from "../capabilities";
-import type { CompressPreset, EngineStatus, StorageStats, VideoItem } from "../types";
+import type { CompressPreset, EngineStatus, PluginInfo, StorageStats, VideoItem } from "../types";
 import { BrowserCookies } from "./BrowserCookies";
 import { HiddenRecsCard } from "./HiddenRecsCard";
 import {
@@ -33,8 +33,8 @@ import {
 } from "./Icons";
 
 interface Props {
-  theme: ThemeId;
-  onChangeTheme: (t: ThemeId) => void;
+  /** The themes of extensions, beside the app's own. */
+  themes: PluginInfo[];
   root: string;
   videos: VideoItem[];
   onChooseFolder: () => void;
@@ -53,9 +53,49 @@ const REGISTRY_KEY = "plugin.registry_url";
 /** Most yt-dlp searches at once; "" means no limit (see providers.rs). */
 const SEARCH_LIMIT_KEY = "ytdlp_max_parallel";
 
+/** A theme to choose, in its own colours: those of `base` with `colours`. */
+function ThemeSwatch({
+  name,
+  note,
+  base,
+  colours,
+  icon,
+  active,
+  onChoose,
+}: {
+  name: string;
+  note: string;
+  base: string;
+  colours?: CSSProperties;
+  icon?: string | null;
+  active: boolean;
+  onChoose: () => void;
+}) {
+  return (
+    <button className={`theme-swatch${active ? " active" : ""}`} aria-pressed={active} onClick={onChoose}>
+      <div className="theme-preview" data-theme={base} style={colours}>
+        <span className="theme-bar" />
+        <span className="theme-dots">
+          <i />
+          <i />
+        </span>
+        {icon && <img src={artUrl(icon)} alt="" />}
+      </div>
+      <div className="theme-meta">
+        <span className="theme-name">{name}</span>
+        <span className="theme-kind">{note}</span>
+      </div>
+      {active && (
+        <span className="theme-check">
+          <CheckIcon size={13} />
+        </span>
+      )}
+    </button>
+  );
+}
+
 export default function SettingsPanel({
-  theme,
-  onChangeTheme,
+  themes,
   root,
   videos,
   onChooseFolder,
@@ -69,6 +109,7 @@ export default function SettingsPanel({
   const { lang, setLang, availableLangs, t } = useI18n();
   const caps = useCapabilities();
   const themeDecor = useThemeDecor();
+  const themeInUse = useThemeInUse();
   const [decorOn, setDecorOn] = useState(decorIsOn);
   const [dbDir, setDbDir] = useState("");
   const [defaultRoot, setDefaultRoot] = useState("");
@@ -191,8 +232,32 @@ export default function SettingsPanel({
           </div>
           <button className="ghost-btn" onClick={onShowGuide}>{t("settings.guideBtn")}</button>
         </div>
+        <div className="theme-grid" role="group" aria-label={t("settings.theme")}>
+          {THEMES.map(({ id, kind }) => (
+            <ThemeSwatch
+              key={id}
+              name={t(`theme.${id}`)}
+              note={t(kind === "dark" ? "theme.kindDark" : "theme.kindLight")}
+              base={id}
+              active={"own" in themeInUse && themeInUse.own === id}
+              onChoose={() => applyTheme(id)}
+            />
+          ))}
+          {themes.map((th) => (
+            <ThemeSwatch
+              key={`ext:${th.id}`}
+              name={th.name}
+              note={t("theme.fromExtension")}
+              base={baseTheme(th.color_scheme)}
+              colours={safeThemeVars(th.theme_vars)}
+              icon={th.icon_svg}
+              active={"extension" in themeInUse && themeInUse.extension === th.id}
+              onChoose={() => applyExtensionTheme(th)}
+            />
+          ))}
+        </div>
         {themeDecor && (
-          <div className="setting-row" style={{ marginBottom: 12 }}>
+          <div className="setting-row" style={{ marginTop: 14 }}>
             <div>
               <div className="setting-label">{t("settings.decor")}</div>
               <div className="setting-desc">{t("settings.decorDesc")}</div>
@@ -209,37 +274,6 @@ export default function SettingsPanel({
             />
           </div>
         )}
-        <div className="theme-grid">
-          {THEMES.map((th) => {
-            const active = theme === th.id;
-            return (
-              <button
-                key={th.id}
-                className={`theme-swatch${active ? " active" : ""}`}
-                onClick={() => onChangeTheme(th.id)}
-              >
-                <div className="theme-preview" style={{ background: th.bg }}>
-                  <span className="theme-bar" style={{ background: th.surface }} />
-                  <span className="theme-dots">
-                    <i style={{ background: th.accent }} />
-                    <i style={{ background: th.accent2 }} />
-                  </span>
-                </div>
-                <div className="theme-meta">
-                  <span className="theme-name">
-                    {th.id === "annn-studio" ? th.name : t(`theme.${th.id}` as I18nKey)}
-                  </span>
-                  <span className="theme-kind">{t(th.kind === "dark" ? "theme.kindDark" : "theme.kindLight")}</span>
-                </div>
-                {active && (
-                  <span className="theme-check">
-                    <CheckIcon size={13} />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
       </section>
 
       {/* 2. Storage */}

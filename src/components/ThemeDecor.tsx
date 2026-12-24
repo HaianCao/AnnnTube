@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { setWindowCorner } from "../api";
 import {
   artUrl,
@@ -52,6 +52,14 @@ function usePixelRatio(): number {
   return ratio;
 }
 
+let cornersSent: Promise<unknown> = Promise.resolve();
+
+/** One after another: a small message, such as clearing a corner, could
+ * overtake the large picture sent before it. */
+function sendCorner(bytes: Uint8Array): void {
+  cornersSent = cornersSent.then(() => setWindowCorner(bytes)).catch(() => undefined);
+}
+
 /** Puts a picture at a corner of the window, reaching out over the desktop.
  * Where the system has no such thing the theme goes without. */
 function WindowCorner({ decor, piece, calm }: { decor: Decor; piece: DecorPiece; calm: boolean }) {
@@ -73,12 +81,12 @@ function WindowCorner({ decor, piece, calm }: { decor: Decor; piece: DecorPiece;
       }
       const ms = Math.round((SWAY_SECONDS * 1000) / count);
       const at = { x: Math.round((width * x) / 100), y: Math.round((height * y) / 100) };
-      await setWindowCorner(cornerBytes(corner, { width, height, ...at, ms, frames }));
+      sendCorner(cornerBytes(corner, { width, height, ...at, ms, frames }));
     };
     lay().catch(() => undefined);
     return () => {
       alive = false;
-      setWindowCorner(cornerBytes(corner)).catch(() => undefined);
+      sendCorner(cornerBytes(corner));
     };
   }, [decor, piece, ratio, calm]);
   return null;
@@ -324,7 +332,7 @@ export function DecorPlace({ place }: { place: DecorPlaceId }) {
 
 /** What a theme adds over and behind the whole window. `paused`: a video fills
  * it, so nothing moves and nothing is drawn. */
-export function ThemeDecor({ paused }: { paused: boolean }) {
+export const ThemeDecor = memo(function ThemeDecor({ paused }: { paused: boolean }) {
   const decor = useShownDecor();
   const calm = useCalm();
   const [behind, front] = useMemo(() => {
@@ -348,7 +356,7 @@ export function ThemeDecor({ paused }: { paused: boolean }) {
           <img
             key={`${p.art}-${i}`}
             className={`decor-spread decor-${p.motion ?? "none"}`}
-            src={artUrl(decor.art[p.art] ?? "")}
+            src={artUrl(decor.art[p.art] ?? "", calm)}
             alt=""
             aria-hidden="true"
             style={{ "--spread": (p.spread ?? 0) / 100, "--y": (p.y ?? 50) / 100 } as CSSProperties}
@@ -363,4 +371,4 @@ export function ThemeDecor({ paused }: { paused: boolean }) {
       </div>
     </>
   );
-}
+});

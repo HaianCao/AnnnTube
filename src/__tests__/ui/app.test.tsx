@@ -4,7 +4,6 @@ import { mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import App from "../../App";
-import { applyCustomThemeVars, clearCustomThemeVars, isCustomThemeApplied } from "../../theme";
 import type { VideoItem } from "../../types";
 import { fakeBackend, renderApp } from "./harness";
 
@@ -231,14 +230,5 @@ describe("App", () => {
       await waitFor(() => expect(backend.of("set_setting")).toContainEqual(seen));
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-  });
-
-  it("knows an extension's theme whatever the order of its colours", () => {
-    applyCustomThemeVars({ "--bg": "#111", "--text": "#eee" });
-    expect(isCustomThemeApplied({ "--text": "#eee", "--bg": "#111" })).toBe(true);
-    expect(isCustomThemeApplied({ "--text": "#eee" })).toBe(false);
-    expect(isCustomThemeApplied({ "--text": "#eee", "--bg": "#222" })).toBe(false);
-    clearCustomThemeVars();
-    expect(isCustomThemeApplied({ "--text": "#eee", "--bg": "#111" })).toBe(false);
   });
 });

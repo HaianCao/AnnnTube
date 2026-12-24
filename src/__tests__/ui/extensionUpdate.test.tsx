@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 //
 // Installing a language or theme puts it to use; updating one leaves the
-// language and colours in use as they are.
+// language and theme in use as they are.
 import { expect, it, vi } from "vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { ExtensionsPanel } from "../../components/ExtensionsPanel";
 import { LANG_KEY, useI18n } from "../../i18n";
-import { applyCustomThemeVars, isCustomThemeApplied } from "../../theme";
+import { EXTENSION_THEME_KEY } from "../../prefs";
+import { applyTheme } from "../../theme";
 import { fakeBackend, renderApp } from "./harness";
 
 const base = {
@@ -53,15 +54,11 @@ it("keeps the language updated while it is in use", async () => {
   expect(localStorage.getItem(LANG_KEY)).toBe("ja");
 });
 
-it("updates the colours only when the theme is in use", async () => {
-  const newer = { ...theme, theme_vars: { "--accent": "#222222" } };
-  await press(newer, theme);
-  expect(isCustomThemeApplied(newer.theme_vars)).toBe(false);
-});
-
-it("shows the new colours of the theme in use", async () => {
-  const newer = { ...theme, theme_vars: { "--accent": "#222222" } };
-  applyCustomThemeVars(theme.theme_vars);
-  await press(newer, theme);
-  expect(isCustomThemeApplied(newer.theme_vars)).toBe(true);
+it("puts a theme just installed to use, and leaves the one in use when another is updated", async () => {
+  await press(theme, null);
+  expect(localStorage.getItem(EXTENSION_THEME_KEY)).toBe("theme-x");
+  cleanup();
+  applyTheme("light");
+  await press(theme, theme);
+  expect(document.documentElement.dataset.theme).toBe("light");
 });

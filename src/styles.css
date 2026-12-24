@@ -772,12 +772,15 @@ select option {
 }
 .theme-preview {
   height: 44px; border-radius: 7px; padding: 7px;
-  border: 1px solid rgba(128, 128, 128, 0.2);
+  border: 1px solid rgba(128, 128, 128, 0.2); background: var(--bg);
+  position: relative;
   display: flex; flex-direction: column; justify-content: space-between;
 }
-.theme-bar { display: block; height: 8px; width: 65%; border-radius: 4px; }
+.theme-preview img { position: absolute; right: 32px; top: 9px; width: 24px; height: 24px; }
+.theme-bar { display: block; background: var(--panel-2); height: 8px; width: 65%; border-radius: 4px; }
 .theme-dots { display: flex; gap: 5px; }
-.theme-dots i { display: block; width: 11px; height: 11px; border-radius: 50%; }
+.theme-dots i { display: block; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); }
+.theme-dots i + i { background: var(--accent-2); }
 .theme-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; gap: 4px; }
 .theme-name { font-size: 12.5px; font-weight: 600; }
 .theme-kind { font-size: 11px; color: var(--muted); }

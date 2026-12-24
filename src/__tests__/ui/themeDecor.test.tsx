@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DecorPlace, ThemeDecor } from "../../components/ThemeDecor";
 import { artUrl, bend, cornerBytes, moveFlake, onThrow, restoreDecor, spreadFlakes, swayFrames, throwFlakes, type DecorParticles } from "../../decor";
-import { updateExtensionsAndTheme } from "../../extensionUpdates";
 import { DECOR_KEY, setPref } from "../../prefs";
-import { applyCustomThemeVars, applyTheme, clearCustomThemeVars, restoreCustomThemeVars } from "../../theme";
+import { applyExtensionTheme, applyTheme, loadTheme, restoreTheme } from "../../theme";
 import { fakeBackend, renderApp } from "./harness";
 
 const leaves: DecorParticles = { art: ["leaf", "leaf"], count: 40, size: [4, 10], speed: [20, 50], sway: 10 };
@@ -17,8 +16,11 @@ const decor = {
   passers: [{ art: "leaf", size: 40, seconds: [5, 5] as [number, number], every: [10, 10] as [number, number], top: [20, 20] as [number, number] }],
 };
 
+const putUp = (d: object) =>
+  applyExtensionTheme({ id: "leaves", theme_vars: { "--accent": "#123456" }, color_scheme: "dark", decor: d as never });
+
 afterEach(() => {
-  clearCustomThemeVars();
+  applyTheme(loadTheme());
   vi.useRealTimers();
 });
 
@@ -27,7 +29,7 @@ it("shows what the theme in use adds, until another one is chosen", () => {
   const { container } = renderApp(<><ThemeDecor paused={false} /><DecorPlace place="sidebar" /></>);
   expect(container.querySelector(".decor, .decor-place")).toBeNull();
 
-  act(() => applyCustomThemeVars({ "--accent": "#123456" }, "dark", decor));
+  act(() => putUp(decor));
   expect(container.querySelector(".decor-at-sidebar img")!.getAttribute("src")).toMatch(/^data:image\/svg\+xml,/);
 
   act(() => setPref(DECOR_KEY, "off"));
@@ -77,23 +79,24 @@ it("can hold a picture still that moves by itself", () => {
   expect(decodeURIComponent(artUrl("<svg></svg>", true))).toMatch(/paused!important}<\/style><\/svg>$/);
 });
 
-it("clears the window's corners when the theme goes", () => {
+it("clears the window's corners when the theme goes", async () => {
   const calls: number[][] = [];
   fakeBackend({ set_window_corner: (bytes: unknown) => void calls.push([...(bytes as Uint8Array)]) });
   const pieces = [{ art: "leaf", place: "window-bottom-left" as const, size: 40 }];
-  applyCustomThemeVars({ "--accent": "#123456" }, "dark", { ...decor, pieces });
+  putUp({ ...decor, pieces });
   renderApp(<ThemeDecor paused={false} />);
   expect(calls).toEqual([]);
-  act(() => clearCustomThemeVars());
-  expect(calls).toEqual([[2, 0, 0, 0]]);
+  act(() => applyTheme(loadTheme()));
+  await waitFor(() => expect(calls).toEqual([[2, 0, 0, 0]]));
 });
 
 it("puts the decorations up again when the app opens, and none that are broken", () => {
   const { container } = renderApp(<DecorPlace place="sidebar" />);
   localStorage.setItem("annntube_custom_theme_decor", JSON.stringify(decor));
-  act(() => restoreCustomThemeVars());
+  localStorage.setItem("annntube_custom_theme_vars", '{"--accent":"#123456"}');
+  act(() => restoreTheme());
   expect(container.querySelector(".decor-place")).not.toBeNull();
-  act(() => clearCustomThemeVars());
+  act(() => applyTheme(loadTheme()));
   localStorage.setItem("annntube_custom_theme_decor", '{"art":5}');
   act(() => restoreDecor());
   expect(container.querySelector(".decor-place")).toBeNull();
@@ -101,7 +104,7 @@ it("puts the decorations up again when the app opens, and none that are broken",
 
 it("lays a light behind the page instead of in the sidebar", () => {
   const pieces = [...decor.pieces, { art: "leaf", place: "sidebar" as const, size: 100, spread: 300, y: 25 }];
-  applyCustomThemeVars({ "--accent": "#123456" }, "dark", { ...decor, pieces });
+  putUp({ ...decor, pieces });
   const { container } = renderApp(<><ThemeDecor paused={false} /><DecorPlace place="sidebar" /></>);
   expect(container.querySelectorAll(".decor-at-sidebar")).toHaveLength(1);
   const light = container.querySelector<HTMLElement>(".decor-spread")!;
@@ -110,14 +113,14 @@ it("lays a light behind the page instead of in the sidebar", () => {
 });
 
 it("draws nothing while a video fills the window", () => {
-  applyCustomThemeVars({ "--accent": "#123456" }, "dark", decor);
+  putUp(decor);
   const { container } = renderApp(<ThemeDecor paused />);
   expect(container.querySelector(".decor")).toBeNull();
 });
 
 it("lets a picture pass by after its pause, and again after the next", () => {
   vi.useFakeTimers();
-  applyCustomThemeVars({ "--accent": "#123456" }, "dark", decor);
+  putUp(decor);
   const { container } = renderApp(<ThemeDecor paused={false} />);
   const passer = () => container.querySelector(".decor-passer");
   expect(passer()).toBeNull();
@@ -131,7 +134,7 @@ it("lets a picture pass by after its pause, and again after the next", () => {
 });
 
 it("throws pictures from what is clicked", () => {
-  applyCustomThemeVars({ "--accent": "#123456" }, "dark", decor);
+  putUp(decor);
   const thrown = vi.fn();
   const stop = onThrow(thrown);
   const { container } = renderApp(<DecorPlace place="sidebar" />);
@@ -155,25 +158,4 @@ it("keeps falling pictures in the window and ends the thrown ones", () => {
   let left = thrown;
   for (let i = 0; i < 40; i++) left = left.filter((f) => moveFlake(f, 0.05, w, h));
   expect(left).toHaveLength(0);
-});
-
-it("shows the new look of the theme in use when it was updated by itself", async () => {
-  const theme = (accent: string) => ({ id: "leaves", name: "Leaves", kind: "theme", theme_vars: { "--accent": accent }, decor });
-  let installed = theme("#111111");
-  fakeBackend({
-    list_plugins: () => [installed],
-    auto_update_extensions: () => {
-      installed = theme("#222222");
-      return ["Leaves"];
-    },
-  });
-  const accent = () => document.documentElement.style.getPropertyValue("--accent");
-  applyCustomThemeVars({ "--accent": "#999999" }, "dark");
-  await updateExtensionsAndTheme();
-  expect(accent()).toBe("#999999");
-
-  installed = theme("#111111");
-  applyCustomThemeVars(installed.theme_vars, "dark");
-  await updateExtensionsAndTheme();
-  expect(accent()).toBe("#222222");
 });

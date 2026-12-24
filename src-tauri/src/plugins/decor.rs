@@ -161,8 +161,12 @@ pub(super) fn validate(d: &ThemeDecor) -> Result<(), String> {
         within("spin", p.spin, 0, 360)?;
         range("opacity", p.opacity, 0, 100)?;
     }
+    let mut corners = std::collections::HashSet::new();
     for p in &d.pieces {
         known(&p.art)?;
+        if p.place.starts_with("window-") && !corners.insert(&p.place) {
+            return Err("decor: one picture for each corner of the window".into());
+        }
         if !PLACES.contains(&p.place.as_str()) || !MOTIONS.contains(&p.motion.as_str()) {
             return Err(format!("decor: unknown place or motion of '{}'", p.art));
         }
@@ -210,7 +214,7 @@ mod tests {
     #[test]
     fn a_theme_can_only_decorate_within_limits() {
         decor(|_| {}).unwrap();
-        let refused: [fn(&mut serde_json::Value); 11] = [
+        let refused: [fn(&mut serde_json::Value); 12] = [
             |v| v["art"]["leaf"] = "<svg><script>x</script></svg>".into(),
             |v| v["art"]["leaf"] = format!("<svg>{}</svg>", " ".repeat(MAX_ART_BYTES)).into(),
             |v| v["art"]["Bad name"] = "<svg/>".into(),
@@ -221,6 +225,11 @@ mod tests {
             |v| v["pieces"][0]["y"] = 500.into(),
             |v| v["pieces"][0]["spread"] = 900.into(),
             |v| v["pieces"][0]["root"] = serde_json::json!([50, 120]),
+            |v| {
+                v["pieces"][0]["place"] = "window-top-left".into();
+                let twice = v["pieces"][0].clone();
+                v["pieces"].as_array_mut().unwrap().push(twice);
+            },
             |v| v["passers"][0]["every"] = serde_json::json!([0, 1]),
         ];
         for (i, change) in refused.into_iter().enumerate() {

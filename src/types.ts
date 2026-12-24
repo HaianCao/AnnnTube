@@ -19,7 +19,7 @@ export interface VideoItem {
   subtitlePath?: string;
   subtitle_path?: string | null; // auto-detected sibling .srt/.vtt from Rust scanner
   mediaKey?: string; // canonical key for progress/history (local path or remote webpage_url)
-  sourceId?: string; // "local" | "youtube" | "facebook" | ...
+  sourceId?: string; // "local", or the id of the extension it is from
   uploader?: string | null;
   uploadDate?: string | null;
   viewCount?: number | null;

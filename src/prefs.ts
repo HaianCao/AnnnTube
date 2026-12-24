@@ -12,6 +12,8 @@ export const ENHANCE_LIMITS_KEY = "annntube_enhance_limits";
 export const ONBOARDED_KEY = "annntube_onboarded";
 export const COMPRESS_PRESET_KEY = "annntube_compress_preset";
 export const THEME_KEY = "annntube_theme";
+/** The extension whose theme is in use; "" for one of the app's own. */
+export const EXTENSION_THEME_KEY = "annntube_theme_extension";
 /** "off" when the user wants only the colours of themes. */
 export const DECOR_KEY = "annntube_theme_decor";
 

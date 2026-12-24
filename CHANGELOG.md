@@ -9,12 +9,15 @@ What users notice in each version. Versions follow
 
 - Themes can do more than colours: things that fall, pictures in the menu and on the logo, pictures that fly by and, on Windows, pictures that reach out over the corners of the window. They stop while a video fills the window, follow the system's setting for less movement, and can be turned off in Settings.
 - A source that opens videos by link only says so on its page in Extensions.
+- The themes of extensions stand beside the app's own in Settings, which shows the one in use. Removing an extension takes its theme away.
+- Pasting a link anywhere in the app opens it.
 - Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.
 
 ### Changed
 
 - On Windows, videos, searches and Home start sooner: yt-dlp is kept unpacked, so it no longer unpacks itself each time it runs. It is downloaded once more for this (24 MB).
-- Add Video and Rescan moved from the top bar to the library folder's box in the menu.
+- Add Video and Rescan moved from the top bar to a box at the bottom of the menu.
+- Cards have no Watch, Download or Open buttons any more: the picture opens the video or list, and downloading is on the page of the video.
 - A video longer than 10 minutes opens in the usual player, even when its link is that of a Short or a reel.
 
 ### Fixed

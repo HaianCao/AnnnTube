@@ -51,8 +51,9 @@ export interface DecorPiece {
   spread?: number;
   /** Side by side over the whole width (always so for `topbar`). */
   repeat?: boolean;
-  /** `sway`: it bends as a branch in the wind, from its `root`. `glow`: it grows brighter and fainter, as light does. `turn`, on the
-   * ground: a disc of twice its size whose upper half shows, turning slowly. */
+  /** `sway`: it bends as a branch in the wind, from its `root`. `glow`: it
+   * grows brighter and fainter, as light does. `turn`, on the ground: a disc
+   * of twice its size whose upper half shows, turning slowly. */
   motion?: "none" | "sway" | "bob" | "glow" | "turn";
   /** The point of a swaying picture that stays where it is, in percent of it;
    * the middle of its foot if not given. */
@@ -190,6 +191,13 @@ function isDecor(d: unknown): d is ThemeDecor {
   return !!d && typeof d === "object" && !!(d as ThemeDecor).art && typeof (d as ThemeDecor).art === "object";
 }
 
+/** Whether two values hold the same, in whatever order their fields come. */
+export function sameValue(a: unknown, b: unknown): boolean {
+  const fields = (_: string, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v;
+  return JSON.stringify(a, fields) === JSON.stringify(b, fields);
+}
+
 /** Puts a theme's decorations up, or takes them down. */
 export function setDecor(decor: ThemeDecor | null | undefined): void {
   const next = isDecor(decor) ? decor : null;
@@ -197,7 +205,8 @@ export function setDecor(decor: ThemeDecor | null | undefined): void {
     if (next) localStorage.setItem(STORED_KEY, JSON.stringify(next));
     else localStorage.removeItem(STORED_KEY);
   } catch { /* ignore */ }
-  if (next || current) publish(next);
+  // The same again would start every movement anew.
+  if (!sameValue(next, current)) publish(next);
 }
 
 /** Puts up again what was there when the app was closed. */
