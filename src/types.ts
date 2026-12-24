@@ -26,7 +26,7 @@ export interface VideoItem {
   viewCount?: number | null;
   likeCount?: number | null;
   tagsList?: string[];
-  /** Local files: read by ffprobe during the scan. */
+  /** Local files: read by ffmpeg during the scan. */
   width?: number | null;
   height?: number | null;
   video_codec?: string | null;

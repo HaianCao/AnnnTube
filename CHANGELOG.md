@@ -19,6 +19,7 @@ What users notice in each version. Versions follow
 ### Changed
 
 - On Windows, videos, searches and Home start sooner: yt-dlp is kept unpacked, so it no longer unpacks itself each time it runs. It is downloaded once more for this (24 MB).
+- The app takes about half the space, to download and on the disk: it no longer brings ffprobe, only ffmpeg.
 - Add Video and Rescan moved from the top bar to a box at the bottom of the menu.
 - Cards have no Watch, Download or Open buttons any more: the picture opens the video or list, and downloading is on the page of the video.
 - A video longer than 10 minutes opens in the usual player, even when its link is that of a Short or a reel.

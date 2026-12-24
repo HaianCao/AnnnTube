@@ -1,12 +1,10 @@
-//! Desktop (Windows / macOS / Linux) implementation: bundled ffmpeg/ffprobe,
+//! Desktop (Windows / macOS / Linux) implementation: bundled ffmpeg,
 //! the system trash and the native file explorer.
 
 use super::{
-    parse_ffprobe_json, Capabilities, MediaInfo, MediaProbe, Platform, Storage, Thumbnailer,
+    parse_ffmpeg_banner, Capabilities, MediaInfo, MediaProbe, Platform, Storage, Thumbnailer,
 };
-use crate::utils::{
-    check_ffmpeg_available, ffmpeg_path, ffprobe_path, run_output_with_timeout, silent_cmd,
-};
+use crate::utils::{check_ffmpeg_available, ffmpeg_path, run_output_with_timeout, silent_cmd};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -23,58 +21,24 @@ fn output_of(cmd: Command) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-struct FfprobeProbe;
+struct FfmpegProbe;
 
-impl MediaProbe for FfprobeProbe {
+impl MediaProbe for FfmpegProbe {
     fn duration(&self, path: &Path) -> f64 {
-        let mut c = silent_cmd(ffprobe_path());
-        c.args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-        ])
-        .arg(path);
-        output_of(c)
-            .and_then(|s| s.trim().parse::<f64>().ok())
-            .unwrap_or(0.0)
+        self.info(path).duration
     }
 
     fn dimensions(&self, path: &Path) -> Option<(u32, u32)> {
-        let mut c = silent_cmd(ffprobe_path());
-        c.args([
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=width,height",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path);
-        let out = output_of(c)?;
-        let mut it = out.trim().split(',');
-        let w = it.next()?.trim().parse().ok()?;
-        let h = it.next()?.trim().parse().ok()?;
-        Some((w, h))
+        let info = self.info(path);
+        Some((info.width?, info.height?))
     }
 
     fn info(&self, path: &Path) -> MediaInfo {
-        let mut c = silent_cmd(ffprobe_path());
-        c.args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration:stream=codec_type,codec_name,width,height:stream_disposition=attached_pic",
-            "-of",
-            "json",
-        ])
-        .arg(path);
-        output_of(c)
-            .map(|s| parse_ffprobe_json(&s))
+        let mut c = silent_cmd(ffmpeg_path());
+        c.args(["-hide_banner", "-nostdin", "-i"]).arg(path);
+        // It tells of the file, then ends with an error for want of an output.
+        run_output_with_timeout(c, TOOL_TIMEOUT)
+            .map(|out| parse_ffmpeg_banner(&String::from_utf8_lossy(&out.stderr)))
             .unwrap_or_default()
     }
 }
@@ -113,7 +77,7 @@ impl Storage for DesktopStorage {
 
 pub fn platform() -> Platform {
     Platform {
-        probe: Box::new(FfprobeProbe),
+        probe: Box::new(FfmpegProbe),
         thumbnailer: Box::new(FfmpegThumbnailer),
         storage: Box::new(DesktopStorage),
     }
@@ -164,7 +128,7 @@ mod tests {
             assert!(made, "could not make a test video");
             let out = dir.join(format!("{size}.jpg"));
             assert!(FfmpegThumbnailer.extract_frame(&video, 0.5, &out));
-            let info = FfprobeProbe.info(&out);
+            let info = FfmpegProbe.info(&out);
             assert_eq!(
                 (info.width, info.height),
                 (Some(want.0), Some(want.1)),

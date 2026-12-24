@@ -2,7 +2,7 @@
 //!
 //! Every OS-specific capability the core needs (probing media, generating
 //! thumbnails, listing/trashing files, opening links) goes through the traits
-//! below. Desktop builds implement them with bundled tools (ffmpeg/ffprobe,
+//! below. Desktop builds implement them with bundled tools (ffmpeg,
 //! the system trash, the file explorer); mobile builds get their own
 //! implementations. The frontend asks [`get_capabilities`] what the current
 //! device supports and hides anything that is unavailable.
@@ -60,43 +60,61 @@ pub trait MediaProbe: Send + Sync {
     }
 }
 
-/// Parses `ffprobe -show_entries format=duration:stream=codec_type,codec_name,width,height
-/// -of json`. Cover art (an attached picture) is not counted as the video stream.
-pub fn parse_ffprobe_json(raw: &str) -> MediaInfo {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return MediaInfo::default();
-    };
-    let mut info = MediaInfo {
-        duration: v["format"]["duration"]
-            .as_str()
-            .and_then(|s| s.trim().parse::<f64>().ok())
-            .filter(|d| d.is_finite() && *d >= 0.0)
-            .unwrap_or(0.0),
-        ..Default::default()
-    };
-    for s in v["streams"].as_array().into_iter().flatten() {
-        let codec = s["codec_name"].as_str().map(String::from);
-        let cover = s["disposition"]["attached_pic"].as_i64() == Some(1);
-        match s["codec_type"].as_str() {
-            Some("video") if info.video_codec.is_none() && !cover => {
-                let px = |k: &str| {
-                    s[k].as_u64()
-                        .and_then(|n| u32::try_from(n).ok())
-                        .filter(|n| *n > 0)
-                };
-                info.video_codec = codec;
-                info.width = px("width");
-                info.height = px("height");
-            }
-            Some("audio") => {
-                info.audio_tracks.push(codec.clone().unwrap_or_default());
-                info.audio_codec = info.audio_codec.or(codec);
-            }
-            Some("subtitle") => info.subtitle_tracks.push(codec.unwrap_or_default()),
-            _ => {}
+/// Reads what ffmpeg says of a file it is given (`ffmpeg -i <file>`). The app
+/// ships without ffprobe, which is as large as ffmpeg itself. Cover art (an
+/// attached picture) is not counted as the video stream.
+pub fn parse_ffmpeg_banner(raw: &str) -> MediaInfo {
+    let mut info = MediaInfo::default();
+    for line in raw.lines() {
+        // Titles and other tags are indented further, so none passes for these.
+        if let Some(rest) = line.strip_prefix("  Duration: ") {
+            info.duration = rest.split(',').next().and_then(clock).unwrap_or(0.0);
+        } else if let Some(rest) = line.strip_prefix("  Stream #0:") {
+            add_stream(&mut info, rest);
         }
     }
     info
+}
+
+/// `HH:MM:SS.cc` in seconds.
+fn clock(text: &str) -> Option<f64> {
+    text.trim().split(':').try_fold(0.0, |sum, part| {
+        let n = part.parse::<f64>().ok().filter(|n| *n >= 0.0)?;
+        Some(sum * 60.0 + n)
+    })
+}
+
+/// Adds a stream told as `1[0x2](eng): Audio: aac (LC) (mp4a / 0x6134706D), ...`.
+fn add_stream(info: &mut MediaInfo, line: &str) {
+    let Some((_, (kind, about))) = line
+        .split_once(": ")
+        .and_then(|(id, rest)| Some((id, rest.split_once(": ")?)))
+    else {
+        return;
+    };
+    let codec = about
+        .split([' ', ','])
+        .next()
+        .filter(|c| !c.is_empty() && *c != "none")
+        .map(String::from);
+    match kind {
+        "Video" if info.video_codec.is_none() && !about.contains("(attached pic)") => {
+            let size = about.split(", ").skip(1).find_map(|part| {
+                let (w, h) = part.split(' ').next()?.split_once('x')?;
+                Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+                    .filter(|(w, h)| *w > 0 && *h > 0)
+            });
+            info.video_codec = codec;
+            info.width = size.map(|s| s.0);
+            info.height = size.map(|s| s.1);
+        }
+        "Audio" => {
+            info.audio_tracks.push(codec.clone().unwrap_or_default());
+            info.audio_codec = info.audio_codec.take().or(codec);
+        }
+        "Subtitle" => info.subtitle_tracks.push(codec.unwrap_or_default()),
+        _ => {}
+    }
 }
 
 /// Width of library thumbnails. Cards show them about 340 px wide, so a full-size
@@ -459,28 +477,40 @@ mod tests {
     }
 
     #[test]
-    fn parses_ffprobe_output() {
-        let raw = r#"{"streams":[
-            {"codec_name":"mjpeg","codec_type":"video","width":600,"height":600,"disposition":{"attached_pic":1}},
-            {"codec_name":"h264","codec_type":"video","width":720,"height":1280,"disposition":{"attached_pic":0}},
-            {"codec_name":"aac","codec_type":"audio","disposition":{"attached_pic":0}},
-            {"codec_name":"ass","codec_type":"subtitle"},
-            {"codec_type":"audio"}],
-            "format":{"duration":"59.861000"}}"#;
-        let i = parse_ffprobe_json(raw);
-        assert!((i.duration - 59.861).abs() < 1e-6);
+    fn reads_what_ffmpeg_says_of_a_file() {
+        let raw = "Input #0, matroska,webm, from 'a, 9x9.mkv':
+  Metadata:
+    title           : first line
+                    :   Stream #0:9: Video: fake, yuv420p, 1x1
+    ENCODER         : Lavf62
+  Duration: 01:02:59.86, start: 0.000000, bitrate: 2842 kb/s
+  Chapters:
+    Chapter #0:0: start 0.000000, end 9.000000
+  Stream #0:0: Video: mjpeg (Baseline), yuvj420p(pc, bt470bg/unknown/unknown), 600x600 [SAR 1:1 DAR 1:1], 90k tbr (attached pic)
+  Stream #0:1[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 720x1280 [SAR 1:1 DAR 9:16], 2701 kb/s, 30 fps (default)
+    Metadata:
+      handler_name    : VideoHandler
+  Stream #0:2[0x2](eng): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 128 kb/s (default)
+  Stream #0:3: Audio: none, 48000 Hz
+  Stream #0:4(vie): Subtitle: ass (ssa)
+  Stream #0:5: Attachment: ttf
+At least one output file must be specified
+";
+        let i = parse_ffmpeg_banner(raw);
+        assert!((i.duration - 3779.86).abs() < 1e-6);
         assert_eq!((i.width, i.height), (Some(720), Some(1280)));
         assert_eq!(i.video_codec.as_deref(), Some("h264"));
         assert_eq!(i.audio_codec.as_deref(), Some("aac"));
         assert_eq!(i.audio_tracks, ["aac", ""]);
         assert_eq!(i.subtitle_tracks, ["ass"]);
 
-        let audio = parse_ffprobe_json(
-            r#"{"streams":[{"codec_name":"mp3","codec_type":"audio"}],"format":{"duration":"N/A"}}"#,
+        let audio = parse_ffmpeg_banner(
+            "  Duration: N/A, bitrate: 128 kb/s\r\n  Stream #0:0: Audio: mp3, 44100 Hz\r\n",
         );
         assert_eq!(audio.duration, 0.0);
         assert_eq!(audio.width, None);
-        assert_eq!(parse_ffprobe_json("garbage"), MediaInfo::default());
+        assert_eq!(audio.audio_codec.as_deref(), Some("mp3"));
+        assert_eq!(parse_ffmpeg_banner("garbage"), MediaInfo::default());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 {
   "bundle": {
     "targets": ["nsis"],
-    "resources": ["binaries/ffmpeg.exe", "binaries/ffprobe.exe"],
+    "resources": ["binaries/ffmpeg.exe"],
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",

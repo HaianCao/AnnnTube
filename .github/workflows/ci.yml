@@ -52,7 +52,7 @@ jobs:
       - name: Prepare dummy dist for Tauri embed
         run: mkdir -p dist && touch dist/index.html
       - name: Prepare FFmpeg resource placeholders for CI
-        run: mkdir -p src-tauri/binaries && touch src-tauri/binaries/ffmpeg src-tauri/binaries/ffprobe
+        run: mkdir -p src-tauri/binaries && touch src-tauri/binaries/ffmpeg
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
@@ -86,7 +86,7 @@ jobs:
         run: |
           mkdir -p src-tauri/binaries
           if [ "${{ runner.os }}" = Windows ]; then ext=.exe; else ext=; fi
-          touch "src-tauri/binaries/ffmpeg$ext" "src-tauri/binaries/ffprobe$ext"
+          touch "src-tauri/binaries/ffmpeg$ext"
       - run: npm ci
       - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml

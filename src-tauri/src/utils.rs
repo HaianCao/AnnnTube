@@ -133,10 +133,6 @@ pub fn ffmpeg_path() -> PathBuf {
     find_tool("ffmpeg")
 }
 
-pub fn ffprobe_path() -> PathBuf {
-    find_tool("ffprobe")
-}
-
 pub fn check_ffmpeg_available() -> bool {
     silent_cmd(ffmpeg_path())
         .arg("-version")

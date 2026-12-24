@@ -56,9 +56,9 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
       - run: npm ci
 
-      # FFmpeg and FFprobe go into every installer (bundle.resources in
+      # FFmpeg goes into every installer (bundle.resources in
       # tauri.<os>.conf.json), so compressing and reading videos needs nothing
-      # else installed. The app finds them where each installer puts them
+      # else installed. The app finds it where each installer puts it
       # (find_tool in src-tauri/src/utils.rs).
       #
       # Each download is pinned to one build and checked against its SHA-256
@@ -76,9 +76,7 @@ jobs:
           if ($hash -ne "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd") { throw "ffmpeg.zip SHA-256 mismatch: $hash" }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp -Force
           $bin = Get-ChildItem ffmpeg_tmp -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
-          $probe = Get-ChildItem ffmpeg_tmp -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
           Copy-Item $bin.FullName src-tauri/binaries/ffmpeg.exe
-          Copy-Item $probe.FullName src-tauri/binaries/ffprobe.exe
       - name: Download FFmpeg (Linux x86_64 and macOS universal, 9.1 by martin-riedl.de)
         if: matrix.platform != 'windows-latest'
         run: |
@@ -87,12 +85,9 @@ jobs:
           # One line per file: build path, then SHA-256.
           if [ "${{ runner.os }}" = macOS ]; then
             files="macos/arm64/1795207104_9.1/ffmpeg.zip 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
-          macos/arm64/1795207104_9.1/ffprobe.zip 6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd
-          macos/amd64/1795212433_9.1/ffmpeg.zip 35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e
-          macos/amd64/1795212433_9.1/ffprobe.zip 41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad"
+          macos/amd64/1795212433_9.1/ffmpeg.zip 35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e"
           else
-            files="linux/amd64/1795205506_9.1/ffmpeg.zip 707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e
-          linux/amd64/1795205506_9.1/ffprobe.zip 5e4c53c9c86d6371027efa83d62c2cea00e02ded0234d8cc952d06c9259e4b33"
+            files="linux/amd64/1795205506_9.1/ffmpeg.zip 707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e"
           fi
           mkdir -p src-tauri/binaries
           while read -r path sha; do
@@ -102,14 +97,12 @@ jobs:
             echo "$sha  $zip" | shasum -a 256 -c -
             unzip -o -q "$zip" -d "ffmpeg_$arch"
           done <<< "$files"
-          for t in ffmpeg ffprobe; do
-            if [ "${{ runner.os }}" = macOS ]; then
-              lipo -create "ffmpeg_arm64/$t" "ffmpeg_amd64/$t" -output "src-tauri/binaries/$t"
-            else
-              cp "ffmpeg_amd64/$t" "src-tauri/binaries/$t"
-            fi
-            chmod 755 "src-tauri/binaries/$t"
-          done
+          if [ "${{ runner.os }}" = macOS ]; then
+            lipo -create ffmpeg_arm64/ffmpeg ffmpeg_amd64/ffmpeg -output src-tauri/binaries/ffmpeg
+          else
+            cp ffmpeg_amd64/ffmpeg src-tauri/binaries/ffmpeg
+          fi
+          chmod 755 src-tauri/binaries/ffmpeg
 
       - name: Build and publish a draft release
         if: github.event_name == 'push'
@@ -126,8 +119,8 @@ jobs:
         if: github.event_name != 'push'
         run: npx tauri build ${{ matrix.args }}
 
-      # Runs the bundled tools from inside each package, at the place the app
-      # looks for them, so a package that would leave them out fails here.
+      # Runs the bundled FFmpeg from inside each package, at the place the app
+      # looks for it, so a package that would leave it out fails here.
       - name: Check the bundled FFmpeg
         shell: bash
         run: |
@@ -136,16 +129,14 @@ jobs:
           case "${{ runner.os }}" in
             Windows)
               ls "$bundle"/nsis/*.exe
-              for t in ffmpeg ffprobe; do src-tauri/binaries/$t.exe -version | head -n 1; done
+              src-tauri/binaries/ffmpeg.exe -version | head -n 1
               ;;
             macOS)
               app="$(ls -d "$bundle"/macos/*.app | head -n 1)"
               exe="$(ls "$app/Contents/MacOS" | head -n 1)"
-              for t in ffmpeg ffprobe; do
-                f="$app/Contents/MacOS/../Resources/binaries/$t"
-                lipo -info "$f"
-                "$f" -version | head -n 1
-              done
+              f="$app/Contents/MacOS/../Resources/binaries/ffmpeg"
+              lipo -info "$f"
+              "$f" -version | head -n 1
               echo "app executable: $exe"
               ;;
             Linux)
@@ -155,7 +146,7 @@ jobs:
               (cd "$(dirname "$appimage")" && "./$(basename "$appimage")" --appimage-extract > /dev/null)
               for root in deb_root "$(dirname "$appimage")/squashfs-root"; do
                 ls "$root/usr/bin"
-                for t in ffmpeg ffprobe; do "$root/usr/bin/../lib/AnnnTube/binaries/$t" -version | head -n 1; done
+                "$root/usr/bin/../lib/AnnnTube/binaries/ffmpeg" -version | head -n 1
               done
               ;;
           esac

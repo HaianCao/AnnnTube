@@ -3,6 +3,12 @@ Var AnnTubeHasManagedList
 Var AnnTubeAppDataDir
 Var AnnTubePromptMsg
 
+!macro NSIS_HOOK_POSTINSTALL
+  ; Versions up to 0.3.0 came with it. An update leaves the files it no longer
+  ; brings, and this one takes 100 MB.
+  Delete "$INSTDIR\binaries\ffprobe.exe"
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   StrCpy $AnnTubeVideoDir ""
   StrCpy $AnnTubeHasManagedList "0"

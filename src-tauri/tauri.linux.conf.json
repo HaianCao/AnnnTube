@@ -1,5 +1,5 @@
 {
   "bundle": {
-    "resources": ["binaries/ffmpeg", "binaries/ffprobe"]
+    "resources": ["binaries/ffmpeg"]
   }
 }

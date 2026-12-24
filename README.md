@@ -122,7 +122,7 @@ flowchart LR
 ## Run it
 
 You need **Node.js 22.13+**, stable **Rust**, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) of your
-system, and **FFmpeg** with FFprobe in `PATH`.
+system, and **FFmpeg** in `PATH`.
 
 ```bash
 git clone https://github.com/HaianCao/AnnnTube.git
