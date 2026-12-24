@@ -1,3 +1,5 @@
+import type { ThemeDecor } from "./decor";
+
 export interface VideoItem {
   path: string;
   name: string;
@@ -153,6 +155,8 @@ export interface PluginInfo {
   readme?: string | null;
   changelog?: string | null;
   theme_vars?: Record<string, string> | null;
+  /** What a theme adds besides colours. */
+  decor?: ThemeDecor | null;
   locale_code?: string | null;
   locale_name?: string | null;
   locale_dict?: Record<string, string> | null;
@@ -199,6 +203,8 @@ export interface PluginManifest {
   readme?: string | null;
   changelog?: string | null;
   theme_vars?: Record<string, string> | null;
+  /** What a theme adds besides colours. */
+  decor?: ThemeDecor | null;
   locale_code?: string | null;
   locale_name?: string | null;
   locale_dict?: Record<string, string> | null;

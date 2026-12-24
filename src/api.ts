@@ -106,6 +106,9 @@ export const getAppPaths = () => invoke<AppPaths>("app_paths");
 /** Makes the window small and keeps it above the others, for a picture of this
  * width to height; null puts it back as it was. */
 export const setMiniWindow = (aspect: number | null) => invoke<void>("set_mini_window", { aspect });
+/** A picture at a corner of the window, reaching out of it (Windows only; see
+ * `cornerBytes`). */
+export const setWindowCorner = (bytes: Uint8Array) => invoke<void>("set_window_corner", bytes);
 export const getCapabilities = () => invoke<Capabilities>("get_capabilities");
 export const checkFfmpeg = () => invoke<boolean>("check_ffmpeg");
 export const streamUrl = (path: string) =>

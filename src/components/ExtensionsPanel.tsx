@@ -216,7 +216,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
       }
       const themeInUse = !old?.theme_vars || isCustomThemeApplied(old.theme_vars);
       if ((item.kind ?? "source") === "theme" && item.theme_vars && themeInUse) {
-        applyCustomThemeVars(item.theme_vars, item.color_scheme);
+        applyCustomThemeVars(item.theme_vars, item.color_scheme, item.decor);
       }
       if ((item.kind ?? "source") === "language" && item.locale_code && item.locale_name && item.locale_dict) {
         registerLocale(item.locale_code, item.locale_name, item.locale_dict);
@@ -479,6 +479,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           const colorScheme = isInst
             ? (selected.plugin.color_scheme ?? selected.market?.color_scheme ?? null)
             : (selected.market.color_scheme ?? null);
+          const decor = isInst ? (selected.plugin.decor ?? selected.market?.decor) : selected.market.decor;
           const license = isInst
             ? (selected.plugin.license || selected.market?.license || null)
             : (selected.market.license || null);
@@ -593,7 +594,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                           <>
                             <button
                               className="btn accent"
-                              onClick={() => applyCustomThemeVars(themeVars, colorScheme)}
+                              onClick={() => applyCustomThemeVars(themeVars, colorScheme, decor)}
                             >
                               <PaletteIcon size={14} />
                               <span>{t("ext.applyTheme")}</span>

@@ -12,6 +12,8 @@ export const ENHANCE_LIMITS_KEY = "annntube_enhance_limits";
 export const ONBOARDED_KEY = "annntube_onboarded";
 export const COMPRESS_PRESET_KEY = "annntube_compress_preset";
 export const THEME_KEY = "annntube_theme";
+/** "off" when the user wants only the colours of themes. */
+export const DECOR_KEY = "annntube_theme_decor";
 
 /** A saved volume (0–1) read back, or 0.8 when none was saved or it is not
  * one (`Number(null)` is 0: a missing value must not mean silence). */
@@ -59,7 +61,7 @@ export function setPref(key: string, value: string): void {
 
 /** Puts back the preferences of a WebView whose storage was cleared. */
 export function restorePrefs(): void {
-  for (const key of [ENHANCE_KEY, VOLUME_KEY, MUTED_KEY, COMPRESS_PRESET_KEY]) {
+  for (const key of [ENHANCE_KEY, VOLUME_KEY, MUTED_KEY, COMPRESS_PRESET_KEY, DECOR_KEY]) {
     void getSetting(key)
       .then((v) => {
         if (v && !localStorage.getItem(key)) localStorage.setItem(key, v);

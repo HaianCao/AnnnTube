@@ -1,3 +1,4 @@
+import { restoreDecor, setDecor, type ThemeDecor } from "./decor";
 import { setPref, THEME_KEY } from "./prefs";
 
 export type ThemeId = "annn-studio" | "midnight-ocean" | "sakura-night" | "light" | "warm-paper";
@@ -81,6 +82,7 @@ export function clearCustomThemeVars(): void {
     document.documentElement.style.removeProperty(k);
   }
   appliedCustomKeys.clear();
+  setDecor(null);
   try {
     localStorage.removeItem(CUSTOM_THEME_KEY);
     localStorage.removeItem(CUSTOM_SCHEME_KEY);
@@ -90,6 +92,7 @@ export function clearCustomThemeVars(): void {
 export function applyCustomThemeVars(
   vars: Record<string, string> | null,
   colorScheme?: "dark" | "light" | null,
+  decor?: ThemeDecor | null,
 ): void {
   clearCustomThemeVars();
   if (!vars) return;
@@ -103,6 +106,7 @@ export function applyCustomThemeVars(
     appliedCustomKeys.add(k);
   }
   try { localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(vars)); } catch { /* ignore */ }
+  setDecor(decor);
 }
 
 /** Whether these are the colours an extension's theme was applied with. */
@@ -118,6 +122,7 @@ export function isCustomThemeApplied(vars: Record<string, string>): boolean {
 }
 
 export function restoreCustomThemeVars(): void {
+  restoreDecor();
   try {
     const scheme = localStorage.getItem(CUSTOM_SCHEME_KEY);
     if (scheme === "light" || scheme === "dark") {
