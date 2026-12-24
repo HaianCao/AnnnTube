@@ -3,6 +3,12 @@
 What users notice in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- The guide for new users tells about following and Watch Later, and no longer mixes the latter up with saving a video.
+
 ## 0.4.0 (beta) - 2026-12-24
 
 ### Added
