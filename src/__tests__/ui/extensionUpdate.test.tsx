@@ -62,3 +62,17 @@ it("puts a theme just installed to use, and leaves the one in use when another i
   await press(theme, theme);
   expect(document.documentElement.dataset.theme).toBe("light");
 });
+
+it("shows a description in the only language its author wrote", async () => {
+  fakeBackend({
+    list_plugins: () => [],
+    fetch_marketplace_extensions: () => [
+      { ...base, id: "zh", name: "电台", kind: "source", description: "世界各地的广播直播。", installed: false, compatible: true },
+      { ...base, id: "vi", name: "Two", kind: "source", description: "In English", description_i18n: { vi: "Tiếng Việt" }, installed: false, compatible: true },
+    ],
+    get_setting: () => "",
+  });
+  renderApp(<ExtensionsPanel onPluginsChanged={vi.fn()} onOpenSettings={vi.fn()} />);
+  expect((await screen.findAllByText("世界各地的广播直播。")).length).toBeGreaterThan(0);
+  expect(screen.getByText("In English")).toBeTruthy();
+});
