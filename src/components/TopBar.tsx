@@ -6,8 +6,6 @@ import {
   BrandLogo,
   CloseIcon,
   MenuIcon,
-  PlusIcon,
-  RefreshIcon,
   SearchIcon,
   WinCloseIcon,
   WinMaxIcon,
@@ -15,8 +13,8 @@ import {
   WinRestoreIcon,
 } from "./Icons";
 
-/** The bar at the top: menu, logo, search with suggestions, adding and
- * rescanning videos, and the window's own buttons. */
+/** The bar at the top: menu, logo, search with suggestions and the window's
+ * own buttons. The window is moved by any part of it that is not a control. */
 export function TopBar({
   sidebarOpen,
   onToggleSidebar,
@@ -30,9 +28,6 @@ export function TopBar({
   suggestions,
   inputRef,
   searchesOnline,
-  onAddVideos,
-  onRescan,
-  scanning,
   windowControls,
   maximized,
 }: {
@@ -51,15 +46,12 @@ export function TopBar({
   inputRef: RefObject<HTMLInputElement | null>;
   /** Whether an extension is on, so the search box offers to search online. */
   searchesOnline: boolean;
-  onAddVideos: () => void;
-  onRescan: () => void;
-  scanning: boolean;
   windowControls: boolean;
   maximized: boolean;
 }) {
   const { t } = useI18n();
   return (
-    <header className="topbar" data-tauri-drag-region>
+    <header className="topbar" data-tauri-drag-region="deep">
       <div className="topbar-left">
         <button
           className="ghost-btn icon-only"
@@ -135,23 +127,6 @@ export function TopBar({
         )}
       </div>
       <div className="topbar-actions">
-        <button
-          className="primary-btn add-top-btn"
-          data-tour="add"
-          onClick={onAddVideos}
-          title={t("app.importFiles")}
-        >
-          <PlusIcon size={15} />
-          <span className="btn-label">{t("topbar.addVideo")}</span>
-        </button>
-        <button
-          className="ghost-btn rescan-top-btn"
-          onClick={onRescan}
-          title={t("topbar.rescan")}
-        >
-          <RefreshIcon size={15} className={scanning ? "spin" : ""} />
-          <span className="btn-label">{t("topbar.rescan")}</span>
-        </button>
         {windowControls && (
         <div className="win-controls">
           <button

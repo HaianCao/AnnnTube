@@ -13,10 +13,12 @@ What users notice in each version. Versions follow
 ### Changed
 
 - On Windows, videos, searches and Home start sooner: yt-dlp is kept unpacked, so it no longer unpacks itself each time it runs. It is downloaded once more for this (24 MB).
+- Add Video and Rescan moved from the top bar to the library folder's box in the menu.
 - A video longer than 10 minutes opens in the usual player, even when its link is that of a Short or a reel.
 
 ### Fixed
 
+- The window can be moved by any free part of the top bar, also next to the logo and the buttons.
 - Choosing one source on Home shows its videos much sooner: only that source is asked.
 - Videos that would not play or download while signed in to a source ("Requested format is not available", mostly YouTube) are now opened without the account.
 - When a site gives nothing for your account any more, the app has it renew the sign-in once and asks again.

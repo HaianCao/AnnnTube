@@ -8,14 +8,17 @@ import {
   GridIcon,
   HistoryIcon,
   HomeIcon,
+  PlusIcon,
   PuzzleIcon,
+  RefreshIcon,
   SettingsIcon,
   ShortsIcon,
 } from "./Icons";
 
 export type View = "home" | "shorts" | "continue" | "all" | "history" | "queue" | "extensions" | "settings";
 
-/** The pages on the left, the update when there is one, and the library folder. */
+/** The pages on the left, the update when there is one, and the library folder
+ * with adding and rescanning videos. */
 export function Sidebar({
   open,
   onClose,
@@ -25,6 +28,9 @@ export function Sidebar({
   update,
   onOpenUpdate,
   root,
+  onAddVideos,
+  onRescan,
+  scanning,
 }: {
   open: boolean;
   onClose: () => void;
@@ -34,6 +40,9 @@ export function Sidebar({
   update: UpdateInfo | null;
   onOpenUpdate: () => void;
   root: string;
+  onAddVideos: () => void;
+  onRescan: () => void;
+  scanning: boolean;
 }) {
   const { t } = useI18n();
   // A narrow window shows the sidebar over the page: picking closes it.
@@ -82,6 +91,25 @@ export function Sidebar({
         <div className="side-note">
           <div className="side-note-label">{t("nav.scanningDir")}</div>
           <div className="side-path" title={root}>{root || "..."}</div>
+          <div className="side-note-actions">
+            <button
+              className="primary-btn"
+              data-tour="add"
+              onClick={() => { onAddVideos(); closeIfNarrow(); }}
+              title={t("app.importFiles")}
+            >
+              <PlusIcon size={15} />
+              <span>{t("topbar.addVideo")}</span>
+            </button>
+            <button
+              className="ghost-btn icon-only"
+              onClick={onRescan}
+              title={t("topbar.rescan")}
+              aria-label={t("topbar.rescan")}
+            >
+              <RefreshIcon size={15} className={scanning ? "spin" : ""} />
+            </button>
+          </div>
           <div className="side-note-hint">
             {t("nav.dropHint")}
           </div>

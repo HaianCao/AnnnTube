@@ -261,6 +261,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
 }
 .side-note-label { font-weight: 600; color: var(--text); margin-bottom: 3px; }
 .side-path { color: var(--path-color); word-break: break-all; margin: 3px 0 6px; font-family: ui-monospace, monospace; font-size: 11.5px; }
+.side-note-actions { display: flex; gap: 6px; margin: 8px 0; }
+.side-note-actions .primary-btn { flex: 1; min-width: 0; justify-content: center; }
 .side-note-hint { color: var(--subtle); font-size: 11.5px; }
 
 .main { flex: 1; overflow-y: auto; padding: 18px 24px 44px; }
@@ -811,10 +813,6 @@ select option {
 /* ---------- Responsive (Tablet & Phone sizes down to 320px) ---------- */
 @media (max-width: 720px) {
   .topbar { padding: 0 10px; gap: 8px; height: 52px; }
-  .rescan-top-btn .btn-label,
-  .add-top-btn .btn-label { display: none; }
-  .rescan-top-btn,
-  .add-top-btn { padding: 7px 10px; }
   .win-controls { margin-left: 2px; padding-left: 6px; gap: 2px; }
   .win-btn { width: 28px; height: 28px; }
 

@@ -1143,9 +1143,6 @@ export default function App() {
         suggestions={suggestions}
         inputRef={searchInputRef}
         searchesOnline={hasAnyPlugin}
-        onAddVideos={() => setImportModal({ paths: [] })}
-        onRescan={() => setRefreshKey((k) => k + 1)}
-        scanning={loading}
         windowControls={caps.window_controls}
         maximized={maximized}
       />
@@ -1160,6 +1157,9 @@ export default function App() {
           update={update}
           onOpenUpdate={() => setUpdateOpen(true)}
           root={root}
+          onAddVideos={() => setImportModal({ paths: [] })}
+          onRescan={() => setRefreshKey((k) => k + 1)}
+          scanning={loading}
         />
 
         <main ref={mainRef} className={playing && docked ? "main has-dock" : "main"}>
