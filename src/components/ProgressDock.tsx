@@ -41,13 +41,16 @@ const BYTE_EVENTS: Record<ByteKind, { event: string; texts: Texts }> = {
   },
 };
 
+type Translate = ReturnType<typeof useI18n>["t"];
+
 /** One line in the corner, whatever is being downloaded. */
 interface Note {
   key: string;
   /** "cancelled": stopped by the user, shown like a finished note without the check mark. */
   phase: "progress" | "done" | "error" | "cancelled";
-  title: string;
-  sub?: string;
+  /** Put together when shown: installing a language changes it meanwhile. */
+  title: (t: Translate) => string;
+  sub?: (t: Translate) => string;
   /** null: the size is unknown, so the bar only shows activity. */
   percent: number | null;
   amount?: string;
@@ -110,7 +113,6 @@ export function ProgressDock() {
       const { event, texts } = BYTE_EVENTS[kind];
       return listen<DownloadProgress>(event, (ev) => {
         const p = ev.payload;
-        const tr = tRef.current;
         const key = p.label ? `${kind}:${p.label}` : kind;
         const vars = { name: p.label ?? "", err: p.error ? errorText(p.error) : "" };
         const amount = p.total
@@ -120,8 +122,8 @@ export function ProgressDock() {
           {
             key,
             phase: p.phase,
-            title: tr(p.phase === "error" ? texts.error : p.phase === "done" ? texts.done : texts.run, vars),
-            sub: p.phase === "progress" && texts.sub ? tr(texts.sub, vars) : undefined,
+            title: (tr) => tr(p.phase === "error" ? texts.error : p.phase === "done" ? texts.done : texts.run, vars),
+            sub: p.phase === "progress" && texts.sub ? (tr) => tr(texts.sub!, vars) : undefined,
             percent: p.phase === "done" ? 100 : progressPercent(p.received, p.total),
             amount: p.phase === "error" ? undefined : amount,
           },
@@ -147,7 +149,7 @@ export function ProgressDock() {
         {
           key,
           phase,
-          title: tr(
+          title: (tr) => tr(
             d.status === "queued"
               ? "progress.videoQueued"
               : d.status === "preparing"
@@ -158,7 +160,7 @@ export function ProgressDock() {
                     ? "progress.videoDone"
                     : "progress.videoCancelled",
           ),
-          sub: d.title,
+          sub: () => d.title,
           percent: d.status === "cancelled" ? null : d.status === "done" ? 100 : Math.max(0, Math.min(100, d.progress)),
           amount: d.status === "running" ? downloadAmount(d, (eta) => tr("progress.eta", { eta })) || undefined : undefined,
           onCancel: active ? () => void cancelDownload(d.id).catch(() => undefined) : undefined,
@@ -216,8 +218,8 @@ export function ProgressDock() {
             <div className="progress-note-text">
               {n.phase === "done" && <div className="progress-note-status">{t("progress.done")}</div>}
               {n.phase === "error" && <div className="progress-note-status">{t("progress.failed")}</div>}
-              <div className="progress-note-title">{n.title}</div>
-              {n.sub && <div className="progress-note-sub">{n.sub}</div>}
+              <div className="progress-note-title">{n.title(t)}</div>
+              {n.sub && <div className="progress-note-sub">{n.sub(t)}</div>}
             </div>
             {n.onCancel && (
               <button className="progress-note-btn" onClick={n.onCancel}>

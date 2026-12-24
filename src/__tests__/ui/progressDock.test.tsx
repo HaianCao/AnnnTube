@@ -4,6 +4,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { ProgressDock } from "../../components/ProgressDock";
+import { useI18n } from "../../i18n";
 import type { DownloadEvent } from "../../types";
 import { fakeBackend, renderApp } from "./harness";
 
@@ -42,5 +43,26 @@ describe("the download corner", () => {
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByText("Video downloaded")).toBeNull());
+  });
+
+  it("tells what was installed in the language that came with it", async () => {
+    const Switch = () => {
+      const { setLang } = useI18n();
+      return <button onClick={() => setLang("vi")}>switch</button>;
+    };
+    const user = userEvent.setup();
+    fakeBackend();
+    renderApp(
+      <>
+        <ProgressDock />
+        <Switch />
+      </>,
+    );
+    await act(async () => {});
+    await act(() => emit("extension-download", { phase: "done", received: 1, total: 1, label: "Pack" }));
+    expect(await screen.findByText("Extension Pack is installed")).toBeTruthy();
+    await user.click(screen.getByText("switch"));
+    expect(screen.queryByText("Extension Pack is installed")).toBeNull();
+    expect(screen.getByText(/Pack/)).toBeTruthy();
   });
 });

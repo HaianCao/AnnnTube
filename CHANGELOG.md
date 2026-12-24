@@ -25,6 +25,7 @@ What users notice in each version. Versions follow
 ### Fixed
 
 - A channel is shown by its name alone, without the name of a tab in your language ("NASA - Video").
+- After installing a language, the note that it is installed is in that language too.
 - A page opens at its top instead of as far down as the one before it, and Home is where you left it after a video or a list.
 - The window can be moved by any free part of the top bar, also next to the logo and the buttons.
 - A theme in use that was updated by itself kept its old look until it was applied again.
