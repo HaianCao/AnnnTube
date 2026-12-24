@@ -31,6 +31,11 @@ export function sourceLine(source: string, by: string | null | undefined): strin
   return by && by !== source ? `${source} · ${by}` : source;
 }
 
+/** A link as the interface compares it; the core also knows the sources' own
+ * rules (`LinkKeys`). A library file's path stays as it is. */
+export const sameLinkKey = (uri: string): string =>
+  /^https?:\/\//i.test(uri) ? uri.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, "") : uri;
+
 export type DatePrecision = "day" | "month" | "year";
 
 /** Parses the backend's `YYYY`, `YYYY-MM` or `YYYY-MM-DD` (UTC). */
@@ -104,7 +109,7 @@ export function qualityLabel(width?: number | null, height?: number | null): str
 /** Details worth keeping in history; the description is fetched again when played. */
 export type StoredDetails = Omit<MediaDetails, "description"> & { uploader?: string | null };
 
-export function detailsForStorage(info: RemoteStreamInfo): string {
+export function detailsForStorage(info: RemoteStreamInfo | (MediaDetails & { uploader?: string | null })): string {
   const { description: _description, ...rest } = pickDetails(info);
   const stored: StoredDetails = { ...rest, uploader: info.uploader ?? null };
   return JSON.stringify(stored);

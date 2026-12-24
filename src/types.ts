@@ -264,6 +264,28 @@ export interface RemoteVideoItem extends MediaDetails {
   episode?: number;
 }
 
+/** A channel, playlist or series the user follows. */
+export interface Follow {
+  url: string;
+  source_id: string;
+  kind: CollectionKind;
+  title: string;
+  thumbnail: string | null;
+  /** Its source is installed and on. */
+  available: boolean;
+  /** The last look at it failed. */
+  failed: boolean;
+  /** How many of its videos are new to the user. */
+  fresh: number;
+}
+
+/** What is followed and its videos, the newest first. */
+export interface FollowFeed {
+  as_of: number;
+  follows: Follow[];
+  items: (RemoteVideoItem & { is_new?: boolean })[];
+}
+
 /** What a list of media is; its entries and their order are the source's. */
 export type CollectionKind = "channel" | "playlist" | "series";
 

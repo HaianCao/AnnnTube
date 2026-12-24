@@ -3,7 +3,7 @@ import { useI18n } from "../i18n";
 import { isLive } from "../mediaFormat";
 import type { VideoItem } from "../types";
 import { ContextMenu } from "./ContextMenu";
-import { CheckIcon, DownloadIcon, FolderIcon, PlusIcon, RotateCcwIcon, TrashIcon } from "./Icons";
+import { BookmarkIcon, CheckIcon, DownloadIcon, FolderIcon, PlusIcon, RotateCcwIcon, TrashIcon } from "./Icons";
 
 /** The menu of a library or history video, opened by a right click at x, y. */
 export function VideoContextMenu({
@@ -16,6 +16,8 @@ export function VideoContextMenu({
   onDelete,
   canReveal,
   canTrash,
+  isLater,
+  onLater,
 }: {
   menu: { x: number; y: number; item: VideoItem };
   onClose: () => void;
@@ -27,6 +29,9 @@ export function VideoContextMenu({
   onDelete: (item: VideoItem) => void;
   canReveal: boolean;
   canTrash: boolean;
+  /** It is in Watch later, and putting it there or taking it out. */
+  isLater: boolean;
+  onLater: (item: VideoItem) => void;
 }) {
   const { t } = useI18n();
   const act = async (change: () => Promise<unknown>) => {
@@ -65,6 +70,17 @@ export function VideoContextMenu({
           <span>{t("ctx.clearProgress")}</span>
         </button>
       )}
+      <button
+        role="menuitem"
+        onClick={() => {
+          const item = menu.item;
+          onClose();
+          onLater(item);
+        }}
+      >
+        <BookmarkIcon size={15} filled={isLater} />
+        <span>{t(isLater ? "later.remove" : "later.add")}</span>
+      </button>
       {menu.item.sourceId && menu.item.sourceId !== "local" ? (
         !isLive(menu.item.details) && (
           <button

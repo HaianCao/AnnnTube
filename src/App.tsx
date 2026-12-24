@@ -24,6 +24,7 @@ import { NO_SUBTITLE } from "./subtitles";
 import { isErrorCode, LANG_KEY, useI18n } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
+  BookmarkIcon,
   EyeOffIcon,
   PuzzleIcon,
   RefreshIcon,
@@ -51,6 +52,7 @@ import {
   scanVideos,
   setSetting,
   upsertMediaMeta,
+  type LaterVideo,
 } from "./api";
 import {
   balancedSearchTree,
@@ -90,7 +92,55 @@ import { useRemoteSearch } from "./hooks/useRemoteSearch";
 import { useToast } from "./hooks/useToast";
 import { useMiniWindow } from "./hooks/useMiniWindow";
 import { useWindowFrame } from "./hooks/useWindowFrame";
+import { useFollows } from "./hooks/useFollows";
+import { useWatchLater } from "./hooks/useWatchLater";
+import { FollowingPage } from "./components/FollowingPage";
 import { PagedRow } from "./components/PagedRow";
+
+/** A video as Watch later keeps it. */
+const laterOf = (r: RemoteVideoItem): LaterVideo => ({
+  uri: r.webpage_url,
+  source_id: r.plugin_id,
+  title: r.title,
+  thumbnail: r.thumbnail,
+  duration: r.duration,
+  media_kind: r.media_kind,
+  details: detailsForStorage(r),
+});
+const laterOfItem = (v: VideoItem): LaterVideo => ({
+  uri: v.mediaKey ?? v.path,
+  source_id: v.sourceId ?? "local",
+  title: v.name,
+  thumbnail: v.thumbnail,
+  duration: v.duration,
+  details: detailsForStorage({ ...v.details, uploader: v.uploader }),
+});
+
+/** A saved online video as the library's cards show one. */
+const savedAsVideo = (m: RemoteMediaMeta): VideoItem => {
+  const d = storedDetails(m);
+  return {
+    path: m.uri,
+    mediaKey: m.uri,
+    sourceId: m.source_id,
+    name: m.title,
+    description: m.description ?? undefined,
+    tagsText: m.tags ?? undefined,
+    subtitlePath: m.subtitle_path ?? undefined,
+    ext: m.source_id,
+    size: 0,
+    duration: m.duration,
+    modified: m.updated_at,
+    thumbnail: m.thumbnail,
+    progress: m.progress,
+    watched: m.watched,
+    uploader: d.uploader ?? undefined,
+    uploadDate: d.upload_date ?? undefined,
+    viewCount: d.view_count ?? undefined,
+    likeCount: d.like_count ?? undefined,
+    details: d,
+  };
+};
 
 type SortBy = "recent" | "name" | "duration";
 type FilterBy = "all" | "unwatched" | "compressed";
@@ -201,6 +251,9 @@ export default function App() {
   /** The channel, playlist or series the video was opened from: it goes on to
    * the next one there even after that page is closed. */
   const playedFromRef = useRef<RemoteVideoItem[]>([]);
+  /** Watch later as it was when a video was opened from there: one goes on to
+   * the next. */
+  const laterFromRef = useRef<VideoItem[]>([]);
   // Videos to watch after the online video playing, from its source.
   const [related, setRelated] = useState<{ key: string; items: RemoteVideoItem[]; loading: boolean } | null>(null);
   const [resolvingUrl, setResolvingUrl] = useState("");
@@ -373,6 +426,7 @@ export default function App() {
     setDocked(true);
   };
   const playLocal = (v: VideoItem) => {
+    laterFromRef.current = [];
     cancelResolve();
     setDocked(false);
     setPlaying(v);
@@ -484,6 +538,18 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceFilter]);
 
+  const watchLater = useWatchLater(refreshKey, showToast, showError);
+  const follows = useFollows(view === "following", sourceKey, showToast, showError);
+  const laterMenu = (v: LaterVideo): CardMenuItem => {
+    const on = watchLater.has(v.uri);
+    return {
+      label: t(on ? "later.remove" : "later.add"),
+      icon: <BookmarkIcon size={15} filled={on} />,
+      onClick: () => watchLater.toggle(v),
+    };
+  };
+  const onlineMenu = (r: RemoteVideoItem) => (r.media_kind === "collection" ? [] : [laterMenu(laterOf(r))]);
+
   /** Not interested: leaves the video, or its channel, out of recommendations
    * from now on, and takes it off the feeds at once. */
   const notInterested = async (r: RemoteVideoItem, what: "video" | "channel") => {
@@ -507,6 +573,7 @@ export default function App() {
     showToast(what === "video" ? t("rec.hiddenVideo") : t("rec.hiddenChannel", { name: channel }));
   };
   const recMenu = (r: RemoteVideoItem): CardMenuItem[] => [
+    ...onlineMenu(r),
     { label: t("rec.notInterested"), icon: <EyeOffIcon size={15} />, onClick: () => void notInterested(r, "video") },
     ...(r.uploader?.trim()
       ? [
@@ -540,6 +607,7 @@ export default function App() {
   /** Plays an online video; false when it could not be opened. One the player
    * asks for itself (`forPlayer`) leaves it at the size it has. */
   const playRemoteUrl = async (url: string, fallbackTitle?: string, forPlayer = false): Promise<boolean> => {
+    if (!forPlayer) laterFromRef.current = [];
     // What plays in the corner does not get in the way of the user's choice.
     if (forPlayer && resolveForRef.current === "user") return false;
     if (!forPlayer && docked && playing?.mediaKey === url) {
@@ -917,30 +985,7 @@ export default function App() {
     () =>
       remoteMedia
         .filter((m) => m.source_id !== "local")
-        .map((m) => {
-          const d = storedDetails(m);
-          return {
-            path: m.uri,
-            mediaKey: m.uri,
-            sourceId: m.source_id,
-            name: m.title,
-            description: m.description ?? undefined,
-            tagsText: m.tags ?? undefined,
-            subtitlePath: m.subtitle_path ?? undefined,
-            ext: m.source_id,
-            size: 0,
-            duration: m.duration,
-            modified: m.updated_at,
-            thumbnail: m.thumbnail,
-            progress: m.progress,
-            watched: m.watched,
-            uploader: d.uploader ?? undefined,
-            uploadDate: d.upload_date ?? undefined,
-            viewCount: d.view_count ?? undefined,
-            likeCount: d.like_count ?? undefined,
-            details: d,
-          };
-        }),
+        .map(savedAsVideo),
     [remoteMedia],
   );
 
@@ -983,6 +1028,16 @@ export default function App() {
       .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter);
   }, [history, localWithMeta, remoteAsVideos, query, sourceFilter]);
 
+  // A pasted link is there to be opened, not to look for in these lists.
+  const listQuery = /^https?:\/\//i.test(query.trim()) ? "" : query.trim().toLowerCase();
+  const laterList = useMemo(() => {
+    const byPath = new Map(localWithMeta.map((v) => [v.path, v]));
+    return watchLater.videos
+      .map((m) => (m.source_id === "local" ? byPath.get(m.uri) : savedAsVideo(m)))
+      .filter((v): v is VideoItem => !!v && (!listQuery || v.name.toLowerCase().includes(listQuery)))
+      .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter);
+  }, [watchLater.videos, localWithMeta, listQuery, sourceFilter]);
+
   // Home with sources: online videos fill it, not the library.
   const onlineHome = view === "home" && !query.trim() && hasSearchPlugin;
 
@@ -993,7 +1048,9 @@ export default function App() {
       ? continueList
       : view === "history"
         ? historyList
-        : view === "shorts"
+        : view === "later"
+          ? laterList
+          : view === "shorts"
           ? localShorts
           : view === "all"
             ? filtered
@@ -1111,6 +1168,7 @@ export default function App() {
         await closePlayer();
       }
       await deleteVideo(item.path);
+      if (watchLater.has(item.path)) await watchLater.remove([item.path]);
       setRefreshKey((k) => k + 1);
       showToast(t("app.toastDeleted", { name: item.name }));
     } catch (e) {
@@ -1186,6 +1244,7 @@ export default function App() {
           onAddVideos={() => setImportModal({ paths: [] })}
           onRescan={() => setRefreshKey((k) => k + 1)}
           scanning={loading}
+          newVideos={follows.waiting}
         />
 
         <main ref={mainRef} className={playing && docked ? "main has-dock" : "main"}>
@@ -1197,7 +1256,7 @@ export default function App() {
           )}
           {!watching &&
             !shortsFeed &&
-            (view === "home" || view === "continue" || view === "history") &&
+            ["home", "following", "continue", "later", "history"].includes(view) &&
             sourceOptions.length > 0 && (
               <div className="source-filter-bar" role="tablist">
                 {[
@@ -1263,6 +1322,18 @@ export default function App() {
               {...(() => {
                 // Inside a playlist or series: its next entry (the next episode).
                 // Otherwise online videos go on with their source's related videos.
+                const key = playing.mediaKey ?? playing.path;
+                const saved = laterFromRef.current;
+                const place = saved.findIndex((v) => (v.mediaKey ?? v.path) === key);
+                const nextSaved = place >= 0 ? saved[place + 1] : undefined;
+                if (nextSaved) {
+                  const { sourceId, mediaKey, path, name } = nextSaved;
+                  const online = !!sourceId && sourceId !== "local";
+                  return {
+                    onNext: () => (online ? void playRemoteUrl(mediaKey ?? path, name, true) : setPlaying(nextSaved)),
+                    nextTitle: name,
+                  };
+                }
                 const isPlaying = (i: RemoteVideoItem) => i.webpage_url === playing.mediaKey;
                 const open = collection?.items.some(isPlaying) ? collection : null;
                 if (open) playedFromRef.current = open.items;
@@ -1302,6 +1373,19 @@ export default function App() {
                   ? (url) => openCollection(url, "channel", playing.uploader ?? "")
                   : undefined
               }
+              later={{
+                on: watchLater.has(playing.mediaKey ?? playing.path),
+                toggle: () => watchLater.toggle(laterOfItem(playing)),
+              }}
+              follow={(() => {
+                const url = playing.details?.channel_url;
+                const source = plugins.find((p) => p.id === playing.sourceId);
+                if (!url || !playing.uploader || !source?.enabled || !source.capabilities.collections) return undefined;
+                return {
+                  on: follows.has(url),
+                  toggle: () => follows.toggle(url, "channel", playing.uploader ?? ""),
+                };
+              })()}
               belowInfo={
                 related && related.key === playing.mediaKey && (related.loading || related.items.length > 0) ? (
                   <section className="player-related">
@@ -1330,6 +1414,7 @@ export default function App() {
                                 ? openCollectionItem(r)
                                 : void playRemoteUrl(r.webpage_url, r.title)
                             }
+                            menu={onlineMenu(r)}
                           />
                         )}
                       />
@@ -1408,8 +1493,24 @@ export default function App() {
               onLoadMore={() => void loadCollection(collection.url, collection.kind, "append")}
               onPlay={(r) => void playRemoteUrl(r.webpage_url, r.title)}
               onOpen={(r) => openCollectionItem(r, true)}
+              following={follows.has(collection.url)}
+              onFollow={() => follows.toggle(collection.url, collection.kind, collection.title, collection.thumbnail)}
+              menuFor={onlineMenu}
             />
-          ) : view === "shorts" && !watching ? (
+          ) : remoteSearching || remoteError || remoteResults.length > 0 ? (
+            null
+          ) : view === "following" ? (
+            <FollowingPage
+              follows={follows}
+              source={sourceFilter}
+              query={listQuery}
+              cols={gridCols.video}
+              resolvingUrl={resolvingUrl}
+              onOpen={(f) => openCollection(f.url, f.kind, f.title)}
+              onPlay={(r) => void playRemoteUrl(r.webpage_url, r.title)}
+              menuFor={onlineMenu}
+            />
+          ) : view === "shorts" ? (
             <ShortsPage
               localShorts={localShorts}
               hasSources={hasSearchPlugin}
@@ -1426,8 +1527,6 @@ export default function App() {
               onSearchNow={focusSearch}
               menuFor={recMenu}
             />
-          ) : remoteSearching || remoteError || remoteResults.length > 0 ? (
-            null
           ) : loading ? (
             <div className="empty">{t("lib.scanning")}</div>
           ) : error && shown.length === 0 && !(onlineHome && continueList.length > 0) ? (
@@ -1451,6 +1550,8 @@ export default function App() {
                   ? t("lib.emptyContinue")
                   : view === "history"
                     ? t("lib.emptyHistory")
+                    : view === "later"
+                      ? t("later.empty")
                     : view === "home" && !query.trim() && localShorts.length > 0
                       ? t("lib.emptyHomeShorts")
                       : t("lib.emptyAll")}
@@ -1472,6 +1573,8 @@ export default function App() {
                       ? t("lib.all")
                       : view === "history"
                         ? t("lib.history")
+                        : view === "later"
+                          ? t("nav.later")
                         : t("lib.recent")}
                 </h3>
                 {view === "history" ? (
@@ -1490,6 +1593,18 @@ export default function App() {
                     <TrashIcon size={14} />
                     <span>{t("lib.clearHistory")}</span>
                   </button>
+                ) : view === "later" ? (
+                  laterList.some((v) => v.watched) && (
+                    <button
+                      className="ghost-btn"
+                      onClick={() =>
+                        void watchLater.remove(laterList.filter((v) => v.watched).map((v) => v.mediaKey ?? v.path))
+                      }
+                    >
+                      <TrashIcon size={14} />
+                      <span>{t("later.removeWatched")}</span>
+                    </button>
+                  )
                 ) : (
                   <div className="toolbar-controls">
                     <select value={filterBy} onChange={(e) => setFilterBy(e.target.value as FilterBy)}>
@@ -1512,7 +1627,11 @@ export default function App() {
                   <Card
                     key={v.path}
                     item={v}
-                    onPlay={() => openVideoItem(v)}
+                    saved={view === "later"}
+                    onPlay={() => {
+                      openVideoItem(v);
+                      if (view === "later") laterFromRef.current = laterList;
+                    }}
                     onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
                   />
                 )}
@@ -1572,6 +1691,21 @@ export default function App() {
                 onPlayLocal={playLocal}
                 onPlayUrl={(url, title) => void playRemoteUrl(url, title)}
                 onOpenShort={(index) => openShorts({ mode: "search", index })}
+                menuFor={(m) => [
+                  laterMenu(
+                    m.rawLocal
+                      ? laterOfItem(m.rawLocal)
+                      : {
+                          uri: m.key,
+                          source_id: m.sourceId,
+                          title: m.title,
+                          thumbnail: m.thumbnail,
+                          duration: m.duration,
+                          media_kind: m.mediaKind,
+                          details: detailsForStorage({ ...m.details, uploader: m.subtitle }),
+                        },
+                  ),
+                ]}
               />
             )}
           {!watching &&
@@ -1635,6 +1769,8 @@ export default function App() {
           onDelete={(item) => void handleDeleteVideo(item)}
           canReveal={caps.reveal_in_folder}
           canTrash={caps.trash}
+          isLater={watchLater.has(ctxMenu.item.mediaKey ?? ctxMenu.item.path)}
+          onLater={(item) => watchLater.toggle(laterOfItem(item))}
         />
       )}
 

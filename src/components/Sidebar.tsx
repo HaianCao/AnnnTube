@@ -2,6 +2,8 @@ import type { ComponentType } from "react";
 import { useI18n } from "../i18n";
 import type { UpdateInfo } from "../api";
 import {
+  BellIcon,
+  BookmarkIcon,
   ClockPlayIcon,
   CompressIcon,
   DownloadIcon,
@@ -16,7 +18,7 @@ import {
 } from "./Icons";
 import { DecorPlace } from "./ThemeDecor";
 
-export type View = "home" | "shorts" | "continue" | "all" | "history" | "queue" | "extensions" | "settings";
+export type View = "home" | "shorts" | "following" | "continue" | "later" | "all" | "history" | "queue" | "extensions" | "settings";
 
 /** The pages on the left, the update when there is one, and adding and
  * rescanning videos. */
@@ -31,6 +33,7 @@ export function Sidebar({
   onAddVideos,
   onRescan,
   scanning,
+  newVideos,
 }: {
   open: boolean;
   onClose: () => void;
@@ -42,13 +45,15 @@ export function Sidebar({
   onAddVideos: () => void;
   onRescan: () => void;
   scanning: boolean;
+  /** New videos in what the user follows. */
+  newVideos: number;
 }) {
   const { t } = useI18n();
   // A narrow window shows the sidebar over the page: picking closes it.
   const closeIfNarrow = () => {
     if (window.innerWidth <= 720) onClose();
   };
-  const item = (id: View, Icon: ComponentType<{ size?: number }>, label: string) => (
+  const item = (id: View, Icon: ComponentType<{ size?: number }>, label: string, count = 0) => (
     <button
       className={view === id ? "side-item active" : "side-item"}
       data-tour={`nav-${id}`}
@@ -56,6 +61,11 @@ export function Sidebar({
     >
       <Icon size={18} />
       <span>{label}</span>
+      {count > 0 && (
+        <span className="update-badge" title={t("follow.waiting", { n: count })}>
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
     </button>
   );
   return (
@@ -69,7 +79,9 @@ export function Sidebar({
       <aside className={`sidebar${open ? "" : " collapsed"}`}>
         {item("home", HomeIcon, t("nav.home"))}
         {item("shorts", ShortsIcon, t("nav.shorts"))}
+        {item("following", BellIcon, t("nav.following"), newVideos)}
         {item("continue", ClockPlayIcon, t("nav.continue"))}
+        {item("later", BookmarkIcon, t("nav.later"))}
         {item("all", GridIcon, t("nav.all"))}
         {item("history", HistoryIcon, t("nav.history"))}
         {showQueue && item("queue", CompressIcon, t("nav.queue"))}

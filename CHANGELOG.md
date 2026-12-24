@@ -7,6 +7,8 @@ What users notice in each version. Versions follow
 
 ### Added
 
+- Watch Later: set a video aside from its card or its page, online or your own. One played from there goes on to the next, and the watched ones can be removed together.
+- Following: follow a channel, playlist or series of any source that lists them, with no account needed. One page gathers their videos and the menu tells how many are new.
 - Themes can do more than colours: things that fall, pictures in the menu and on the logo, pictures that fly by and, on Windows, pictures that reach out over the corners of the window. They stop while a video fills the window, follow the system's setting for less movement, and can be turned off in Settings.
 - A source that opens videos by link only says so on its page in Extensions.
 - The themes of extensions stand beside the app's own in Settings, which shows the one in use. Removing an extension takes its theme away.
@@ -22,6 +24,7 @@ What users notice in each version. Versions follow
 
 ### Fixed
 
+- A channel is shown by its name alone, without the name of a tab in your language ("NASA - Video").
 - A page opens at its top instead of as far down as the one before it, and Home is where you left it after a video or a list.
 - The window can be moved by any free part of the top bar, also next to the logo and the buttons.
 - A theme in use that was updated by itself kept its old look until it was applied again.

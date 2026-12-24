@@ -4,8 +4,8 @@ import { useI18n } from "../i18n";
 import { sourceLine } from "../mediaFormat";
 import type { CollectionKind, RemoteVideoItem } from "../types";
 import { CollectionCard, collectionKindLabel } from "./CollectionCard";
-import { ArrowLeftIcon, RefreshIcon } from "./Icons";
-import { RemoteCard } from "./RemoteCard";
+import { ArrowLeftIcon, BellIcon, RefreshIcon } from "./Icons";
+import { RemoteCard, type CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 
 /** A channel's, playlist's or series' entries, as its source's extension lists them. */
@@ -34,9 +34,13 @@ interface Props {
   onLoadMore: () => void;
   onPlay: (item: RemoteVideoItem) => void;
   onOpen: (item: RemoteVideoItem) => void;
+  /** Whether it is followed, and changing that. */
+  following: boolean;
+  onFollow: () => void;
+  menuFor: (item: RemoteVideoItem) => CardMenuItem[];
 }
 
-export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoadMore, onPlay, onOpen }: Props) {
+export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoadMore, onPlay, onOpen, following, onFollow, menuFor }: Props) {
   const { t } = useI18n();
   const [descOpen, setDescOpen] = useState(false);
   const kindLabel = t(collectionKindLabel(view.kind));
@@ -66,6 +70,13 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
             </p>
           )}
         </div>
+        {/* A list of lists (a series' seasons) has no videos of its own to look for. */}
+        {(following || view.items.some((i) => i.media_kind !== "collection")) && (
+          <button className="ghost-btn follow-btn" aria-pressed={following} onClick={onFollow}>
+            <BellIcon size={14} filled={following} />
+            <span>{t(following ? "follow.following" : "follow.follow")}</span>
+          </button>
+        )}
       </div>
       {view.items.length > 0 && (
         <VirtualGrid
@@ -86,6 +97,7 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
                 details={r}
                 resolving={resolvingUrl === r.webpage_url}
                 onPlay={() => onPlay(r)}
+                menu={menuFor(r)}
               />
             )
           }

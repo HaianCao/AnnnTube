@@ -25,6 +25,8 @@ import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from 
 import { VerifiedMark } from "./MediaBadges";
 import {
   ArrowLeftIcon,
+  BellIcon,
+  BookmarkIcon,
   CheckIcon,
   DownloadIcon,
   FastForwardIcon,
@@ -74,6 +76,10 @@ interface Props {
   onReloadStream?: () => Promise<boolean>;
   /** Opens the uploader's channel inside the app (its source lists channels). */
   onOpenChannel?: (url: string) => void;
+  /** Whether its channel is followed, when the app can follow it. */
+  follow?: { on: boolean; toggle: () => void };
+  /** Whether it is in Watch later. */
+  later?: { on: boolean; toggle: () => void };
   /** The small window kept on top; absent where windows have no size. */
   mini?: MiniWindow;
   /** Shown under the details, e.g. related videos. */
@@ -127,6 +133,8 @@ export default function Player({
   nextTitle,
   onReloadStream,
   onOpenChannel,
+  follow,
+  later,
   mini,
   belowInfo,
   docked = false,
@@ -1481,6 +1489,12 @@ export default function Player({
                   <VerifiedMark details={details} />
                 </span>
               ))}
+            {follow && (
+              <button className="follow-chip-btn" aria-pressed={follow.on} onClick={follow.toggle}>
+                <BellIcon size={12} filled={follow.on} />
+                <span>{t(follow.on ? "follow.following" : "follow.follow")}</span>
+              </button>
+            )}
             {typeof details?.channel_followers === "number" && details.channel_followers > 0 && (
               <span className="player-meta-stat">
                 {t("player.followers", { n: fmtCount(details.channel_followers, lang) })}
@@ -1525,6 +1539,17 @@ export default function Player({
             ) : null}
           </div>
           <div className="player-meta-actions">
+            {later && (
+              <button
+                className="ghost-btn"
+                aria-pressed={later.on}
+                title={t(later.on ? "later.remove" : "later.add")}
+                onClick={later.toggle}
+              >
+                <BookmarkIcon size={14} filled={later.on} />
+                <span>{t("nav.later")}</span>
+              </button>
+            )}
             {onDownload && !live && (
               <button className="ghost-btn" data-tour="download" onClick={onDownload}>
                 <DownloadIcon size={14} />

@@ -47,8 +47,11 @@ export function Card({
   item,
   onPlay,
   onMenu,
+  saved = false,
 }: {
   item: VideoItem;
+  /** In Watch later, where `modified` of an online video is when it was added. */
+  saved?: boolean;
   onPlay: () => void;
   onMenu: (x: number, y: number) => void;
 }) {
@@ -96,7 +99,7 @@ export function Card({
             </div>
             <StatsLine details={details} />
             <div className="card-sub">
-              {t("card.lastWatched", { date: fmtDate(item.modified, lang) })}
+              {t(saved ? "card.savedOn" : "card.lastWatched", { date: fmtDate(item.modified, lang) })}
               {watchedPct}
             </div>
           </>

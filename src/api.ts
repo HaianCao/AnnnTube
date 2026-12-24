@@ -7,6 +7,7 @@ import type {
   CompressPreset,
   EngineStatus,
   HiddenRecommendation,
+  FollowFeed,
   HistoryEntry,
   JobItem,
   MarketplaceItem,
@@ -86,6 +87,21 @@ export const hideRecommendation = (kind: "video" | "channel", sourceId: string, 
 export const unhideRecommendation = (kind: string, sourceId: string, value: string) =>
   invoke("unhide_recommendation", { kind, sourceId, value });
 export const listHiddenRecommendations = () => invoke<HiddenRecommendation[]>("list_hidden_recommendations");
+/** A video to set aside: what a card shows of it, and where it is. */
+export interface LaterVideo {
+  /** A library file's path, or a video's link. */
+  uri: string;
+  source_id: string;
+  title: string;
+  thumbnail: string | null;
+  duration: number;
+  media_kind?: string;
+  /** JSON, as for `upsertMediaMeta`. */
+  details?: string;
+}
+export const addWatchLater = (video: LaterVideo) => invoke<void>("add_watch_later", { video });
+export const listWatchLater = () => invoke<RemoteMediaMeta[]>("list_watch_later");
+export const removeWatchLater = (uris: string[]) => invoke<void>("remove_watch_later", { uris });
 export const importVideos = (paths: string[], root: string) =>
   invoke<ImportReport>("import_videos", { paths, root });
 export const importSubtitle = (subPath: string, videoPath: string) =>
@@ -210,6 +226,20 @@ export const pluginCollection = (
   limit = 24,
   offset = 0,
 ) => invoke<RemoteCollection>("plugin_collection", { url, kind, limit, offset });
+/** Payload of the `follows://update` event. */
+export interface FollowProgress {
+  done: number;
+  total: number;
+  changed: boolean;
+}
+export const followCollection = (url: string, kind: CollectionKind | null, title: string, thumbnail: string | null) =>
+  invoke<void>("follow_collection", { url, kind, title, thumbnail });
+export const unfollowCollection = (url: string) => invoke<void>("unfollow_collection", { url });
+export const listFollows = () => invoke<FollowFeed>("list_follows");
+export const markFollowsSeen = (asOf: number) => invoke<void>("mark_follows_seen", { asOf });
+/** Looks for new videos in what is followed and due, or in all of it; false
+ * when a look is under way already. */
+export const checkFollows = (byHand: boolean) => invoke<boolean>("check_follows", { byHand });
 export const pluginResolve = (url: string) =>
   invoke<RemoteStreamInfo>("plugin_resolve", { url });
 export const pluginDownload = (url: string, destDir: string, title?: string) =>

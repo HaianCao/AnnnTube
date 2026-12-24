@@ -15,6 +15,8 @@ interface Props {
   thumbnail: string | null;
   duration: number;
   isShort?: boolean;
+  /** New to the user, on the page of what they follow. */
+  isNew?: boolean;
   resolving?: boolean;
   customThumb?: ReactNode;
   /** Optional source details: views, upload date, live state, resolution. */
@@ -36,6 +38,7 @@ export function RemoteCard({
   thumbnail,
   duration,
   isShort = false,
+  isNew = false,
   resolving = false,
   customThumb,
   details,
@@ -70,6 +73,7 @@ export function RemoteCard({
               <FilmIcon size={34} />
             </div>
           ))}
+        {isNew && <span className="new-badge">{t("follow.new")}</span>}
         {isShort && <span className="compressed-badge">Short</span>}
         {duration > 0 && <span className="dur-badge">{fmtDuration(duration)}</span>}
         <ThumbBadges details={details} />

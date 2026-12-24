@@ -270,6 +270,23 @@ export function SmoothIcon({ size = 15, ...p }: IconProps) {
   );
 }
 
+export function BookmarkIcon({ size = 18, filled = false, ...p }: IconProps & { filled?: boolean }) {
+  return (
+    <svg {...base(size, p)} fill={filled ? "currentColor" : "none"}>
+      <path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4.5L6 21V4z" />
+    </svg>
+  );
+}
+
+export function BellIcon({ size = 18, filled = false, ...p }: IconProps & { filled?: boolean }) {
+  return (
+    <svg {...base(size, p)} fill={filled ? "currentColor" : "none"}>
+      <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z" />
+      <path d="M10 20a2.2 2.2 0 0 0 4 0" />
+    </svg>
+  );
+}
+
 export function HistoryIcon({ size = 18, ...p }: IconProps) {
   return (
     <svg {...base(size, p)}>

@@ -6,7 +6,7 @@ import type { RemoteVideoItem, VideoItem } from "../types";
 import { CollectionShelf } from "./CollectionCard";
 import { RefreshIcon, ShortsIcon } from "./Icons";
 import { Thumb } from "./LibraryCard";
-import { RemoteCard } from "./RemoteCard";
+import { RemoteCard, type CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 import { CardSkeletons } from "./CardSkeletons";
 
@@ -29,6 +29,7 @@ export function SearchResults({
   onPlayLocal,
   onPlayUrl,
   onOpenShort,
+  menuFor,
 }: {
   kindFilter: "all" | MediaKind;
   onKindFilter: (kind: "all" | MediaKind) => void;
@@ -48,6 +49,7 @@ export function SearchResults({
   onPlayUrl: (url: string, title: string) => void;
   /** Opens the Shorts player at this one of `shorts`. */
   onOpenShort: (index: number) => void;
+  menuFor: (item: UnifiedMediaItem) => CardMenuItem[];
 }) {
   const { t } = useI18n();
   return (
@@ -104,6 +106,7 @@ export function SearchResults({
                     ? onPlayLocal(item.rawLocal)
                     : onPlayUrl(item.key, item.title)
                 }
+                menu={menuFor(item)}
               />
             );
             const renderShortCard = (item: UnifiedMediaItem, globalIdx: number) => (
@@ -118,6 +121,7 @@ export function SearchResults({
                 resolving={resolvingUrl === item.key}
                 customThumb={item.rawLocal ? <Thumb item={item.rawLocal} /> : undefined}
                 onPlay={() => onOpenShort(globalIdx)}
+                menu={menuFor(item)}
               />
             );
 
