@@ -28,6 +28,7 @@ pub(super) fn app_engine_path(app: &AppHandle) -> PathBuf {
 /// folder of its own, `yt-dlp-<time>`: one in use can be neither replaced nor
 /// renamed. A folder has that name only once it is complete.
 const UNPACKED: &str = "yt-dlp-";
+const UNPACKING: &str = "unpacking-";
 const UNPACKED_ASSET: &str = "yt-dlp_win.zip";
 
 /// The unpacked versions in `bin`, newest first.
@@ -58,8 +59,14 @@ fn unpacked_engine(bin: &Path) -> Option<PathBuf> {
 }
 
 /// Deletes what the newest unpacked version replaces, as far as nothing runs
-/// from it.
+/// from it, and what was being unpacked when the app was closed. Under
+/// `engine_lock`, as nothing is unpacked then.
 fn remove_replaced_engines(bin: &Path) {
+    for left in std::fs::read_dir(bin).into_iter().flatten().flatten() {
+        if left.file_name().to_string_lossy().starts_with(UNPACKING) {
+            let _ = std::fs::remove_dir_all(left.path());
+        }
+    }
     let Some(current) = unpacked_engine(bin) else {
         return;
     };
@@ -76,7 +83,7 @@ fn remove_replaced_engines(bin: &Path) {
 /// Unpacks `zip` into a new folder of `bin`.
 fn unpack_engine(zip: &Path, bin: &Path) -> Result<(), String> {
     let at = crate::utils::now_ms();
-    let part = bin.join(format!("unpacking-{at}"));
+    let part = bin.join(format!("{UNPACKING}{at}"));
     let result = (|| {
         std::fs::create_dir_all(&part).map_err(|e| e.to_string())?;
         // Part of Windows 10 and later; by its full path, so that no other
@@ -382,6 +389,7 @@ mod tests {
         remove_replaced_engines(&bin);
         assert!(newest.exists());
         assert!(!bin.join("yt-dlp-900").exists());
+        assert!(!bin.join("unpacking-2000").exists());
         assert!(!bin.join(engine_bin_name()).exists());
         std::fs::remove_dir_all(bin).unwrap();
     }

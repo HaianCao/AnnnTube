@@ -159,7 +159,16 @@ describe("App", () => {
       get_storage_stats: () => null,
     });
     const { container } = renderApp(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /Film/ }));
+    const film = await screen.findByRole("button", { name: /Film/ });
+    const page = container.querySelector("main")!;
+    page.scrollTo = ((to: ScrollToOptions) => void (page.scrollTop = to.top!)) as typeof page.scrollTo;
+    const scrolledTo = (top: number) => {
+      page.scrollTop = top;
+      fireEvent.scroll(page);
+    };
+    scrolledTo(300);
+    fireEvent.click(film);
+    expect(page.scrollTop).toBe(0);
     const player = container.querySelector<HTMLVideoElement>(".player-box video");
     expect(player).toBeTruthy();
     expect(container.querySelector(".docked")).toBeNull();
@@ -184,6 +193,16 @@ describe("App", () => {
     // The back button does the same; its cross stops the video.
     fireEvent.click(container.querySelector(".player-back")!);
     expect(container.querySelector(".docked video")).toBe(player);
+    fireEvent.click(screen.getByRole("button", { name: "Stop the video" }));
+
+    // A page opens at its top, and is where it was after a video.
+    scrolledTo(200);
+    fireEvent.click(screen.getByRole("button", { name: "All Videos" }));
+    expect(page.scrollTop).toBe(0);
+    scrolledTo(300);
+    fireEvent.click(screen.getByRole("button", { name: /Film/ }));
+    fireEvent.click(container.querySelector(".player-back")!);
+    expect(page.scrollTop).toBe(300);
     fireEvent.click(screen.getByRole("button", { name: "Stop the video" }));
     expect(container.querySelector(".player-box")).toBeNull();
     vi.restoreAllMocks();

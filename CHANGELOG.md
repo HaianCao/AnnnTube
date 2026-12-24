@@ -22,6 +22,7 @@ What users notice in each version. Versions follow
 
 ### Fixed
 
+- A page opens at its top instead of as far down as the one before it, and Home is where you left it after a video or a list.
 - The window can be moved by any free part of the top bar, also next to the logo and the buttons.
 - A theme in use that was updated by itself kept its old look until it was applied again.
 - Choosing one source on Home shows its videos much sooner: only that source is asked.

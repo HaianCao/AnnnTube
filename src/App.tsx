@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 // Use the plugin's `confirm` and await it: inside Tauri `window.confirm` is replaced
 // by one that returns a Promise, which is always truthy, so `if (!confirm(...))`
 // never stopped anything.
@@ -715,6 +715,8 @@ export default function App() {
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if ((e.target as Element | null)?.closest?.("input, textarea, [contenteditable]")) return;
+      // Not behind a dialog that waits for an answer.
+      if (document.querySelector("[aria-modal='true']")) return;
       const link = e.clipboardData?.getData("text").trim() ?? "";
       if (/^https?:\/\/\S+$/.test(link)) pasteRef.current(link);
     };
@@ -722,11 +724,16 @@ export default function App() {
     return () => window.removeEventListener("paste", onPaste);
   }, []);
 
-  useEffect(() => {
-    if (watching || shortsFeed) {
-      mainRef.current?.scrollTo({ top: 0 });
-    }
-  }, [playing, watching, shortsFeed]);
+  // A page opens at its top, and is where it was left after a video or a list
+  // opened from it.
+  const pageKey = watching ? `watch:${playing.mediaKey ?? playing.path}` : shortsFeed ? "shorts-player" : (collection?.url ?? view);
+  const placesRef = useRef({ page: pageKey, tops: new Map<string, number>() });
+  useLayoutEffect(() => {
+    const places = placesRef.current;
+    if (places.page === pageKey) return;
+    places.page = pageKey;
+    mainRef.current?.scrollTo({ top: places.tops.get(pageKey) ?? 0 });
+  }, [pageKey]);
 
   useEffect(() => {
     setVisibleLimit(60);
@@ -1025,7 +1032,10 @@ export default function App() {
   useEffect(() => {
     const el = mainRef.current;
     if (!el) return;
-    const onScroll = () => checkAutoLoadRef.current();
+    const onScroll = () => {
+      placesRef.current.tops.set(placesRef.current.page, el.scrollTop);
+      checkAutoLoadRef.current();
+    };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
   }, []);
@@ -1065,6 +1075,7 @@ export default function App() {
   /** Opens one of the sidebar's pages, closing what is open; a video goes on
    * in the corner. */
   const navigate = (v: View) => {
+    placesRef.current.tops.clear();
     leaveMedia();
     setCollStack([]);
     // A finished search would go on covering the page.
