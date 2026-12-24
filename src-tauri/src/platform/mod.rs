@@ -14,6 +14,8 @@ pub mod mini_window;
 #[cfg(mobile)]
 mod mobile;
 pub mod webview_memory;
+#[cfg(windows)]
+pub mod window_corners;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

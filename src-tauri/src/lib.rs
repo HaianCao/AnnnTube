@@ -64,13 +64,21 @@ pub fn run() {
                 compress::kill_active_ffmpeg_on_exit();
                 let _ = plugins::cancel_download(None);
             }
-            tauri::WindowEvent::Resized(_) => platform::webview_memory::on_window_resized(window),
+            tauri::WindowEvent::Resized(_) => {
+                platform::webview_memory::on_window_resized(window);
+                #[cfg(windows)]
+                platform::window_corners::follow(window);
+            }
+            #[cfg(windows)]
+            tauri::WindowEvent::Moved(_) => platform::window_corners::follow(window),
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             platform::get_capabilities,
             #[cfg(desktop)]
             platform::mini_window::set_mini_window,
+            #[cfg(windows)]
+            platform::window_corners::set_window_corner,
             scanner::check_ffmpeg,
             scanner::scan_videos,
             scanner::storage_stats,
