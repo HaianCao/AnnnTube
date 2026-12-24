@@ -15,6 +15,7 @@ import {
   thumbUrl,
 } from "../api";
 import { ENHANCE_MODES, type EnhanceMode } from "../enhance";
+import { useLiveSound } from "../hooks/useLiveSound";
 import { useEnhance } from "../hooks/useEnhance";
 import { MUTED_KEY, onPref, parseVolume, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
@@ -347,6 +348,8 @@ export default function Player({
   }, []);
 
   const isRemote = path.startsWith("http://") || path.startsWith("https://");
+  const isLive = isRemote && details?.live_status === "is_live";
+  const liveSound = useLiveSound(videoRef, src, isLive && !audioSrc);
   const uploadedText = fmtUploadDate(uploadDate, lang);
   const quality = qualityLabel(details?.width, details?.height);
 
@@ -467,12 +470,13 @@ export default function Player({
     if (!onReloadStream) return;
     const key = playingKey.current;
     const place = lastPlace.current;
-    pendingSeekRef.current = place?.key === key && place.time > 3 ? { time: place.time, play: true } : null;
+    // A live one goes on from now.
+    pendingSeekRef.current = !isLive && place?.key === key && place.time > 3 ? { time: place.time, play: true } : null;
     const ok = await onReloadStream().catch(() => false);
     if (playingKey.current !== key) return;
     if (!ok) setMediaErr(true);
     // The same link again: nothing changes for the element, so ask it to retry.
-    else if (videoRef.current?.error) videoRef.current.load();
+    else if (videoRef.current?.error && !liveSound.again()) videoRef.current.load();
   };
 
   const toggleAudioOnlyMode = useCallback(() => {
@@ -1023,7 +1027,7 @@ export default function Player({
         )}
         <video
           ref={videoRef}
-          src={audioIsMaster ? undefined : (src || undefined)}
+          src={audioIsMaster ? undefined : (liveSound.url || undefined)}
           crossOrigin="anonymous"
           style={enhancer.videoStyle}
           onClick={onPicture}
