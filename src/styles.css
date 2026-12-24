@@ -259,11 +259,9 @@ button:active:not(:disabled) { transform: scale(0.97); }
   padding: 11px 12px;
   font-size: 12px; color: var(--muted); line-height: 1.5;
 }
-.side-note-label { font-weight: 600; color: var(--text); margin-bottom: 3px; }
-.side-path { color: var(--path-color); word-break: break-all; margin: 3px 0 6px; font-family: ui-monospace, monospace; font-size: 11.5px; }
-.side-note-actions { display: flex; gap: 6px; margin: 8px 0; }
+.side-note-actions { display: flex; gap: 6px; margin-bottom: 6px; }
 .side-note-actions .primary-btn { flex: 1; min-width: 0; justify-content: center; }
-.side-note-hint { color: var(--subtle); font-size: 11.5px; }
+.side-note-hint { color: var(--subtle); font-size: 11.5px; text-align: center; }
 
 .main { flex: 1; overflow-y: auto; padding: 18px 24px 44px; }
 

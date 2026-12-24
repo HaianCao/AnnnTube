@@ -89,3 +89,15 @@ describe("searching with a source chosen", () => {
     expect(asked()).toEqual([]);
   });
 });
+
+it("opens a link pasted into the window, and leaves a text box alone", async () => {
+  const { backend } = await start();
+  const link = "https://tube.test/cats";
+  const paste = (el: Element, text: string) => fireEvent.paste(el, { clipboardData: { getData: () => text } });
+  paste(document.querySelector(".search-box input")!, link);
+  paste(document.body, "just words");
+  await settle();
+  expect(backend.of("plugin_resolve")).toEqual([]);
+  paste(document.body, ` ${link}\n`);
+  await waitFor(() => expect(backend.of("plugin_resolve").map((a) => a.url)).toEqual([link]));
+});

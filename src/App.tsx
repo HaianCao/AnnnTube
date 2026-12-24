@@ -705,6 +705,19 @@ export default function App() {
     else if (hasSearchPlugin) await searchOnline(q, recSource);
   };
 
+  // A link pasted anywhere but into a text box opens, as from the search box.
+  const pasteRef = useRef<(link: string) => void>(() => {});
+  pasteRef.current = (link) => void handleSearchEnter(link);
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if ((e.target as Element | null)?.closest?.("input, textarea, [contenteditable]")) return;
+      const link = e.clipboardData?.getData("text").trim() ?? "";
+      if (/^https?:\/\/\S+$/.test(link)) pasteRef.current(link);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
   useEffect(() => {
     if (watching || shortsFeed) {
       mainRef.current?.scrollTo({ top: 0 });
@@ -1169,7 +1182,6 @@ export default function App() {
           showQueue={caps.compress}
           update={update}
           onOpenUpdate={() => setUpdateOpen(true)}
-          root={root}
           onAddVideos={() => setImportModal({ paths: [] })}
           onRescan={() => setRefreshKey((k) => k + 1)}
           scanning={loading}

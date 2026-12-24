@@ -18,8 +18,8 @@ import { DecorPlace } from "./ThemeDecor";
 
 export type View = "home" | "shorts" | "continue" | "all" | "history" | "queue" | "extensions" | "settings";
 
-/** The pages on the left, the update when there is one, and the library folder
- * with adding and rescanning videos. */
+/** The pages on the left, the update when there is one, and adding and
+ * rescanning videos. */
 export function Sidebar({
   open,
   onClose,
@@ -28,7 +28,6 @@ export function Sidebar({
   showQueue,
   update,
   onOpenUpdate,
-  root,
   onAddVideos,
   onRescan,
   scanning,
@@ -40,7 +39,6 @@ export function Sidebar({
   showQueue: boolean;
   update: UpdateInfo | null;
   onOpenUpdate: () => void;
-  root: string;
   onAddVideos: () => void;
   onRescan: () => void;
   scanning: boolean;
@@ -91,8 +89,6 @@ export function Sidebar({
         )}
         <DecorPlace place="sidebar" />
         <div className="side-note">
-          <div className="side-note-label">{t("nav.scanningDir")}</div>
-          <div className="side-path" title={root}>{root || "..."}</div>
           <div className="side-note-actions">
             <button
               className="primary-btn"
@@ -112,9 +108,7 @@ export function Sidebar({
               <RefreshIcon size={15} className={scanning ? "spin" : ""} />
             </button>
           </div>
-          <div className="side-note-hint">
-            {t("nav.dropHint")}
-          </div>
+          <div className="side-note-hint">{t("nav.dropHint")}</div>
         </div>
       </aside>
     </>
