@@ -58,6 +58,6 @@ libc = "0.2"
 # Used to ask WebView2 to give memory back while the window is minimized.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows-core = "0.62"
+windows-core = "0.101"
 # Pictures at the corners of the window (platform::window_corners).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
