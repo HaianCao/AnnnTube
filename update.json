@@ -1,35 +1,37 @@
 {
-  "version": "0.3.0",
-  "date": "2026-12-23",
+  "version": "0.4.0",
+  "date": "2026-12-24",
   "required": false,
   "min_version": "0.1.0",
   "notes": {
     "vi": [
-      "Lần đầu mở có màn chào và hướng dẫn từng bước: thêm nguồn, xem video, lướt Shorts, thêm video của bạn. Xem lại được trong Cài đặt.",
-      "Cửa sổ nhỏ luôn nổi trên các app khác, cho cả video lẫn Shorts. Bấm nút trong trình phát hoặc phím I.",
-      "Quay lại, chuyển trang hay tìm kiếm thì video chạy tiếp ở góc. Bấm vào để mở lại, hoặc tắt đi.",
-      "Hình tự làm nét ngay từ đầu, ở mức cao nhất mà máy bạn chạy mượt; máy yếu tự dùng mức nhẹ hơn. Shorts cũng được làm nét. Mức bạn đã tự chọn thì giữ nguyên.",
-      "Danh sách phát và phim bộ vẫn sang tập tiếp theo khi bạn đã rời trang danh sách.",
-      "Sửa lỗi: dán link video khi đang mở Shorts, video tự bật lại sau khi đã tắt, và đóng nhầm video khi xóa một video khác."
+      "Xem sau: cất video lại từ thẻ hoặc trang video, cả video trực tuyến lẫn video của bạn, rồi xem lần lượt.",
+      "Theo dõi kênh, danh sách phát hay phim bộ mà không cần tài khoản. Video mới gom vào một trang, menu báo có bao nhiêu video mới.",
+      "Giao diện có thêm hình trang trí và chuyển động, phụ đề có nhiều kiểu để chọn. Tất cả nằm trong Cài đặt.",
+      "App nhẹ đi khoảng một nửa trên Windows và macOS, cả khi tải lẫn khi cài.",
+      "Trên Windows, mở video, tìm kiếm và Trang chủ nhanh hơn. App tải lại yt-dlp một lần cho việc này (24 MB).",
+      "Dán link ở bất cứ đâu trong app là mở được. Shorts có thanh tua, phím trái và phải để lùi hoặc tiến 5 giây.",
+      "Sửa lỗi: video không mở được khi đang đăng nhập nguồn, tìm nhiều nguồn bị thiếu kết quả, tải từ vài nguồn chờ rất lâu, và nhiều chỗ còn tiếng Anh trong giao diện tiếng Việt."
     ],
     "en": [
-      "The first start welcomes you and shows you around step by step: adding a source, watching, Shorts, your own videos. Settings opens the guide again.",
-      "A small window that stays above other apps, for videos and Shorts. Use its button in the player, or press I.",
-      "Going back, to another page or to a search keeps the video playing in the corner. Click it to open it again, or close it.",
-      "The picture is sharpened from the start, at the best level your computer runs smoothly; a slower one uses a lighter level. Shorts are sharpened too. A level you chose yourself stays.",
-      "Playlists and series go on to the next episode after you leave their page.",
-      "Fixed: pasting a video link while Shorts are open, a video starting again after it was closed, and the wrong video closing when another is deleted."
+      "Watch Later: set videos aside from a card or a video's page, online or your own, and watch them one after another.",
+      "Follow channels, playlists and series with no account. Their new videos are on one page, and the menu tells how many there are.",
+      "Themes can bring decorations and movement, and subtitles have styles to choose. Both are in Settings.",
+      "The app takes about half the space on Windows and macOS, to download and to install.",
+      "On Windows, videos, searches and Home start sooner. yt-dlp is downloaded once more for this (24 MB).",
+      "Paste a link anywhere in the app to open it. Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.",
+      "Fixed: videos that would not open while signed in to a source, results missing when searching several sources, downloads from some sources that waited very long, and words left in English in the Vietnamese interface."
     ]
   },
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.3.0/AnnnTube_0.3.0_x64-setup.exe",
-      "sha256": "ca0a51e248bc5104701cc9b6f83254ec0af8c49c431e8826c9f7dd08435365c8",
-      "size": 64053588
+      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.4.0/AnnnTube_0.4.0_x64-setup.exe",
+      "sha256": "dc449aa750352f765a62464c5f2b69d3349f50d3a3278eb969d2463ccfeaadef",
+      "size": 34636077
     }
   },
   "signed": {
-    "payload": "{\"version\":\"0.3.0\",\"date\":\"2026-12-23\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Lần đầu mở có màn chào và hướng dẫn từng bước: thêm nguồn, xem video, lướt Shorts, thêm video của bạn. Xem lại được trong Cài đặt.\",\"Cửa sổ nhỏ luôn nổi trên các app khác, cho cả video lẫn Shorts. Bấm nút trong trình phát hoặc phím I.\",\"Quay lại, chuyển trang hay tìm kiếm thì video chạy tiếp ở góc. Bấm vào để mở lại, hoặc tắt đi.\",\"Hình tự làm nét ngay từ đầu, ở mức cao nhất mà máy bạn chạy mượt; máy yếu tự dùng mức nhẹ hơn. Shorts cũng được làm nét. Mức bạn đã tự chọn thì giữ nguyên.\",\"Danh sách phát và phim bộ vẫn sang tập tiếp theo khi bạn đã rời trang danh sách.\",\"Sửa lỗi: dán link video khi đang mở Shorts, video tự bật lại sau khi đã tắt, và đóng nhầm video khi xóa một video khác.\"],\"en\":[\"The first start welcomes you and shows you around step by step: adding a source, watching, Shorts, your own videos. Settings opens the guide again.\",\"A small window that stays above other apps, for videos and Shorts. Use its button in the player, or press I.\",\"Going back, to another page or to a search keeps the video playing in the corner. Click it to open it again, or close it.\",\"The picture is sharpened from the start, at the best level your computer runs smoothly; a slower one uses a lighter level. Shorts are sharpened too. A level you chose yourself stays.\",\"Playlists and series go on to the next episode after you leave their page.\",\"Fixed: pasting a video link while Shorts are open, a video starting again after it was closed, and the wrong video closing when another is deleted.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.3.0/AnnnTube_0.3.0_x64-setup.exe\",\"sha256\":\"ca0a51e248bc5104701cc9b6f83254ec0af8c49c431e8826c9f7dd08435365c8\",\"size\":64053588}}}",
-    "signature": "7ebd4cf35b571e3c5ef12a5d590ceb236e73895fba4644c59c192e38cf135009da309bb2b3019c3fda9d86a89b8b32e1ec01744adfadc1829e224546af7b2e0f"
+    "payload": "{\"version\":\"0.4.0\",\"date\":\"2026-12-24\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Xem sau: cất video lại từ thẻ hoặc trang video, cả video trực tuyến lẫn video của bạn, rồi xem lần lượt.\",\"Theo dõi kênh, danh sách phát hay phim bộ mà không cần tài khoản. Video mới gom vào một trang, menu báo có bao nhiêu video mới.\",\"Giao diện có thêm hình trang trí và chuyển động, phụ đề có nhiều kiểu để chọn. Tất cả nằm trong Cài đặt.\",\"App nhẹ đi khoảng một nửa trên Windows và macOS, cả khi tải lẫn khi cài.\",\"Trên Windows, mở video, tìm kiếm và Trang chủ nhanh hơn. App tải lại yt-dlp một lần cho việc này (24 MB).\",\"Dán link ở bất cứ đâu trong app là mở được. Shorts có thanh tua, phím trái và phải để lùi hoặc tiến 5 giây.\",\"Sửa lỗi: video không mở được khi đang đăng nhập nguồn, tìm nhiều nguồn bị thiếu kết quả, tải từ vài nguồn chờ rất lâu, và nhiều chỗ còn tiếng Anh trong giao diện tiếng Việt.\"],\"en\":[\"Watch Later: set videos aside from a card or a video's page, online or your own, and watch them one after another.\",\"Follow channels, playlists and series with no account. Their new videos are on one page, and the menu tells how many there are.\",\"Themes can bring decorations and movement, and subtitles have styles to choose. Both are in Settings.\",\"The app takes about half the space on Windows and macOS, to download and to install.\",\"On Windows, videos, searches and Home start sooner. yt-dlp is downloaded once more for this (24 MB).\",\"Paste a link anywhere in the app to open it. Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.\",\"Fixed: videos that would not open while signed in to a source, results missing when searching several sources, downloads from some sources that waited very long, and words left in English in the Vietnamese interface.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.4.0/AnnnTube_0.4.0_x64-setup.exe\",\"sha256\":\"dc449aa750352f765a62464c5f2b69d3349f50d3a3278eb969d2463ccfeaadef\",\"size\":34636077}}}",
+    "signature": "92c61c461811b176cab331e559914dad47b38016a425b1a57f5487438daa90175b427386aedf074fb7fb46ae35021ca61524fb024dc0a841ff1fa5a6931caa0c"
   }
 }
