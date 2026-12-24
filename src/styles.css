@@ -249,7 +249,22 @@ button:active:not(:disabled) { transform: scale(0.97); }
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .side-item.active svg { color: var(--accent); }
-.side-divider { height: 1px; background: var(--border); margin: 6px 8px; }
+/* Five of them at once; the button on the line below tells there are more. */
+.side-pages {
+  display: flex; flex-direction: column; gap: 4px; flex: none;
+  max-height: calc(5 * 40px + 4 * 4px); overflow: hidden auto; scrollbar-width: none;
+  scroll-snap-type: y proximity;
+}
+.side-pages::-webkit-scrollbar { display: none; }
+.side-pages .side-item { flex: 0 0 40px; scroll-snap-align: start; }
+.side-divider { position: relative; flex: none; height: 1px; background: var(--border); margin: 10px 8px; }
+.side-divider button {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: grid; place-items: center; width: 34px; height: 18px; padding: 0; border-radius: 99px;
+  background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+}
+.side-divider button:hover { color: var(--text); border-color: var(--border-hover); }
+.side-divider button.above svg { transform: rotate(180deg); }
 
 .side-note {
   margin-top: auto;

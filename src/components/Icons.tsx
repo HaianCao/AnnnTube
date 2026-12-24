@@ -270,6 +270,14 @@ export function SmoothIcon({ size = 15, ...p }: IconProps) {
   );
 }
 
+export function ChevronDownIcon({ size = 18, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
 export function BookmarkIcon({ size = 18, filled = false, ...p }: IconProps & { filled?: boolean }) {
   return (
     <svg {...base(size, p)} fill={filled ? "currentColor" : "none"}>

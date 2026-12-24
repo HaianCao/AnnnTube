@@ -1,9 +1,10 @@
-import type { ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useI18n } from "../i18n";
 import type { UpdateInfo } from "../api";
 import {
   BellIcon,
   BookmarkIcon,
+  ChevronDownIcon,
   ClockPlayIcon,
   CompressIcon,
   DownloadIcon,
@@ -49,6 +50,20 @@ export function Sidebar({
   newVideos: number;
 }) {
   const { t } = useI18n();
+  // Only a few pages show at once, which leaves the theme's pictures their
+  // room; the others are scrolled to.
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const [hidden, setHidden] = useState<"none" | "below" | "above">("none");
+  const measure = () => {
+    const el = pagesRef.current;
+    if (!el) return;
+    const rest = el.scrollHeight - el.clientHeight;
+    setHidden(rest <= 1 ? "none" : el.scrollTop < rest - 1 ? "below" : "above");
+  };
+  useEffect(measure, [showQueue]);
+  useEffect(() => {
+    pagesRef.current?.querySelector(".active")?.scrollIntoView?.({ block: "nearest" });
+  }, [view]);
   // A narrow window shows the sidebar over the page: picking closes it.
   const closeIfNarrow = () => {
     if (window.innerWidth <= 720) onClose();
@@ -77,6 +92,7 @@ export function Sidebar({
         />
       )}
       <aside className={`sidebar${open ? "" : " collapsed"}`}>
+        <div className="side-pages" ref={pagesRef} onScroll={measure}>
         {item("home", HomeIcon, t("nav.home"))}
         {item("shorts", ShortsIcon, t("nav.shorts"))}
         {item("following", BellIcon, t("nav.following"), newVideos)}
@@ -85,7 +101,22 @@ export function Sidebar({
         {item("all", GridIcon, t("nav.all"))}
         {item("history", HistoryIcon, t("nav.history"))}
         {showQueue && item("queue", CompressIcon, t("nav.queue"))}
-        <div className="side-divider" />
+        </div>
+        <div className="side-divider">
+          {hidden !== "none" && (
+            <button
+              className={hidden}
+              title={t(hidden === "below" ? "nav.more" : "nav.less")}
+              aria-label={t(hidden === "below" ? "nav.more" : "nav.less")}
+              onClick={() => {
+                const el = pagesRef.current;
+                el?.scrollTo({ top: hidden === "below" ? el.scrollHeight : 0, behavior: "smooth" });
+              }}
+            >
+              <ChevronDownIcon size={13} />
+            </button>
+          )}
+        </div>
         {item("extensions", PuzzleIcon, t("nav.extensions"))}
         {item("settings", SettingsIcon, t("nav.settings"))}
         {update?.available && (

@@ -153,3 +153,19 @@ it("follows a channel from its video, marks what is new, and unfollows", async (
   page("Following");
   expect(await main.findByText(/You are not following anything yet/)).toBeTruthy();
 });
+
+it("tells that the menu has more pages below, and goes there", async () => {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(350);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(216);
+  const scrollTo = vi.fn();
+  HTMLElement.prototype.scrollTo = scrollTo;
+  core();
+  renderApp(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "More pages below" }));
+  expect(scrollTo).toHaveBeenLastCalledWith({ top: 350, behavior: "smooth" });
+  const pages = document.querySelector(".side-pages")!;
+  pages.scrollTop = 134;
+  fireEvent.scroll(pages);
+  fireEvent.click(await screen.findByRole("button", { name: "Back to the first pages" }));
+  expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "smooth" });
+});
