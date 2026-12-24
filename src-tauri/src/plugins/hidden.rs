@@ -19,7 +19,7 @@ pub(super) fn link_key(url: &str) -> String {
 /// short link, a Shorts link, a link with a start time); its
 /// `canonical_url_rules` turn them into one before `link_key`.
 #[derive(Default, Clone)]
-pub(super) struct LinkKeys(Vec<(regex::Regex, String)>);
+pub struct LinkKeys(Vec<(regex::Regex, String)>);
 
 impl LinkKeys {
     /// The rules of these sources; a rule that does not compile is skipped
@@ -34,7 +34,7 @@ impl LinkKeys {
         )
     }
 
-    pub(super) fn key(&self, url: &str) -> String {
+    pub fn key(&self, url: &str) -> String {
         let url = url.trim();
         let url = url.split('#').next().unwrap_or(url);
         for (pattern, to) in &self.0 {

@@ -70,7 +70,7 @@ pub fn init_db_at(path: &Path) -> Result<Connection, String> {
 }
 
 /// The schema version this build writes, kept in SQLite's `user_version`.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// Brings an older database up to `SCHEMA_VERSION`, one step at a time, each
 /// step in a transaction with the version it reaches. A database from a newer
@@ -172,6 +172,55 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             err!("db.upgrade", e = e)
         })?;
     }
+    if version < 5 {
+        // What the user set aside to watch later (see `later`), and what they
+        // follow with the videos found there (see `plugins::follows`). `link`
+        // is an address as it is compared; `old`: it was there before the
+        // list was followed.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS watch_later (
+                link TEXT PRIMARY KEY,
+                uri TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                thumbnail TEXT,
+                duration REAL NOT NULL DEFAULT 0,
+                media_kind TEXT NOT NULL,
+                details TEXT,
+                added_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS follows (
+                link TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                thumbnail TEXT,
+                added_at INTEGER NOT NULL,
+                checked_at INTEGER,
+                tried_at INTEGER,
+                failed INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS follow_items (
+                follow TEXT NOT NULL,
+                link TEXT NOT NULL,
+                item TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                found_at INTEGER NOT NULL,
+                old INTEGER NOT NULL,
+                listed_at INTEGER NOT NULL,
+                PRIMARY KEY (follow, link)
+             );
+             CREATE INDEX IF NOT EXISTS follow_items_at ON follow_items(at);
+             PRAGMA user_version = 5;
+             COMMIT;",
+        )
+        .map_err(|e| {
+            let _ = conn.execute_batch("ROLLBACK;");
+            err!("db.upgrade", e = e)
+        })?;
+    }
     Ok(())
 }
 
@@ -233,7 +282,7 @@ pub struct RemoteMediaMeta {
 }
 
 /// Details are stored as given by the UI, but only as a small JSON object.
-fn valid_details(raw: Option<String>) -> Option<String> {
+pub(crate) fn valid_details(raw: Option<String>) -> Option<String> {
     let raw = raw?;
     if raw.len() > 16 * 1024 {
         return None;
@@ -578,6 +627,9 @@ pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), Stri
             "rec_hidden",
             "rec_arm",
             "rec_shown",
+            "watch_later",
+            "follows",
+            "follow_items",
         ] {
             tx.execute(&format!("DELETE FROM {t}"), [])
                 .map_err(|e| e.to_string())?;

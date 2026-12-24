@@ -32,6 +32,16 @@ pub(super) fn remember_sources(items: &[RemoteVideoItem]) {
     }
 }
 
+/// Notes the source of each (link, source).
+pub(super) fn remember_links(links: impl Iterator<Item = (String, String)>) {
+    if let Ok(mut guard) = SOURCE_OF.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        for (url, source) in links {
+            remember_link(map, &url, &source);
+        }
+    }
+}
+
 fn remember_stream(info: &RemoteStreamInfo, opened: &str) {
     if let Ok(mut guard) = SOURCE_OF.lock() {
         let map = guard.get_or_insert_with(HashMap::new);
@@ -49,7 +59,7 @@ fn remember_stream(info: &RemoteStreamInfo, opened: &str) {
 }
 
 /// The source `url` came from: one the app was shown it by in this run, or
-/// the one a video watched before was saved with.
+/// the one a video or list was saved with.
 fn known_source(db: &DbState, url: &str) -> Option<String> {
     let remembered = SOURCE_OF
         .lock()
@@ -58,7 +68,9 @@ fn known_source(db: &DbState, url: &str) -> Option<String> {
     remembered.or_else(|| {
         let conn = db.0.lock().ok()?;
         conn.query_row(
-            "SELECT source_id FROM media_meta WHERE uri=?1",
+            "SELECT source_id FROM media_meta WHERE uri=?1
+             UNION ALL SELECT source_id FROM watch_later WHERE uri=?1
+             UNION ALL SELECT source_id FROM follows WHERE url=?1 LIMIT 1",
             rusqlite::params![url],
             |r| r.get::<_, String>(0),
         )

@@ -3,6 +3,7 @@ mod errors;
 mod compress;
 mod db;
 mod hls;
+mod later;
 mod platform;
 mod plugins;
 mod scanner;
@@ -101,6 +102,9 @@ pub fn run() {
             db::set_setting,
             db::reset_database,
             db::app_paths,
+            later::add_watch_later,
+            later::list_watch_later,
+            later::remove_watch_later,
             server::stream_url,
             server::thumb_url,
             server::remote_proxy_url,
@@ -130,6 +134,11 @@ pub fn run() {
             plugins::plugin_related,
             plugins::plugin_collection,
             plugins::plugin_link_kind,
+            plugins::follow_collection,
+            plugins::unfollow_collection,
+            plugins::list_follows,
+            plugins::mark_follows_seen,
+            plugins::check_follows,
             plugins::plugin_search_collections,
             plugins::plugin_resolve,
             plugins::plugin_download,

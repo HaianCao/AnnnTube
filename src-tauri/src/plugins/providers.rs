@@ -126,6 +126,8 @@ pub struct Listing {
     pub items: Vec<RemoteVideoItem>,
     /// The page's name (a playlist's or channel's title), when it has one.
     pub title: Option<String>,
+    /// The channel the page belongs to, when it tells.
+    pub channel: Option<String>,
     /// How many entries it had, those left out of `items` too.
     pub listed: usize,
 }
@@ -234,12 +236,16 @@ pub fn ytdlp_list_all(
 
     let mut results = Vec::new();
     let mut page_title: Option<String> = None;
+    let mut page_channel: Option<String> = None;
     let mut listed = 0;
     for (idx, line) in String::from_utf8_lossy(&out.stdout).lines().enumerate() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
         listed += 1;
+        if page_channel.is_none() {
+            page_channel = v["playlist_channel"].as_str().map(String::from);
+        }
         if page_title.is_none() {
             page_title = v["playlist_title"]
                 .as_str()
@@ -362,6 +368,7 @@ pub fn ytdlp_list_all(
     Ok(Listing {
         items: results,
         title: page_title,
+        channel: page_channel,
         listed,
     })
 }

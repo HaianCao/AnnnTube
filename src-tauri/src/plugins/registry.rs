@@ -395,6 +395,14 @@ impl YtdlpOptions {
 }
 
 /// `s` without `tail` at its end, whatever the case of its ASCII letters.
+/// Whether `title` names a tab of `channel`: "<channel> - <tab>".
+fn is_tab_of(title: &str, channel: &str) -> bool {
+    !channel.trim().is_empty()
+        && title
+            .strip_prefix(channel)
+            .is_some_and(|rest| rest.starts_with(" - "))
+}
+
 fn without_tail(mut s: String, tail: &str) -> String {
     let start = s.len().saturating_sub(tail.len());
     if s.get(start..)
@@ -748,6 +756,10 @@ impl SourcePlugin for DynamicYtdlpAdapter {
                 .filter(|tab| !tab.is_empty())
             {
                 title = without_tail(title, &format!(" - {tab}"));
+            }
+            // The tab's name may be in the user's language.
+            if let Some(name) = page.channel.filter(|c| is_tab_of(&title, c)) {
+                title = name;
             }
             // A channel's page leaves out who uploaded each video: the channel did.
             if !title.is_empty() {
@@ -1729,6 +1741,10 @@ mod tests {
         // Lower-casing "İ" makes it longer, so byte counts no longer match.
         assert_eq!(cut("İİİ - Videos"), "İİİ");
         assert_eq!(cut("ệệệệ"), "ệệệệ");
+        // A tab named in another language, by the channel the page tells.
+        assert!(is_tab_of("Kênh - Video", "Kênh"));
+        assert!(!is_tab_of("Kênh", "Kênh") && !is_tab_of("Kênh Hai - Video", "Kênh"));
+        assert!(!is_tab_of(" - Video", ""));
     }
 
     #[test]
