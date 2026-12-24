@@ -3,7 +3,7 @@
 What users notice in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.4.0 (beta) - 2026-12-24
 
 ### Added
 
