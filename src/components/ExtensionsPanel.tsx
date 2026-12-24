@@ -546,13 +546,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                         {kind === "language" && localeCode && localeName && localeDict && (
                           <button
                             className="btn accent"
+                            disabled={localeCode === lang}
                             onClick={() => {
                               registerLocale(localeCode, localeName, localeDict);
                               setLang(localeCode);
                             }}
                           >
-                            <GlobeIcon size={14} />
-                            <span>{t("ext.applyLang")}</span>
+                            {localeCode === lang ? <CheckIcon size={14} /> : <GlobeIcon size={14} />}
+                            <span>{t(localeCode === lang ? "ext.inUse" : "ext.applyLang")}</span>
                           </button>
                         )}
                       </>
