@@ -87,6 +87,9 @@ pub struct PluginManifest {
     pub changelog: Option<String>,
     #[serde(default)]
     pub theme_vars: Option<HashMap<String, String>>,
+    /// Themes: what falls, stands or passes by (see `decor`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decor: Option<super::decor::ThemeDecor>,
     #[serde(default)]
     pub locale_code: Option<String>,
     #[serde(default)]
@@ -461,6 +464,7 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
         readme: m.readme.clone(),
         changelog: m.changelog.clone(),
         theme_vars: m.theme_vars.clone(),
+        decor: m.decor.clone(),
         locale_code: m.locale_code.clone(),
         locale_name: m.locale_name.clone(),
         locale_dict: m.locale_dict.clone(),
@@ -1014,6 +1018,12 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
             }
         }
     }
+    if let Some(decor) = &m.decor {
+        if m.kind != "theme" {
+            return Err("decor is only for themes".into());
+        }
+        super::decor::validate(decor)?;
+    }
     validate_js_fields(m)?;
     validate_ytdlp_options(m)?;
     validate_thumbnail_rules(&m.card_thumbnail_rules)?;
@@ -1024,14 +1034,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     }
     super::headers::validate(&m.stream_headers)?;
     if let Some(svg) = &m.icon_svg {
-        let trimmed = svg.trim();
-        let lower = trimmed.to_lowercase();
-        if !trimmed.starts_with("<svg")
-            || trimmed.len() > 8192
-            || lower.contains("<script")
-            || lower.contains("javascript:")
-            || lower.contains("foreignobject")
-        {
+        if !super::decor::is_plain_svg(svg, 8192) {
             return Err("icon_svg is invalid or unsafe".into());
         }
     }
@@ -1752,6 +1755,7 @@ mod tests {
             readme: None,
             changelog: None,
             theme_vars: None,
+            decor: None,
             locale_code: None,
             locale_name: None,
             locale_dict: None,
@@ -1798,6 +1802,7 @@ mod tests {
             readme: None,
             changelog: None,
             theme_vars: None,
+            decor: None,
             locale_code: None,
             locale_name: None,
             locale_dict: None,
@@ -1845,6 +1850,7 @@ mod tests {
             readme: None,
             changelog: None,
             theme_vars: None,
+            decor: None,
             locale_code: None,
             locale_name: None,
             locale_dict: None,

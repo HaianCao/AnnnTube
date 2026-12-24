@@ -12,6 +12,7 @@ pub mod registry;
 
 mod account;
 mod collections;
+pub mod decor;
 mod dlsize;
 mod download;
 mod engine;
@@ -205,6 +206,9 @@ pub struct PluginInfo {
     pub readme: Option<String>,
     pub changelog: Option<String>,
     pub theme_vars: Option<std::collections::HashMap<String, String>>,
+    /// See `PluginManifest::decor`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decor: Option<decor::ThemeDecor>,
     pub locale_code: Option<String>,
     pub locale_name: Option<String>,
     pub locale_dict: Option<std::collections::HashMap<String, String>>,
@@ -747,6 +751,7 @@ mod tests {
                 readme: None,
                 changelog: None,
                 theme_vars: None,
+                decor: None,
                 locale_code: None,
                 locale_name: None,
                 locale_dict: None,

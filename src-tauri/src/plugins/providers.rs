@@ -394,6 +394,7 @@ impl SourcePlugin for LocalPlugin {
             readme: None,
             changelog: None,
             theme_vars: None,
+            decor: None,
             locale_code: None,
             locale_name: None,
             locale_dict: None,
