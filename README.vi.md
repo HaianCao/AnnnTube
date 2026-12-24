@@ -46,7 +46,7 @@ Năm bộ màu có sẵn, cả sáng lẫn tối, và thêm được nữa. Giao
 
 ### Và còn nữa
 
-- Shorts chuyển bài bằng một phím
+- Video ngắn chuyển bài bằng một phím
 - Phụ đề chỉnh theo ý
 - Chỉ nghe tiếng khi không cần hình
 - Gợi ý tính ngay trên máy bạn
@@ -95,7 +95,7 @@ nên máy có thể cảnh báo ở lần mở đầu tiên. Đăng nhập vào 
 | `Esc` | Đóng bảng, thoát cửa sổ nhỏ hoặc chế độ đầy cửa sổ |
 | Nhấp đúp trái / phải / giữa | Lùi 10 giây / tiến 10 giây / toàn màn hình |
 
-Trong Shorts: `↓` / `J` video sau, `↑` / `K` video trước, `Space` tạm dừng, `Esc` đóng.
+Trong Video ngắn: `↓` / `J` video sau, `↑` / `K` video trước, `Space` tạm dừng, `Esc` đóng.
 
 </details>
 

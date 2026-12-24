@@ -6,7 +6,7 @@ import { errorText, useI18n } from "../i18n";
  * the app started, newest last, to see why a source fails or send it to its
  * author. */
 export function ExtensionLogs({ id }: { id: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [lines, setLines] = useState<PluginLogLine[]>([]);
   const [copied, setCopied] = useState(false);
 
@@ -24,7 +24,7 @@ export function ExtensionLogs({ id }: { id: string }) {
   useEffect(load, [load]);
 
   const text = (l: PluginLogLine) =>
-    `${new Date(l.at).toLocaleTimeString()} ${l.level === "error" ? "ERROR " : ""}${errorText(l.text)}`;
+    `${new Date(l.at).toLocaleTimeString(lang)} ${l.level === "error" ? "ERROR " : ""}${errorText(l.text)}`;
 
   return (
     <div className="ext-logs">

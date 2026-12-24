@@ -1,6 +1,6 @@
 import { confirm as askConfirm } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useI18n, type I18nKey } from "../i18n";
+import { pickText, useI18n, type I18nKey } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import {
   fetchMarketplaceExtensions,
@@ -265,14 +265,22 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     [query, kindFilter],
   );
 
+  // In the user's language where the extension has it; one installed before it
+  // had is told by the registry.
+  const describe = useCallback(
+    (e: { id: string; description: string; description_i18n?: Record<string, string> }) =>
+      pickText({ en: e.description, ...(e.description_i18n ?? marketById.get(e.id)?.description_i18n) }, lang),
+    [marketById, lang],
+  );
+
   const filteredInstalled = useMemo(
     () =>
       plugins.filter((p) => {
         const displayName = p.id === "local" ? t("ext.localName") : p.name;
-        const displayDesc = p.id === "local" ? t("ext.localDesc") : p.description;
+        const displayDesc = p.id === "local" ? t("ext.localDesc") : describe(p);
         return matchQuery(displayName, displayDesc, p.domains, p.author, p.kind ?? "source", p.tags ?? []);
       }),
-    [plugins, matchQuery, t],
+    [plugins, matchQuery, describe, t],
   );
 
   const filteredMarketplace = useMemo(
@@ -280,9 +288,9 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
       market.filter(
         (m) =>
           !installedIds.has(m.id) &&
-          matchQuery(m.name, m.description, m.domains, m.author, m.kind ?? "source", m.tags ?? []),
+          matchQuery(m.name, describe(m), m.domains, m.author, m.kind ?? "source", m.tags ?? []),
       ),
-    [market, installedIds, matchQuery],
+    [market, installedIds, matchQuery, describe],
   );
 
   // The source the guided tour points a new user at: the registry marks it, else
@@ -376,7 +384,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
             <div className="ext-items">
               {filteredInstalled.map((p) => {
                 const displayName = p.id === "local" ? t("ext.localName") : p.name;
-                const displayDesc = p.id === "local" ? t("ext.localDesc") : p.description;
+                const displayDesc = p.id === "local" ? t("ext.localDesc") : describe(p);
                 const active = selected?.origin === "installed" && selected.plugin.id === p.id;
                 const status = statusOf(p);
                 const hasUpdate = marketById.get(p.id)?.has_update;
@@ -439,7 +447,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                         <div className="ext-row-title">
                           <span>{m.name}</span>
                         </div>
-                        <div className="ext-row-desc">{m.description}</div>
+                        <div className="ext-row-desc">{describe(m)}</div>
                         <div className="ext-row-meta">
                           <span>{m.author}</span>
                           <span>· v{m.version}</span>
@@ -468,7 +476,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
             ? (selected.plugin.kind ?? "source")
             : (selected.market.kind ?? "source");
           const name = id === "local" ? t("ext.localName") : (isInst ? selected.plugin.name : selected.market.name);
-          const desc = id === "local" ? t("ext.localDesc") : (isInst ? selected.plugin.description : selected.market.description);
+          const desc = id === "local" ? t("ext.localDesc") : describe(isInst ? selected.plugin : selected.market);
           const author = isInst ? selected.plugin.author : selected.market.author;
           const version = isInst ? selected.plugin.version : selected.market.version;
           const domains = isInst ? selected.plugin.domains : selected.market.domains;

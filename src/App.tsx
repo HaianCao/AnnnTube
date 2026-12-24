@@ -649,7 +649,7 @@ export default function App() {
         void upsertMediaMeta(
           info.webpage_url,
           info.plugin_id,
-          info.title || fallbackTitle || "Short",
+          info.title || fallbackTitle || t("shorts.one"),
           info.thumbnail,
           info.duration,
           undefined,
@@ -662,7 +662,7 @@ export default function App() {
           id: info.webpage_url,
           plugin_id: info.plugin_id,
           plugin_name: sourceLabel(info.plugin_id),
-          title: info.title || fallbackTitle || "Short",
+          title: info.title || fallbackTitle || t("shorts.one"),
           webpage_url: info.webpage_url,
           thumbnail: info.thumbnail,
           duration: info.duration,

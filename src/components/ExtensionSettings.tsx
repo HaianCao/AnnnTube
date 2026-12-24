@@ -1,16 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { pluginSettings, setPluginSettings, type PluginSettingField, type SettingText } from "../api";
-import { errorText, useI18n } from "../i18n";
+import { pluginSettings, setPluginSettings, type PluginSettingField } from "../api";
+import { errorText, pickText, useI18n } from "../i18n";
 
 type Value = string | number | boolean;
-
-/** Text an extension gave in one language or several: the app's language,
- * else English, else the first one. */
-function pick(text: SettingText | undefined, lang: string): string {
-  if (text === undefined) return "";
-  if (typeof text === "string") return text;
-  return text[lang] ?? text.en ?? Object.values(text)[0] ?? "";
-}
 
 /** The form an extension's manifest declares (`settings`), saved for its
  * script to read with `annn.settings`. A saved key or token is never shown
@@ -86,8 +78,8 @@ export function ExtensionSettings({ id }: { id: string }) {
     >
       <p className="setting-desc">{t("ext.settingsHint")}</p>
       {fields.map((f) => {
-        const label = pick(f.label, lang);
-        const desc = pick(f.description, lang);
+        const label = pickText(f.label, lang);
+        const desc = pickText(f.description, lang);
         const inputId = `ext-setting-${id}-${f.key}`;
         const value = values[f.key];
         return (
@@ -113,7 +105,7 @@ export function ExtensionSettings({ id }: { id: string }) {
                 {typeof value !== "string" && <option value="">—</option>}
                 {f.options?.map((o) => (
                   <option key={o.value} value={o.value}>
-                    {pick(o.label, lang)}
+                    {pickText(o.label, lang)}
                   </option>
                 ))}
               </select>

@@ -144,6 +144,8 @@ export interface PluginInfo {
   homepage?: string | null;
   kind: ExtensionKind;
   description: string;
+  /** The description in other languages, by language code. */
+  description_i18n?: Record<string, string>;
   tags?: string[];
   media_types?: string[];
   color_scheme?: "dark" | "light" | null;
@@ -191,6 +193,8 @@ export interface PluginManifest {
   homepage?: string | null;
   kind?: ExtensionKind;
   description: string;
+  /** The description in other languages, by language code. */
+  description_i18n?: Record<string, string>;
   tags?: string[];
   media_types?: string[];
   color_scheme?: "dark" | "light" | null;

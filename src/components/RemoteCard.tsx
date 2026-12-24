@@ -74,7 +74,7 @@ export function RemoteCard({
             </div>
           ))}
         {isNew && <span className="new-badge">{t("follow.new")}</span>}
-        {isShort && <span className="compressed-badge">Short</span>}
+        {isShort && <span className="compressed-badge">{t("shorts.one")}</span>}
         {duration > 0 && <span className="dur-badge">{fmtDuration(duration)}</span>}
         <ThumbBadges details={details} />
         {resolving ? (

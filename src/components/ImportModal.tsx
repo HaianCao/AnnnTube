@@ -60,7 +60,7 @@ export function ImportModal({
   const pickVideoFiles = async () => {
     const picked = await open({
       multiple: true,
-      filters: [{ name: "Media", extensions: MEDIA_EXTS }],
+      filters: [{ name: t("import.fileKind"), extensions: MEDIA_EXTS }],
     });
     if (Array.isArray(picked) && picked.length > 0) {
       setPaths(picked);
