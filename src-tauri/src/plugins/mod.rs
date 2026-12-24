@@ -25,6 +25,7 @@ mod manage;
 mod play;
 mod signin;
 mod source_taste;
+pub mod subtitle_style;
 mod titles;
 mod topics;
 mod ytdlp;
@@ -214,6 +215,9 @@ pub struct PluginInfo {
     /// See `PluginManifest::decor`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decor: Option<decor::ThemeDecor>,
+    /// See `PluginManifest::subtitle_style`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_style: Option<subtitle_style::SubtitleStyle>,
     pub locale_code: Option<String>,
     pub locale_name: Option<String>,
     pub locale_dict: Option<std::collections::HashMap<String, String>>,
@@ -758,6 +762,7 @@ mod tests {
                 changelog: None,
                 theme_vars: None,
                 decor: None,
+                subtitle_style: None,
                 locale_code: None,
                 locale_name: None,
                 locale_dict: None,

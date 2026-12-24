@@ -403,6 +403,7 @@ impl SourcePlugin for LocalPlugin {
             changelog: None,
             theme_vars: None,
             decor: None,
+            subtitle_style: None,
             locale_code: None,
             locale_name: None,
             locale_dict: None,

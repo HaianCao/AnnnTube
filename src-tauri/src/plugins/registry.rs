@@ -93,6 +93,10 @@ pub struct PluginManifest {
     /// Themes: what falls, stands or passes by (see `decor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decor: Option<super::decor::ThemeDecor>,
+    /// Themes: how subtitles look. A theme may have only this, or bring it
+    /// along with its colours; the user chooses the two apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_style: Option<super::subtitle_style::SubtitleStyle>,
     #[serde(default)]
     pub locale_code: Option<String>,
     #[serde(default)]
@@ -477,6 +481,7 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
         changelog: m.changelog.clone(),
         theme_vars: m.theme_vars.clone(),
         decor: m.decor.clone(),
+        subtitle_style: m.subtitle_style.clone(),
         locale_code: m.locale_code.clone(),
         locale_name: m.locale_name.clone(),
         locale_dict: m.locale_dict.clone(),
@@ -1046,6 +1051,12 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
             return Err("decor is only for themes".into());
         }
         super::decor::validate(decor)?;
+    }
+    if let Some(style) = &m.subtitle_style {
+        if m.kind != "theme" {
+            return Err("subtitle_style is only for themes".into());
+        }
+        super::subtitle_style::validate(style)?;
     }
     validate_js_fields(m)?;
     validate_ytdlp_options(m)?;
@@ -1796,6 +1807,7 @@ mod tests {
             changelog: None,
             theme_vars: None,
             decor: None,
+            subtitle_style: None,
             locale_code: None,
             locale_name: None,
             locale_dict: None,
@@ -1844,6 +1856,7 @@ mod tests {
             changelog: None,
             theme_vars: None,
             decor: None,
+            subtitle_style: None,
             locale_code: None,
             locale_name: None,
             locale_dict: None,
@@ -1893,6 +1906,7 @@ mod tests {
             changelog: None,
             theme_vars: None,
             decor: None,
+            subtitle_style: None,
             locale_code: None,
             locale_name: None,
             locale_dict: None,
