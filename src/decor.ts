@@ -51,10 +51,12 @@ export interface DecorPiece {
   spread?: number;
   /** Side by side over the whole width (always so for `topbar`). */
   repeat?: boolean;
-  /** `sway`: it bends as a branch in the wind, least at its foot, or at a
-   * corner of the window at the point on it. `glow`: it grows brighter and fainter, as light does. `turn`, on the
+  /** `sway`: it bends as a branch in the wind, from its `root`. `glow`: it grows brighter and fainter, as light does. `turn`, on the
    * ground: a disc of twice its size whose upper half shows, turning slowly. */
   motion?: "none" | "sway" | "bob" | "glow" | "turn";
+  /** The point of a swaying picture that stays where it is, in percent of it;
+   * the middle of its foot if not given. */
+  root?: Range;
   /** It hops and throws some of the falling pictures when clicked. */
   tap?: boolean;
   /** Percent. */

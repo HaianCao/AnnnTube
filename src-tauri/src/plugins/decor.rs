@@ -67,6 +67,8 @@ pub struct Piece {
     pub y: i32,
     #[serde(default)]
     pub spread: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<[i32; 2]>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -172,6 +174,9 @@ pub(super) fn validate(d: &ThemeDecor) -> Result<(), String> {
         within("x", p.x, 0, 100)?;
         within("y", p.y, 0, 100)?;
         within("spread", p.spread, 0, 400)?;
+        for at in p.root.into_iter().flatten() {
+            within("root", at, 0, 100)?;
+        }
         if p.spread > 0 && p.place != "sidebar" {
             return Err("decor: only a picture in the sidebar can spread".into());
         }
@@ -205,7 +210,7 @@ mod tests {
     #[test]
     fn a_theme_can_only_decorate_within_limits() {
         decor(|_| {}).unwrap();
-        let refused: [fn(&mut serde_json::Value); 10] = [
+        let refused: [fn(&mut serde_json::Value); 11] = [
             |v| v["art"]["leaf"] = "<svg><script>x</script></svg>".into(),
             |v| v["art"]["leaf"] = format!("<svg>{}</svg>", " ".repeat(MAX_ART_BYTES)).into(),
             |v| v["art"]["Bad name"] = "<svg/>".into(),
@@ -215,6 +220,7 @@ mod tests {
             |v| v["pieces"][0]["place"] = "player".into(),
             |v| v["pieces"][0]["y"] = 500.into(),
             |v| v["pieces"][0]["spread"] = 900.into(),
+            |v| v["pieces"][0]["root"] = serde_json::json!([50, 120]),
             |v| v["passers"][0]["every"] = serde_json::json!([0, 1]),
         ];
         for (i, change) in refused.into_iter().enumerate() {

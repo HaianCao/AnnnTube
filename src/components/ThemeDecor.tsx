@@ -69,7 +69,7 @@ function WindowCorner({ decor, piece, calm }: { decor: Decor; piece: DecorPiece;
         // A few at a time, so that the page goes on meanwhile.
         if (i % 4 === 3) await new Promise((go) => setTimeout(go));
         if (!alive) return;
-        frames.push(count > 1 ? bend(picture, i / count, x, y).data : picture.data);
+        frames.push(count > 1 ? bend(picture, i / count, ...rootOf(piece)).data : picture.data);
       }
       const ms = Math.round((SWAY_SECONDS * 1000) / count);
       const at = { x: Math.round((width * x) / 100), y: Math.round((height * y) / 100) };
@@ -190,9 +190,13 @@ async function drawn(url: string, height: number): Promise<Pixels> {
   return { width, height, data: ctx.getImageData(0, 0, width, height).data };
 }
 
-/** A picture that stands in the wind, held at the middle of its foot. Every
- * moment is worked out once and then shown again. */
-function Swaying({ url, size, className, style }: { url: string; size: number; className: string; style: CSSProperties }) {
+const rootOf = (piece: DecorPiece) => piece.root ?? [50, 100];
+
+/** A picture that stands in the wind. Every moment is worked out once and then
+ * shown again. */
+function Swaying({ url, piece, className }: { url: string; piece: DecorPiece; className: string }) {
+  const { size } = piece;
+  const [x, y] = rootOf(piece);
   const ref = useRef<HTMLCanvasElement>(null);
   const ratio = usePixelRatio();
   useEffect(() => {
@@ -212,7 +216,7 @@ function Swaying({ url, size, className, style }: { url: string; size: number; c
           const i = Math.floor((performance.now() / 1000 / SWAY_SECONDS) * count) % count;
           // Nothing to do where it is not seen.
           if (!document.hidden && canvas.offsetParent) {
-            const { width, height, data } = kept[i] ?? bend(picture, i / count, 50, 100);
+            const { width, height, data } = kept[i] ?? bend(picture, i / count, x, y);
             kept[i] ??= new ImageData(new Uint8ClampedArray(data), width, height);
             ctx.putImageData(kept[i], 0, 0);
           }
@@ -226,8 +230,8 @@ function Swaying({ url, size, className, style }: { url: string; size: number; c
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [url, size, ratio]);
-  return <canvas ref={ref} className={className} style={style} />;
+  }, [url, size, ratio, x, y]);
+  return <canvas ref={ref} className={className} style={{ maxHeight: size }} />;
 }
 
 const pick = ([a, b]: [number, number]) => a + Math.random() * (b - a);
@@ -287,7 +291,7 @@ function Piece({ decor, piece }: { decor: Decor; piece: DecorPiece }) {
       {!strip && (
         <span key={hops} className={hops > 0 ? "decor-hop" : undefined}>
           {piece.motion === "sway" && !calm ? (
-            <Swaying url={url} size={piece.size} className="decor-sway" style={{ maxHeight: piece.size }} />
+            <Swaying url={url} piece={piece} className="decor-sway" />
           ) : (
             <img
               className={`decor-${piece.motion ?? "none"}`}
