@@ -1,4 +1,4 @@
-import { createContext, createElement, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { setPref } from "./prefs";
 
 export type BuiltinLang = "vi" | "en";
@@ -362,6 +362,10 @@ const VI = {
   "settings.resetDesc": "Xoá tiến độ, lịch sử, Xem sau, kênh đang theo dõi và hàng đợi nén (không đụng file video)",
   "settings.resetBtn": "Đặt lại dữ liệu",
   "settings.online": "Nguồn trực tuyến & Tiện ích",
+  "settings.builtin": "Có sẵn",
+  "settings.sources": "Nguồn đã cài",
+  "settings.sourcesDesc": "Bật hoặc tắt từng nguồn. Nguồn có tuỳ chọn riêng thì có nút bánh răng.",
+  "settings.sourceOptions": "Tuỳ chọn của {name}",
   "settings.registryUrl": "Địa chỉ danh sách tiện ích",
   "settings.registryUrlDesc": "Địa chỉ tới registry.json (hoặc đường dẫn tệp cục bộ khi phát triển)",
   "settings.cookiesDesc": "Dùng khi xem/tải nội dung giới hạn tuổi hoặc yêu cầu đăng nhập",
@@ -1018,6 +1022,10 @@ const EN: Record<I18nKey, string> = {
   "settings.resetDesc": "Clears progress, history, Watch Later, what you follow, and the queue (never deletes video files)",
   "settings.resetBtn": "Reset Data",
   "settings.online": "Online Sources & Extensions",
+  "settings.builtin": "Built in",
+  "settings.sources": "Installed sources",
+  "settings.sourcesDesc": "Turn each source on or off. The gear opens the options of a source that has some.",
+  "settings.sourceOptions": "Options of {name}",
   "settings.registryUrl": "Extensions Registry URL",
   "settings.registryUrlDesc": "URL to registry.json (or a local file path for development)",
   "settings.cookiesDesc": "Used when playing/downloading age-restricted or signed-in content",
@@ -1365,6 +1373,17 @@ export const DICTS: Record<BuiltinLang, Record<I18nKey, string>> = { vi: VI, en:
 export interface LangOption {
   code: string;
   name: string;
+  /** From an extension, not the app's own. */
+  fromExtension?: boolean;
+}
+
+/** What an extension gives as a language. */
+export interface LocalePack {
+  kind?: string;
+  enabled?: boolean;
+  locale_code?: string | null;
+  locale_name?: string | null;
+  locale_dict?: Record<string, string> | null;
 }
 
 interface I18nCtxValue {
@@ -1374,6 +1393,9 @@ interface I18nCtxValue {
   registerLocale: (code: string, name: string, dict: Record<string, string>) => void;
   /** Takes a language pack away, and leaves it if it is in use. */
   removeLocale: (code: string) => void;
+  /** Makes the languages to choose those of the installed extensions; one in
+   * use whose extension is gone or off gives way to the app's own. */
+  syncLocales: (installed: LocalePack[]) => void;
   t: (key: I18nKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -1386,6 +1408,7 @@ const I18nCtx = createContext<I18nCtxValue>({
   ],
   registerLocale: () => undefined,
   removeLocale: () => undefined,
+  syncLocales: () => undefined,
   t: (k) => VI[k],
 });
 
@@ -1495,12 +1518,26 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [changeLocales, lang, setLang],
   );
 
+  // Called when a list arrives, by then the language may be another.
+  const syncRef = useRef<(installed: LocalePack[]) => void>(() => undefined);
+  syncRef.current = (installed) => {
+    const packs: Record<string, CustomLocalePack> = {};
+    for (const p of installed) {
+      if (p.kind === "language" && p.enabled !== false && p.locale_code && p.locale_name && p.locale_dict) {
+        packs[p.locale_code] = { name: p.locale_name, dict: p.locale_dict };
+      }
+    }
+    changeLocales(() => packs);
+    if (!(lang in DICTS) && !(lang in packs)) setLang(builtinLang());
+  };
+  const syncLocales = useCallback((installed: LocalePack[]) => syncRef.current(installed), []);
+
   const availableLangs: LangOption[] = [
     { code: "vi", name: "Tiếng Việt" },
     { code: "en", name: "English" },
     ...Object.entries(customLocales)
       .filter(([code]) => code !== "vi" && code !== "en")
-      .map(([code, pack]) => ({ code, name: pack.name })),
+      .map(([code, pack]) => ({ code, name: pack.name, fromExtension: true })),
   ];
 
   const t = useCallback(
@@ -1523,7 +1560,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   return createElement(
     I18nCtx.Provider,
-    { value: { lang, setLang, availableLangs, registerLocale, removeLocale, t } },
+    { value: { lang, setLang, availableLangs, registerLocale, removeLocale, syncLocales, t } },
     children,
   );
 }

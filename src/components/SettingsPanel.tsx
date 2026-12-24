@@ -16,11 +16,12 @@ import { saveEnhance, storedEnhance, type EnhanceMode } from "../enhance";
 import { artUrl, decorIsOn, useThemeDecor } from "../decor";
 import { COMPRESS_PRESET_KEY, DECOR_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
 import { applyExtensionTheme, applyTheme, baseTheme, safeThemeVars, THEMES, useThemeInUse } from "../theme";
-import { useI18n, type Lang } from "../i18n";
+import { useI18n } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import type { CompressPreset, EngineStatus, PluginInfo, StorageStats, VideoItem } from "../types";
 import { BrowserCookies } from "./BrowserCookies";
 import { HiddenRecsCard } from "./HiddenRecsCard";
+import { SourceList } from "./SourceList";
 import {
   CheckIcon,
   FolderIcon,
@@ -35,6 +36,9 @@ import {
 interface Props {
   /** The themes of extensions, beside the app's own. */
   themes: PluginInfo[];
+  /** The sources that extensions add, on or off. */
+  sources: PluginInfo[];
+  onSourcesChanged: () => void;
   root: string;
   videos: VideoItem[];
   onChooseFolder: () => void;
@@ -96,6 +100,8 @@ function ThemeSwatch({
 
 export default function SettingsPanel({
   themes,
+  sources,
+  onSourcesChanged,
   root,
   videos,
   onChooseFolder,
@@ -210,20 +216,30 @@ export default function SettingsPanel({
           <PaletteIcon size={18} />
           <span>{t("settings.appearance")}</span>
         </div>
-        <div className="setting-row" style={{ marginBottom: 12 }}>
-          <div>
-            <div className="setting-label">{t("settings.language")}</div>
-            <div className="setting-desc">{t("settings.languageDesc")}</div>
-          </div>
-          <select
-            className="setting-select"
-            value={lang}
-            onChange={(e) => setLang(e.target.value as Lang)}
-          >
-            {availableLangs.map((opt) => (
-              <option key={opt.code} value={opt.code}>{opt.name}</option>
-            ))}
-          </select>
+        <div>
+          <div className="setting-label">{t("settings.language")}</div>
+          <div className="setting-desc">{t("settings.languageDesc")}</div>
+        </div>
+        <div className="theme-grid lang-grid" role="group" aria-label={t("settings.language")}>
+          {availableLangs.map((opt) => (
+            <button
+              key={opt.code}
+              className={`theme-swatch lang-swatch${opt.code === lang ? " active" : ""}`}
+              aria-pressed={opt.code === lang}
+              onClick={() => setLang(opt.code)}
+            >
+              <span className="lang-code" aria-hidden="true">{opt.code.split("-")[0].toUpperCase()}</span>
+              <span className="lang-text">
+                <span className="theme-name" lang={opt.code}>{opt.name}</span>
+                <span className="theme-kind">{t(opt.fromExtension ? "theme.fromExtension" : "settings.builtin")}</span>
+              </span>
+              {opt.code === lang && (
+                <span className="theme-check">
+                  <CheckIcon size={13} />
+                </span>
+              )}
+            </button>
+          ))}
         </div>
         <div className="setting-row" style={{ marginBottom: 12 }}>
           <div>
@@ -536,6 +552,7 @@ export default function SettingsPanel({
           <GlobeIcon size={18} />
           <span>{t("settings.online")}</span>
         </div>
+        {sources.length > 0 && <SourceList sources={sources} onChanged={onSourcesChanged} onError={onError} />}
         <div className="setting-row">
           <div style={{ flex: 1, minWidth: 200 }}>
             <div className="setting-label">{t("settings.registryUrl")}</div>

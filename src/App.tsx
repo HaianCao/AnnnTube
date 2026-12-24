@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 // Use the plugin's `confirm` and await it: inside Tauri `window.confirm` is replaced
 // by one that returns a Promise, which is always truthy, so `if (!confirm(...))`
 // never stopped anything.
@@ -150,7 +150,7 @@ const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "ba
 const byName = (a: { name: string }, b: { name: string }) => nameOrder.compare(a.name, b.name);
 
 export default function App() {
-  const { setLang, t, availableLangs, registerLocale } = useI18n();
+  const { setLang, t, registerLocale, syncLocales } = useI18n();
   const update = useAppUpdate();
   const [updateOpen, setUpdateOpen] = useState(false);
   const caps = useCapabilities();
@@ -275,29 +275,17 @@ export default function App() {
     setSourceNames(plugins);
   }, [plugins]);
 
-  // An updated language pack: the language keeps a copy of its texts, made when
-  // it was applied.
-  useEffect(() => {
-    for (const p of plugins) {
-      const known = availableLangs.some((l) => l.code === p.locale_code);
-      if (known && p.locale_code && p.locale_name && p.locale_dict) {
-        registerLocale(p.locale_code, p.locale_name, p.locale_dict);
-      }
-    }
-    // Only when the installed extensions change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plugins]);
-
   /** How many times each source's account was signed in or out in this run. */
   const [accountChanges, setAccountChanges] = useState<Record<string, number>>({});
-  const reloadPlugins = () => {
+  const reloadPlugins = useCallback(() => {
     void listPlugins()
       .then((list) => {
         setPlugins(list);
         syncExtensionTheme(list);
+        syncLocales(list);
       })
       .catch(() => undefined);
-  };
+  }, [syncLocales]);
 
   // Extension updates: shortly after start, when the network comes back and
   // every 6 hours. Each install shows in the corner; the list reloads after.
@@ -323,7 +311,7 @@ export default function App() {
       window.clearInterval(every);
       window.removeEventListener("online", check);
     };
-  }, []);
+  }, [reloadPlugins]);
 
   useEffect(() => {
     reloadPlugins();
@@ -339,7 +327,7 @@ export default function App() {
       void unlisten.then((fn) => fn());
       void unlistenAccounts.then((fn) => fn());
     };
-  }, []);
+  }, [reloadPlugins]);
 
   const hasSearchPlugin = plugins.some((p) => p.id !== "local" && p.enabled && p.capabilities.search);
   const hasAnyPlugin = plugins.some((p) => p.id !== "local" && p.enabled);
@@ -823,7 +811,7 @@ export default function App() {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [reloadPlugins]);
 
   useEffect(() => {
     let alive = true;
@@ -1463,6 +1451,8 @@ export default function App() {
           ) : view === "settings" && !watching ? (
             <SettingsPanel
               themes={extensionThemes(plugins)}
+              sources={plugins.filter((p) => p.kind === "source" && p.id !== "local")}
+              onSourcesChanged={reloadPlugins}
               root={root}
               videos={videos}
               onChooseFolder={() => void chooseFolder()}

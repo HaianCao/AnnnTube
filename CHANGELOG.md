@@ -27,6 +27,7 @@ What users notice in each version. Versions follow
 - A channel is shown by its name alone, without the name of a tab in your language ("NASA - Video").
 - After installing a language, the note that it is installed is in that language too.
 - When many extensions are updated at once, their notes no longer cover the window.
+- Settings shows what extensions add: the languages to choose, beside the app's own like the themes, and the installed sources, to turn on or off and set up there.
 - Words left in English in the Vietnamese interface are translated, the "Short" mark on a card follows the language, and extensions can describe themselves in several languages.
 - A page opens at its top instead of as far down as the one before it, and Home is where you left it after a video or a list.
 - The window can be moved by any free part of the top bar, also next to the logo and the buttons.
