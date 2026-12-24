@@ -45,6 +45,16 @@ describe("the download corner", () => {
     await waitFor(() => expect(screen.queryByText("Video downloaded")).toBeNull());
   });
 
+  it("shows only the last finished ones when many come at once", async () => {
+    fakeBackend();
+    renderApp(<ProgressDock />);
+    await act(async () => {});
+    for (const n of [1, 2, 3, 4, 5]) await send({ id: `v${n}`, title: `Video ${n}`, status: "done", progress: 100 });
+    await send({ id: "last", title: "Still going", status: "running", progress: 10 });
+    expect(screen.queryByText("Video 2")).toBeNull();
+    for (const s of ["Video 3", "Video 5", "Still going"]) expect(screen.getByText(s)).toBeTruthy();
+  });
+
   it("tells what was installed in the language that came with it", async () => {
     const Switch = () => {
       const { setLang } = useI18n();

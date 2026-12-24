@@ -64,6 +64,9 @@ interface Note {
  */
 export const DONE_LINGER_MS = 6000;
 
+/** Finished notes shown at a time. */
+const MAX_DONE = 3;
+
 /**
  * The bottom-right corner lists every download in progress: videos, the yt-dlp
  * engine (first install and updates), extensions and app updates.
@@ -201,9 +204,15 @@ export function ProgressDock() {
 
   if (!notes.length) return null;
 
+  // Every extension may be updated at once: the last few finished ones are
+  // enough, and the page under them stays usable. Failures all stay.
+  const done = notes.filter((n) => n.phase === "done" || n.phase === "cancelled");
+  const past = new Set(done.slice(0, -MAX_DONE));
+  const shown = notes.filter((n) => !past.has(n));
+
   return (
     <div className="progress-dock" role="status" aria-live="polite" onMouseEnter={pause} onMouseLeave={resume}>
-      {notes.map((n) => (
+      {shown.map((n) => (
         <div key={n.key} className={`progress-note ${n.phase}`}>
           <div className="progress-note-head">
             {n.phase === "done" ? (
