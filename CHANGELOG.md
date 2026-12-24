@@ -7,7 +7,7 @@ What users notice in each version. Versions follow
 
 ### Changed
 
-- The guide for new users tells about following and Watch Later, and no longer mixes the latter up with saving a video.
+- The guide for new users shows how to follow a channel and to set a video aside in Watch Later.
 
 ## 0.4.0 (beta) - 2026-12-24
 

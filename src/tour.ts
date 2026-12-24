@@ -93,6 +93,26 @@ export const TOUR: TourStep[] = [
     read: true,
   },
   {
+    id: "follow",
+    title: "tour.followTitle",
+    spots: [
+      { selector: at("follow"), text: "tour.follow" },
+      // Not every source tells whose the video is.
+      { selector: at("nav-following"), text: "tour.followNav" },
+    ],
+    text: "tour.followNav",
+    done: (s) => !s.playing || !s.online,
+    read: true,
+  },
+  {
+    id: "later",
+    title: "tour.laterTitle",
+    spots: [{ selector: at("later"), text: "tour.later" }],
+    text: "tour.later",
+    done: (s) => !s.playing,
+    read: true,
+  },
+  {
     id: "download",
     title: "tour.downloadTitle",
     spots: [{ selector: at("download"), text: "tour.download" }],

@@ -1518,7 +1518,7 @@ export default function Player({
                 </span>
               ))}
             {follow && (
-              <button className="follow-chip-btn" aria-pressed={follow.on} onClick={follow.toggle}>
+              <button className="follow-chip-btn" data-tour="follow" aria-pressed={follow.on} onClick={follow.toggle}>
                 <BellIcon size={12} filled={follow.on} />
                 <span>{t(follow.on ? "follow.following" : "follow.follow")}</span>
               </button>
@@ -1570,6 +1570,7 @@ export default function Player({
             {later && (
               <button
                 className="ghost-btn"
+                data-tour="later"
                 aria-pressed={later.on}
                 title={t(later.on ? "later.remove" : "later.add")}
                 onClick={later.toggle}

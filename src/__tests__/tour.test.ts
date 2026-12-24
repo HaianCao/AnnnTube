@@ -19,10 +19,12 @@ describe("the guided tour", () => {
     expect(id(0, { hasSource: true })).toBe("watch");
     // A file of the user's own is not downloaded.
     expect(id(from("download"), { playing: true })).toBe("shorts");
+    // Nor has it a channel to follow, but it can be watched later.
+    expect(id(from("follow"), { playing: true })).toBe("later");
     // The player was closed before its steps were read.
     expect(id(from("picture"), { hasSource: true })).toBe("shorts");
     // The small window was tried instead of read about.
-    expect(id(from("mini"), { playing: true, online: true, mini: true })).toBe("download");
+    expect(id(from("mini"), { playing: true, online: true, mini: true })).toBe("follow");
     // A Short was opened from Home instead of a video.
     expect(id(from("watch"), { shortsOpen: true })).toBe("swipe");
   });
