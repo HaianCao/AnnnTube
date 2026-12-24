@@ -1,7 +1,7 @@
 //! Pictures at the corners of the window that reach out over the desktop: what
 //! a theme lays on it. Each is a window of its own that belongs to the app's:
-//! always right above it, clicked through and, being a still picture, without
-//! cost while nothing moves. Windows only.
+//! always right above it, clicked through. One that moves was drawn beforehand
+//! at every moment, so that showing the next is a copy. Windows only.
 
 use std::cell::RefCell;
 use tauri::{ipc, Window};
@@ -11,14 +11,15 @@ use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetClientRect, IsIconic, IsZoomed, SetWindowPos, ShowWindow,
-    UpdateLayeredWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-    SW_SHOWNOACTIVATE, ULW_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, GetClientRect, IsIconic, IsWindowVisible, IsZoomed, SetTimer,
+    SetWindowPos, ShowWindow, UpdateLayeredWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-const HEADER: usize = 5 * 4;
+const HEADER: usize = 6 * 4;
 const MAX_SIDE: usize = 1024;
+const MAX_FRAMES: usize = 64;
 
 #[derive(Debug, PartialEq)]
 struct Picture {
@@ -27,14 +28,23 @@ struct Picture {
     /// The point of it that lies on the window's corner.
     x: i32,
     y: i32,
-    /// Blue, green, red, alpha; the colours already multiplied by alpha.
+    /// How long one of its moments shows, in milliseconds.
+    ms: u32,
+    /// Its moments, one after another: blue, green, red, alpha; the colours
+    /// already multiplied by alpha.
     pixels: Vec<u8>,
+}
+
+impl Picture {
+    fn frame_bytes(&self) -> usize {
+        self.width * self.height * 4
+    }
 }
 
 struct Placed {
     hwnd: HWND,
-    x: i32,
-    y: i32,
+    picture: Picture,
+    frame: usize,
 }
 
 thread_local! {
@@ -43,9 +53,9 @@ thread_local! {
     static CORNERS: RefCell<[Option<Placed>; 4]> = const { RefCell::new([None, None, None, None]) };
 }
 
-/// Which corner, and its picture: five little-endian numbers (corner, width,
-/// height, x, y), then the picture as red, green, blue, alpha. Without a
-/// picture the corner is cleared.
+/// Which corner, and its picture: six little-endian numbers (corner, width,
+/// height, x, y, milliseconds), then its moments as red, green, blue, alpha.
+/// Without a picture the corner is cleared.
 fn parse(body: &[u8]) -> Option<(usize, Option<Picture>)> {
     let number = |i: usize| {
         let b = body.get(i * 4..i * 4 + 4)?;
@@ -56,12 +66,18 @@ fn parse(body: &[u8]) -> Option<(usize, Option<Picture>)> {
         return Some((corner, None));
     }
     let (width, height, x, y) = (number(1)?, number(2)?, number(3)?, number(4)?);
+    let ms = number(5)?;
     let fits = (1..=MAX_SIDE).contains(&width)
         && (1..=MAX_SIDE).contains(&height)
         && x <= width
-        && y <= height;
+        && y <= height
+        && (40..=60_000).contains(&ms);
+    if !fits {
+        return None;
+    }
     let pixels = body.get(HEADER..)?;
-    if !fits || pixels.len() != width * height * 4 {
+    let frame = width * height * 4;
+    if pixels.len() % frame != 0 || !(1..=MAX_FRAMES).contains(&(pixels.len() / frame)) {
         return None;
     }
     let shade = |c: u8, a: u8| (c as u16 * a as u16 / 255) as u8;
@@ -83,14 +99,19 @@ fn parse(body: &[u8]) -> Option<(usize, Option<Picture>)> {
         height,
         x: x as i32,
         y: y as i32,
+        ms: ms as u32,
         pixels,
     };
     Some((corner, Some(picture)))
 }
 
-/// Puts the picture on the layered window `hwnd`.
-fn paint(hwnd: HWND, picture: &Picture) {
-    let (width, height, pixels) = (picture.width, picture.height, &picture.pixels);
+/// Puts one moment of the picture on the layered window `hwnd`.
+fn paint(hwnd: HWND, picture: &Picture, frame: usize) {
+    let (width, height) = (picture.width, picture.height);
+    let start = frame * picture.frame_bytes();
+    let Some(pixels) = picture.pixels.get(start..start + picture.frame_bytes()) else {
+        return;
+    };
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -117,7 +138,6 @@ fn paint(hwnd: HWND, picture: &Picture) {
     // SAFETY: the bitmap holds width * height * 4 bytes, the length of
     // `pixels`; it and its device context are given back before returning.
     unsafe {
-        debug_assert_eq!(pixels.len(), width * height * 4);
         let dc = CreateCompatibleDC(std::ptr::null_mut());
         let mut bits = std::ptr::null_mut();
         let bitmap = CreateDIBSection(
@@ -148,6 +168,24 @@ fn paint(hwnd: HWND, picture: &Picture) {
         }
         DeleteDC(dc);
     }
+}
+
+/// Shows the next moment of a picture that moves, while it is seen.
+unsafe extern "system" fn next_frame(hwnd: HWND, _: u32, _: usize, _: u32) {
+    // SAFETY: called by the system with the window its timer belongs to.
+    if unsafe { IsWindowVisible(hwnd) } == 0 {
+        return;
+    }
+    CORNERS.with(|corners| {
+        let Ok(mut corners) = corners.try_borrow_mut() else {
+            return;
+        };
+        if let Some(placed) = corners.iter_mut().flatten().find(|p| p.hwnd == hwnd) {
+            let count = placed.picture.pixels.len() / placed.picture.frame_bytes();
+            placed.frame = (placed.frame + 1) % count;
+            paint(hwnd, &placed.picture, placed.frame);
+        }
+    });
 }
 
 /// The inside of the window on the screen: left, top, width, height. None
@@ -190,8 +228,8 @@ pub fn follow(window: &Window) {
                 SetWindowPos(
                     placed.hwnd,
                     std::ptr::null_mut(),
-                    left + if i % 2 == 1 { width } else { 0 } - placed.x,
-                    top + if i >= 2 { height } else { 0 } - placed.y,
+                    left + if i % 2 == 1 { width } else { 0 } - placed.picture.x,
+                    top + if i >= 2 { height } else { 0 } - placed.picture.y,
                     0,
                     0,
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE,
@@ -237,11 +275,15 @@ pub fn set_window_corner(window: Window, request: ipc::Request<'_>) -> Result<()
         return Err("window corner: could not make its window".into());
     }
     let new = hwnd.zip(picture).map(|(hwnd, picture)| {
-        paint(hwnd, &picture);
+        paint(hwnd, &picture, 0);
+        if picture.pixels.len() > picture.frame_bytes() {
+            // SAFETY: a window of this thread; its timer ends with it.
+            unsafe { SetTimer(hwnd, 1, picture.ms, Some(next_frame)) };
+        }
         Placed {
             hwnd,
-            x: picture.x,
-            y: picture.y,
+            picture,
+            frame: 0,
         }
     });
     let old = CORNERS.with(|corners| std::mem::replace(&mut corners.borrow_mut()[i], new));
@@ -266,20 +308,25 @@ mod tests {
     #[test]
     fn takes_only_a_whole_picture() {
         assert_eq!(parse(&sent(&[1], &[])), Some((1, None)));
-        let (corner, picture) = parse(&sent(&[0, 1, 1, 0, 0], &[200, 100, 50, 128])).unwrap();
+        let (corner, picture) = parse(&sent(&[0, 1, 1, 0, 0, 80], &[200, 100, 50, 128])).unwrap();
         assert_eq!(
             (corner, picture.unwrap().pixels),
             (0, vec![25, 50, 100, 128])
         );
+        // Two moments of it.
+        assert!(parse(&sent(&[0, 1, 1, 0, 0, 80], &[0; 8])).is_some());
         let refused = [
             vec![],
             sent(&[4], &[]),
             sent(&[0, 1, 1], &[]),
-            sent(&[0, 2, 1, 0, 0], &[0; 4]),
-            sent(&[0, 2, 1, 3, 0], &[0; 8]),
-            sent(&[0, 0, 1, 0, 0], &[]),
-            sent(&[0, u32::MAX, u32::MAX, 0, 0], &[0; 4]),
-            sent(&[0, 1, 1, 0, 2], &[0; 4]),
+            sent(&[0, 2, 1, 0, 0, 80], &[0; 4]),
+            sent(&[0, 2, 1, 0, 0, 80], &[]),
+            sent(&[0, 2, 1, 3, 0, 80], &[0; 8]),
+            sent(&[0, 2, 1, 0, 0, 1], &[0; 8]),
+            sent(&[0, 0, 1, 0, 0, 80], &[]),
+            sent(&[0, u32::MAX, u32::MAX, 0, 0, 80], &[0; 4]),
+            sent(&[0, 1, 1, 0, 2, 80], &[0; 4]),
+            sent(&[0, 1, 1, 0, 0, 80], &[0; 4 * (MAX_FRAMES + 1)]),
         ];
         for (i, body) in refused.iter().enumerate() {
             assert_eq!(parse(body), None, "{i}");

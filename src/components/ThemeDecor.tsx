@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { setWindowCorner } from "../api";
 import {
   artUrl,
+  bend,
   CORNERS,
   cornerBytes,
   moveFlake,
   onThrow,
   spreadFlakes,
+  SWAY_SECONDS,
+  swayFrames,
   throwFlakes,
   throwFrom,
   useShownDecor,
@@ -16,6 +19,7 @@ import {
   type DecorPiece,
   type DecorPlaceId,
   type Flake,
+  type Pixels,
   type ThemeDecor as Decor,
 } from "../decor";
 
@@ -50,34 +54,33 @@ function usePixelRatio(): number {
 
 /** Puts a picture at a corner of the window, reaching out over the desktop.
  * Where the system has no such thing the theme goes without. */
-function WindowCorner({ decor, piece }: { decor: Decor; piece: DecorPiece }) {
+function WindowCorner({ decor, piece, calm }: { decor: Decor; piece: DecorPiece; calm: boolean }) {
   const ratio = usePixelRatio();
   useEffect(() => {
     const corner = CORNERS.indexOf(piece.place as CornerId);
     let alive = true;
     const lay = async () => {
-      const img = new Image();
-      img.src = artUrl(decor.art[piece.art] ?? "");
-      await img.decode();
-      const height = Math.round(piece.size * ratio);
-      const width = Math.round((height * img.naturalWidth) / img.naturalHeight);
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx || !alive) return;
-      ctx.drawImage(img, 0, 0, width, height);
-      const x = Math.round((width * (piece.x ?? 50)) / 100);
-      const y = Math.round((height * (piece.y ?? 50)) / 100);
-      const { data: pixels } = ctx.getImageData(0, 0, width, height);
-      await setWindowCorner(cornerBytes(corner, { width, height, x, y, pixels }));
+      const picture = await drawn(artUrl(decor.art[piece.art] ?? "", true), Math.round(piece.size * ratio));
+      const { width, height } = picture;
+      const [x, y] = [piece.x ?? 50, piece.y ?? 50];
+      const count = piece.motion === "sway" && !calm ? swayFrames(width, height) : 1;
+      const frames: Uint8ClampedArray[] = [];
+      for (let i = 0; i < count; i++) {
+        // A few at a time, so that the page goes on meanwhile.
+        if (i % 4 === 3) await new Promise((go) => setTimeout(go));
+        if (!alive) return;
+        frames.push(count > 1 ? bend(picture, i / count, x, y).data : picture.data);
+      }
+      const ms = Math.round((SWAY_SECONDS * 1000) / count);
+      const at = { x: Math.round((width * x) / 100), y: Math.round((height * y) / 100) };
+      await setWindowCorner(cornerBytes(corner, { width, height, ...at, ms, frames }));
     };
     lay().catch(() => undefined);
     return () => {
       alive = false;
       setWindowCorner(cornerBytes(corner)).catch(() => undefined);
     };
-  }, [decor, piece, ratio]);
+  }, [decor, piece, ratio, calm]);
   return null;
 }
 
@@ -172,11 +175,67 @@ function Falling({ decor, layers, throws }: { decor: Decor; layers: DecorParticl
   return <canvas ref={ref} className="decor-canvas" />;
 }
 
+/** The picture in pixels, `height` of them high. */
+async function drawn(url: string, height: number): Promise<Pixels> {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const width = Math.round((height * img.naturalWidth) / img.naturalHeight);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("no canvas");
+  ctx.drawImage(img, 0, 0, width, height);
+  return { width, height, data: ctx.getImageData(0, 0, width, height).data };
+}
+
+/** A picture that stands in the wind, held at the middle of its foot. Every
+ * moment is worked out once and then shown again. */
+function Swaying({ url, size, className, style }: { url: string; size: number; className: string; style: CSSProperties }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const ratio = usePixelRatio();
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    let alive = true;
+    let timer = 0;
+    drawn(url, Math.round(size * ratio))
+      .then((picture) => {
+        if (!alive) return;
+        canvas.width = picture.width;
+        canvas.height = picture.height;
+        const count = swayFrames(picture.width, picture.height);
+        const kept: ImageData[] = [];
+        const step = () => {
+          const i = Math.floor((performance.now() / 1000 / SWAY_SECONDS) * count) % count;
+          // Nothing to do where it is not seen.
+          if (!document.hidden && canvas.offsetParent) {
+            const { width, height, data } = kept[i] ?? bend(picture, i / count, 50, 100);
+            kept[i] ??= new ImageData(new Uint8ClampedArray(data), width, height);
+            ctx.putImageData(kept[i], 0, 0);
+          }
+          timer = window.setTimeout(step, document.hidden ? 1000 : (SWAY_SECONDS * 1000) / count);
+        };
+        step();
+      })
+      // A picture that cannot be read: the page goes without.
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [url, size, ratio]);
+  return <canvas ref={ref} className={className} style={style} />;
+}
+
 const pick = ([a, b]: [number, number]) => a + Math.random() * (b - a);
 
 /** A picture that crosses the window, then waits before it comes again. */
 function Passer({ decor, passer }: { decor: Decor; passer: DecorPasser }) {
   const [trip, setTrip] = useState<{ top: number; seconds: number } | null>(null);
+  const url = useMemo(() => artUrl(decor.art[passer.art] ?? ""), [decor, passer]);
   useEffect(() => {
     if (trip) return;
     const timer = window.setTimeout(
@@ -192,20 +251,24 @@ function Passer({ decor, passer }: { decor: Decor; passer: DecorPasser }) {
       style={{ top: `${trip.top}%`, animationDuration: `${trip.seconds}s` }}
       onAnimationEnd={(e) => e.target === e.currentTarget && setTrip(null)}
     >
-      <img src={artUrl(decor.art[passer.art] ?? "")} alt="" style={{ height: passer.size }} />
+      <img src={url} alt="" style={{ height: passer.size }} />
     </div>
   );
 }
 
 function Piece({ decor, piece }: { decor: Decor; piece: DecorPiece }) {
   const [hops, setHops] = useState(0);
+  const calm = useCalm();
+  const url = useMemo(() => artUrl(decor.art[piece.art] ?? "", calm), [decor, piece, calm]);
   const strip = piece.repeat || piece.place === "topbar";
+  const disc = piece.motion === "turn" && piece.place === "ground";
   const style: CSSProperties = { opacity: (piece.opacity ?? 100) / 100 };
   if (strip) {
     style.height = piece.size;
-    style.backgroundImage = `url("${artUrl(decor.art[piece.art] ?? "")}")`;
+    style.backgroundImage = `url("${url}")`;
   } else if (piece.place === "ground") {
     style.left = `${piece.x ?? 50}%`;
+    if (disc) style.bottom = -piece.size;
   }
   return (
     <span
@@ -223,13 +286,17 @@ function Piece({ decor, piece }: { decor: Decor; piece: DecorPiece }) {
     >
       {!strip && (
         <span key={hops} className={hops > 0 ? "decor-hop" : undefined}>
-          <img
-            className={`decor-${piece.motion ?? "none"}`}
-            src={artUrl(decor.art[piece.art] ?? "")}
-            alt=""
-            draggable={false}
-            style={{ maxHeight: piece.size }}
-          />
+          {piece.motion === "sway" && !calm ? (
+            <Swaying url={url} size={piece.size} className="decor-sway" style={{ maxHeight: piece.size }} />
+          ) : (
+            <img
+              className={`decor-${piece.motion ?? "none"}`}
+              src={url}
+              alt=""
+              draggable={false}
+              style={disc ? { height: piece.size * 2 } : { maxHeight: piece.size }}
+            />
+          )}
         </span>
       )}
     </span>
@@ -266,7 +333,7 @@ export function ThemeDecor({ paused }: { paused: boolean }) {
     <>
       {decor.pieces
         ?.filter((p) => CORNERS.includes(p.place as CornerId))
-        .map((p) => <WindowCorner key={p.place} decor={decor} piece={p} />)}
+        .map((p) => <WindowCorner key={p.place} decor={decor} piece={p} calm={calm} />)}
       <div className="decor decor-behind" aria-hidden="true">
         <DecorPlace place="ground" />
         {!calm && behind.length > 0 && <Falling decor={decor} layers={behind} />}

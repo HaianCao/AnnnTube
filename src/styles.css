@@ -273,7 +273,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .decor-front { z-index: 7; }
 .decor-canvas { position: absolute; inset: 0; }
 .decor-piece { display: block; }
-.decor-piece img { display: block; }
+.decor-piece :is(img, canvas) { display: block; }
 .decor-piece > span { display: block; height: 100%; }
 .decor-tap { cursor: pointer; pointer-events: auto; }
 .decor-strip { width: 100%; background-repeat: repeat-x; background-size: auto 100%; }
@@ -282,7 +282,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .decor-place-ground { position: absolute; inset: 0; }
 .decor-at-ground { position: absolute; bottom: 0; }
 .decor-at-ground:not(.decor-strip) { transform: translateX(-50%); }
-.decor-at-ground img { transform-origin: 50% 100%; }
+.decor-at-ground :is(img, canvas) { transform-origin: 50% 100%; }
+.decor-at-ground img.decor-turn { max-width: none; transform-origin: 50% 50%; animation: decor-turn 240s steps(2400) infinite; }
 .logo { position: relative; }
 .decor-place-logo { position: absolute; left: 0; top: 0; width: 30px; pointer-events: none; }
 .decor-at-logo { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); }
@@ -308,18 +309,17 @@ button:active:not(:disabled) { transform: scale(0.97); }
 }
 .decor-place-sidebar + .side-note { margin-top: 0; }
 .decor-at-sidebar { position: absolute; inset: 0; }
-.decor-at-sidebar img { width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; transform-origin: 50% 100%; }
+.decor-at-sidebar :is(img, canvas) { width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; transform-origin: 50% 100%; }
 @container (max-height: 80px) { .decor-at-sidebar { display: none; } }
 .decor-passer { position: absolute; left: 0; animation: decor-cross 20s linear; }
-.decor-passer img { display: block; animation: decor-glide 3.4s ease-in-out infinite alternate; }
-.decor-sway { animation: decor-sway 4.5s ease-in-out infinite alternate; }
+.decor-passer :is(img, canvas) { display: block; animation: decor-glide 3.4s ease-in-out infinite alternate; }
 .decor-bob { animation: decor-bob 2.4s ease-in-out infinite alternate; }
 .decor-hop { transform-origin: 50% 100%; animation: decor-hop .7s ease-out; }
 .decor-glow { animation: decor-glow 3.8s ease-in-out infinite alternate; }
 @keyframes decor-glow { 0% { opacity: .72; } 35% { opacity: 1; } 55% { opacity: .82; } 100% { opacity: .95; } }
 @keyframes decor-cross { from { transform: translateX(-110%); } to { transform: translateX(100vw); } }
 @keyframes decor-glide { from { transform: translateY(-10px) rotate(-2.5deg); } to { transform: translateY(12px) rotate(2deg); } }
-@keyframes decor-sway { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }
+@keyframes decor-turn { to { transform: rotate(-360deg); } }
 @keyframes decor-bob { from { transform: translateY(0); } to { transform: translateY(-5px); } }
 @keyframes decor-hop {
   0% { transform: scale(1, 1); }
@@ -328,7 +328,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
   75% { transform: scale(1.06, .93); }
   100% { transform: scale(1, 1); }
 }
-@media (prefers-reduced-motion: reduce) { .decor-sway, .decor-bob, .decor-glow, .decor-hop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .decor-bob, .decor-glow, .decor-hop, .decor-at-ground img.decor-turn { animation: none; } }
 
 /* ---------- Library Toolbar & Cards ---------- */
 .continue-row h3 { margin: 2px 0 12px; font-size: 16.5px; font-weight: 600; }

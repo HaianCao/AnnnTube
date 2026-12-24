@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const MAX_ART: usize = 16;
-const MAX_ART_BYTES: usize = 16 * 1024;
-const MAX_ALL_ART_BYTES: usize = 64 * 1024;
+const MAX_ART_BYTES: usize = 128 * 1024;
+const MAX_ALL_ART_BYTES: usize = 320 * 1024;
 const PLACES: [&str; 8] = [
     "logo",
     "topbar",
@@ -18,7 +18,7 @@ const PLACES: [&str; 8] = [
     "window-bottom-left",
     "window-bottom-right",
 ];
-const MOTIONS: [&str; 4] = ["none", "sway", "bob", "glow"];
+const MOTIONS: [&str; 5] = ["none", "sway", "bob", "glow", "turn"];
 
 /// See `src/decor.ts`, which draws it, for what each field means.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

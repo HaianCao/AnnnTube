@@ -2,7 +2,7 @@
 import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DecorPlace, ThemeDecor } from "../../components/ThemeDecor";
-import { cornerBytes, moveFlake, onThrow, restoreDecor, spreadFlakes, throwFlakes, type DecorParticles } from "../../decor";
+import { artUrl, bend, cornerBytes, moveFlake, onThrow, restoreDecor, spreadFlakes, swayFrames, throwFlakes, type DecorParticles } from "../../decor";
 import { updateExtensionsAndTheme } from "../../extensionUpdates";
 import { DECOR_KEY, setPref } from "../../prefs";
 import { applyCustomThemeVars, applyTheme, clearCustomThemeVars, restoreCustomThemeVars } from "../../theme";
@@ -41,10 +41,40 @@ it("shows what the theme in use adds, until another one is chosen", () => {
 
 it("sends a picture for the window's corner the way the core reads it", () => {
   expect([...cornerBytes(2)]).toEqual([2, 0, 0, 0]);
-  const pixels = new Uint8ClampedArray([1, 2, 3, 4, 5, 6, 7, 8]);
-  const bytes = cornerBytes(0, { width: 2, height: 1, x: 0, y: 1, pixels });
-  expect([...new Uint32Array(bytes.buffer, 0, 5)]).toEqual([0, 2, 1, 0, 1]);
-  expect([...bytes.slice(20)]).toEqual([...pixels]);
+  const frames = [new Uint8ClampedArray([1, 2, 3, 4]), new Uint8ClampedArray([5, 6, 7, 8])];
+  const bytes = cornerBytes(0, { width: 1, height: 1, x: 0, y: 1, ms: 80, frames });
+  expect([...new Uint32Array(bytes.buffer, 0, 6)]).toEqual([0, 1, 1, 0, 1, 80]);
+  expect([...bytes.slice(24)]).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
+it("bends a picture in the wind, but not where it is held", () => {
+  // A line that stands upright on the lower edge.
+  const [width, height] = [100, 200];
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let row = 0; row < height; row++) data.set([200, 60, 90, 255], (row * width + 50) * 4);
+  const at = (d: Uint8ClampedArray, row: number) => {
+    let [sum, all] = [0, 0];
+    for (let c = 0; c < width; c++) {
+      sum += c * d[(row * width + c) * 4 + 3];
+      all += d[(row * width + c) * 4 + 3];
+    }
+    return sum / all;
+  };
+  const moved = Array.from({ length: 16 }, (_, i) => bend({ width, height, data }, i / 16, 50, 100).data);
+  const spread = (row: number) => Math.max(...moved.map((d) => at(d, row))) - Math.min(...moved.map((d) => at(d, row)));
+  expect(spread(198)).toBeLessThan(0.2);
+  expect(spread(20)).toBeGreaterThan(5);
+  // The loop closes, and the colour stays.
+  expect([...bend({ width, height, data }, 1, 50, 100).data]).toEqual([...moved[0]]);
+  const seen = moved[3].findIndex((v, i) => i % 4 === 3 && v > 120) - 3;
+  expect([...moved[3].slice(seen, seen + 3)]).toEqual([200, 60, 90]);
+  expect(swayFrames(300, 200)).toBe(64);
+  expect(swayFrames(1000, 1000)).toBe(6);
+});
+
+it("can hold a picture still that moves by itself", () => {
+  expect(decodeURIComponent(artUrl("<svg></svg>"))).not.toContain("paused");
+  expect(decodeURIComponent(artUrl("<svg></svg>", true))).toMatch(/paused!important}<\/style><\/svg>$/);
 });
 
 it("clears the window's corners when the theme goes", () => {

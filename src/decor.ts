@@ -51,8 +51,10 @@ export interface DecorPiece {
   spread?: number;
   /** Side by side over the whole width (always so for `topbar`). */
   repeat?: boolean;
-  /** `glow`: it grows brighter and fainter, as light does. */
-  motion?: "none" | "sway" | "bob" | "glow";
+  /** `sway`: it bends as a branch in the wind, least at its foot, or at a
+   * corner of the window at the point on it. `glow`: it grows brighter and fainter, as light does. `turn`, on the
+   * ground: a disc of twice its size whose upper half shows, turning slowly. */
+  motion?: "none" | "sway" | "bob" | "glow" | "turn";
   /** It hops and throws some of the falling pictures when clicked. */
   tap?: boolean;
   /** Percent. */
@@ -80,22 +82,95 @@ export interface ThemeDecor {
 }
 
 /** An SVG as the address of an image: as one it can neither run anything nor
- * load anything, whatever it holds. */
-export function artUrl(svg: string): string {
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+ * load anything, whatever it holds. It may move by the animations of its own
+ * styles; `still` stops them where they begin. */
+export function artUrl(svg: string, still = false): string {
+  const end = svg.lastIndexOf("</svg>");
+  const shown =
+    still && end > 0
+      ? `${svg.slice(0, end)}<style>*{animation-play-state:paused!important}</style>${svg.slice(end)}`
+      : svg;
+  return `data:image/svg+xml,${encodeURIComponent(shown)}`;
+}
+
+/** A picture in pixels: red, green, blue, alpha. */
+export interface Pixels {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
+export const SWAY_SECONDS = 4.8;
+const SWAY_FRAMES = 64;
+const SWAY_BYTES = 24 * 1024 * 1024;
+
+/** How many moments of a swaying picture to draw: fewer of a large one, which
+ * would take much memory. */
+export const swayFrames = (width: number, height: number) =>
+  Math.max(1, Math.min(SWAY_FRAMES, Math.floor(SWAY_BYTES / (width * height * 4))));
+
+/** How far the wind moves what is `reach` (0 to 1) away from the held point, at
+ * `t` (0 to 1) of the loop: the further the more, and the later. */
+function gust(reach: number, t: number, late: number): number {
+  const turn = 2 * Math.PI * t;
+  return reach ** 1.5 * (Math.sin(turn - 2.4 * reach - late) + 0.4 * Math.sin(2 * turn - 6 * reach - 2 * late));
+}
+
+/** Moves the lines of a picture along themselves, each by its own part of a
+ * pixel. `across`: the columns up and down, instead of the rows sideways. */
+function shift({ width, height, data }: Pixels, across: boolean, by: (line: number) => number): Pixels {
+  const out = new Uint8ClampedArray(data.length);
+  const [lines, length, next, step] = across ? [width, height, 4, width * 4] : [height, width, width * 4, 4];
+  for (let line = 0; line < lines; line++) {
+    const d = by(line);
+    const whole = Math.floor(d);
+    const part = d - whole;
+    for (let i = 0; i < length; i++) {
+      const a = i - whole;
+      const b = a - 1;
+      const pa = a >= 0 && a < length ? line * next + a * step : -1;
+      const pb = b >= 0 && b < length ? line * next + b * step : -1;
+      const wa = pa < 0 ? 0 : data[pa + 3] * (1 - part);
+      const wb = pb < 0 ? 0 : data[pb + 3] * part;
+      const alpha = wa + wb;
+      if (alpha <= 0) continue;
+      const to = line * next + i * step;
+      for (let c = 0; c < 3; c++) {
+        out[to + c] = ((pa < 0 ? 0 : data[pa + c] * wa) + (pb < 0 ? 0 : data[pb + c] * wb)) / alpha;
+      }
+      out[to + 3] = alpha;
+    }
+  }
+  return { width, height, data: out };
+}
+
+/** The picture bent by the wind at `t` (0 to 1) of the loop, held at a point
+ * given in percent of it. */
+export function bend(picture: Pixels, t: number, x: number, y: number): Pixels {
+  const { width, height } = picture;
+  const far = Math.max(width, height) * 0.028;
+  const reach = (at: number, size: number, held: number) => Math.abs(at / size - held / 100);
+  const leaning = shift(picture, false, (row) => far * gust(reach(row, height, y), t, 0));
+  return shift(leaning, true, (column) => far * gust(reach(column, width, x), t, 0.9));
 }
 
 /** The bytes `set_window_corner` takes: a picture in pixels of the screen, with
- * the point of it that lies on the corner, or none to clear it. */
+ * the point of it that lies on the corner, or none to clear it. One that moves
+ * is all its moments, one after another, and how long each shows. */
 export function cornerBytes(
   corner: number,
-  picture?: { width: number; height: number; x: number; y: number; pixels: Uint8ClampedArray },
+  picture?: { width: number; height: number; x: number; y: number; ms: number; frames: Uint8ClampedArray[] },
 ): Uint8Array {
-  const head = picture ? [picture.width, picture.height, picture.x, picture.y] : [];
-  const bytes = new Uint8Array(4 + head.length * 4 + (picture?.pixels.length ?? 0));
+  const head = picture ? [picture.width, picture.height, picture.x, picture.y, picture.ms] : [];
+  const start = 4 + head.length * 4;
+  const bytes = new Uint8Array(start + (picture?.frames.reduce((n, f) => n + f.length, 0) ?? 0));
   const view = new DataView(bytes.buffer);
   [corner, ...head].forEach((n, i) => view.setUint32(i * 4, n, true));
-  if (picture) bytes.set(picture.pixels, 20);
+  let at = start;
+  for (const frame of picture?.frames ?? []) {
+    bytes.set(frame, at);
+    at += frame.length;
+  }
   return bytes;
 }
 
