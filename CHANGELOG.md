@@ -46,6 +46,9 @@ What users notice in each version. Versions follow
 - A playlist with videos that are no longer available loads to its end.
 - Updating a language or theme no longer switches to it.
 - A source that reaches more sites than before waits for you to update it.
+- Downloads from sources that offer a video in many sizes and languages start at once; they could take minutes (TED).
+- Many waiting downloads scroll in the corner instead of running off the window.
+- Buttons in the middle of an edge, like the arrow in the menu, stay in place while pressed.
 
 ## 0.3.0 (beta) - 2026-12-23
 

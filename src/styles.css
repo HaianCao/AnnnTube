@@ -130,9 +130,10 @@ body {
 button {
   font-family: inherit;
   cursor: pointer;
-  transition: background-color .15s ease, color .15s ease, border-color .15s ease, transform .1s ease;
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease, transform .1s ease, scale .1s ease;
 }
-button:active:not(:disabled) { transform: scale(0.97); }
+/* `scale`, not `transform`: buttons placed with a transform would lose their place. */
+button:active:not(:disabled) { scale: 0.97; }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -2106,8 +2107,11 @@ select option {
 .progress-dock {
   position: fixed; right: 18px; bottom: 18px; z-index: 230;
   display: flex; flex-direction: column; gap: 10px; width: 300px; max-width: calc(100vw - 36px);
+  /* Many waiting downloads scroll here, under the title bar, the running one on top. */
+  max-height: calc(100vh - 100px); overflow-y: auto; overscroll-behavior: contain;
 }
 .progress-note {
+  flex-shrink: 0;
   background: var(--panel); color: var(--text);
   border: 1px solid var(--border); border-radius: 12px;
   padding: 11px 13px; box-shadow: var(--card-shadow);
@@ -2303,7 +2307,7 @@ select option {
 .dock-btn:hover { background: var(--panel-2); }
 /* The end of the page stays reachable, and notes show above the player. */
 .main.has-dock { padding-bottom: calc(var(--dock-height) + 36px); }
-.body:has(.docked) ~ .progress-dock { bottom: calc(var(--dock-height) + 28px); }
+.body:has(.docked) ~ .progress-dock { bottom: calc(var(--dock-height) + 28px); max-height: calc(100vh - var(--dock-height) - 110px); }
 @media (prefers-reduced-motion: reduce) { .player-wrap.docked { animation: none; } }
 
 /* ---------- What the user follows ---------- */
