@@ -638,7 +638,7 @@ pub fn download_resolved(
                     if pct - last >= 0.5 {
                         last = pct;
                         let secs = started.elapsed().as_secs_f64();
-                        let speed = (secs >= 1.0).then(|| (written as f64 / secs) as u64);
+                        let speed = (secs >= 1.0).then_some((written as f64 / secs) as u64);
                         let snap = dlsize::Snapshot {
                             percent: pct,
                             written,
