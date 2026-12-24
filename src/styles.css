@@ -305,6 +305,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
     left: calc(anchor(center) - anchor-size(height) * var(--spread) / 2);
     top: calc(anchor(top) + anchor-size(height) * (var(--y) - var(--spread) / 2));
   }
+  /* A folded menu leaves its pictures' place behind, but not the pictures. */
+  body:has(.sidebar.collapsed) .decor-spread { display: none; }
 }
 .decor-place-sidebar + .side-note { margin-top: 0; }
 .decor-at-sidebar { position: absolute; inset: 0; }
