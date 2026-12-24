@@ -704,7 +704,14 @@ fn stream_in_chunks(
     };
     // A chunk reaching past the end is refused too (YouTube, Bilibili), and
     // the size is not known yet: a small first piece tells it.
-    let Some(mut first) = range(start, start + CHUNK_BYTES - 1)
+    let whole = send(Some(&format!("bytes={start}-{}", start + CHUNK_BYTES - 1)));
+    if whole.as_ref().is_some_and(|r| r.status().as_u16() == 200) {
+        // This server has no ranges (radio stations): smaller ones would only
+        // keep the listener waiting.
+        return false;
+    }
+    let Some(mut first) = whole
+        .filter(|r| r.status().as_u16() == 206)
         .or_else(|| range(start, start + FIRST_PROBE_BYTES - 1))
         .or_else(|| range(start, start))
     else {
@@ -1389,6 +1396,36 @@ mod tests {
         }
         assert_eq!(open_range_start(Some("bytes=0-99")), None);
         assert_eq!(open_range_start(None), Some(0));
+    }
+
+    #[test]
+    fn a_server_without_ranges_is_asked_only_once_more() {
+        start_server();
+        let port = PORT.load(Ordering::SeqCst);
+        let tok = auth_token();
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_port = upstream.local_addr().unwrap().port();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for s in upstream.incoming() {
+                let mut s = s.unwrap();
+                let _ = s.read(&mut [0u8; 4096]);
+                count.fetch_add(1, Ordering::SeqCst);
+                // Like Icecast: the sound from now on, whatever is asked for.
+                let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\nsound");
+            }
+        });
+        let raw = format!(
+            "GET /remote?t={tok}&u=http%3A%2F%2F127.0.0.1%3A{up_port}%2Flive HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-\r\n\r\n"
+        );
+        let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
+        assert!(resp.ends_with("sound"), "{resp}");
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
     }
 
     #[test]
