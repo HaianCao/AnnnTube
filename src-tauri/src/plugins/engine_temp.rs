@@ -77,10 +77,13 @@ impl Drop for EngineTemp {
 }
 
 /// A command for the yt-dlp at `bin`, and the folder it unpacks itself to.
+/// It writes UTF-8: in the console's code page, names and error messages would
+/// lose the letters that page lacks, and a file named so could not be found.
 pub(super) fn engine_cmd(bin: &Path) -> (Command, EngineTemp) {
     let mut cmd = silent_cmd(bin);
     let temp = EngineTemp::new(ROOT.get().map(PathBuf::as_path));
     temp.apply(&mut cmd);
+    cmd.args(["--encoding", "utf-8"]);
     (cmd, temp)
 }
 

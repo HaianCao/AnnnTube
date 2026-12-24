@@ -5,6 +5,8 @@
 //! those the proxy (server.rs) leaves the key out of the playlist and names
 //! it in each segment's address, then hands the segment out decrypted. This
 //! is plain HLS encryption, whose key any player is given; DRM is not touched.
+//!
+//! Also picks what to download from a master playlist (`best_streams`).
 
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
@@ -95,6 +97,50 @@ pub fn segment_keys(body: &str) -> Option<Vec<Option<(String, u128)>>> {
     Some(out)
 }
 
+/// The address of the best picture in a master playlist, and of the sound that
+/// goes with it when that is a stream of its own. None for a playlist that
+/// lists segments itself.
+pub fn best_streams(master: &str) -> Option<(String, Option<String>)> {
+    let lines: Vec<&str> = master.lines().map(str::trim).collect();
+    let mut best: Option<((u64, u64), &str, &str)> = None;
+    for (n, tag) in lines.iter().enumerate() {
+        if !tag.starts_with("#EXT-X-STREAM-INF:") {
+            continue;
+        }
+        let Some(uri) = lines[n + 1..]
+            .iter()
+            .find(|l| !l.is_empty() && !l.starts_with('#'))
+        else {
+            continue;
+        };
+        let pixels = attribute(tag, "RESOLUTION")
+            .and_then(|r| r.split_once(['x', 'X']))
+            .and_then(|(w, h)| Some(w.parse::<u64>().ok()?.saturating_mul(h.parse().ok()?)))
+            .unwrap_or(0);
+        let rate = attribute(tag, "BANDWIDTH")
+            .and_then(|b| b.parse().ok())
+            .unwrap_or(0);
+        if best.is_none_or(|(size, ..)| (pixels, rate) > size) {
+            best = Some(((pixels, rate), tag, uri));
+        }
+    }
+    let (_, tag, uri) = best?;
+    let sound = attribute(tag, "AUDIO").and_then(|group| {
+        let mut sounds = lines.iter().filter(|l| {
+            l.starts_with("#EXT-X-MEDIA:")
+                && attribute(l, "TYPE") == Some("AUDIO")
+                && attribute(l, "GROUP-ID") == Some(group)
+        });
+        let first = sounds.clone().next();
+        let chosen = sounds
+            .find(|l| attribute(l, "DEFAULT") == Some("YES"))
+            .or(first)?;
+        // Without an address, the sound is in the picture's own stream.
+        attribute(chosen, "URI").map(String::from)
+    });
+    Some((uri.to_string(), sound))
+}
+
 /// Decrypts a whole segment; None when the key does not fit it.
 pub fn decrypt(key: &[u8], iv: u128, data: &[u8]) -> Option<Vec<u8>> {
     cbc::Decryptor::<aes::Aes128>::new_from_slices(key, &iv.to_be_bytes())
@@ -123,6 +169,27 @@ mod tests {
         assert!(segment_keys(clear).is_none());
         let drm = mp4.replace("METHOD=NONE", "METHOD=SAMPLE-AES,URI=\"skd://x\"");
         assert!(segment_keys(&drm).is_none());
+    }
+
+    #[test]
+    fn the_best_picture_and_its_sound_are_picked() {
+        let master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"low\",DEFAULT=NO,URI=\"low.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=900,RESOLUTION=1920x1080,CODECS=\"avc1,mp4a\",AUDIO=\"a\"\nhd.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=990,RESOLUTION=640x360,AUDIO=\"a\"\nsd.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=950,RESOLUTION=1920x1080,AUDIO=\"a\"\n\nhd2.m3u8\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=9999,RESOLUTION=3840x2160,URI=\"i.m3u8\"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"a\",DEFAULT=YES,URI=\"s.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"b\",DEFAULT=YES,URI=\"other.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"mid\",DEFAULT=YES,URI=\"mid.m3u8\"\n";
+        let picked = |m: &str| best_streams(m);
+        assert_eq!(
+            picked(master),
+            Some(("hd2.m3u8".into(), Some("mid.m3u8".into())))
+        );
+        // No default: the first of the group.
+        let plain = master.replace("NAME=\"mid\",DEFAULT=YES", "NAME=\"mid\"");
+        assert_eq!(picked(&plain).unwrap().1.as_deref(), Some("low.m3u8"));
+        // The default sound comes with the picture.
+        let muxed = master.replace(",URI=\"mid.m3u8\"", "");
+        assert_eq!(picked(&muxed), Some(("hd2.m3u8".into(), None)));
+        // Sizes unknown: the richest one. No sound of its own.
+        let bare = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5\na.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=7\nb.m3u8\n";
+        assert_eq!(picked(bare), Some(("b.m3u8".into(), None)));
+        assert_eq!(picked("#EXTM3U\n#EXTINF:6,\n0.ts\n"), None);
+        assert_eq!(picked("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5\n"), None);
     }
 
     #[test]

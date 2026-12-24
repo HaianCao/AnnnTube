@@ -315,10 +315,6 @@ fn run_ytdlp(
         "--no-warnings",
         // Keep the download time as the file date, so it shows up as recently added.
         "--no-mtime",
-        // Without this the printed path uses the console code page and loses
-        // Vietnamese letters, so the file could not be found.
-        "--encoding",
-        "utf-8",
         "-o",
         output_tpl,
         "--print",
@@ -585,6 +581,12 @@ pub fn download_resolved(
             info.stream_session.clone(),
         )
     };
+    let mut video = proxy(&info.stream_url);
+    let mut audio = info.audio_url.as_deref().map(proxy);
+    if let Some((picture, sound)) = crate::server::best_hls_streams(&video) {
+        video = picture;
+        audio = audio.or(sound);
+    }
     let file_stem = plain_file_name(name).unwrap_or_else(|| "video".into());
     let run = |ext: &str| -> Result<PathBuf, String> {
         let out = job.work_dir.join(format!("{file_stem}.{ext}"));
@@ -598,9 +600,9 @@ pub fn download_resolved(
             "-y",
         ]);
         cmd.args(["-progress", "pipe:1"]);
-        cmd.arg("-i").arg(proxy(&info.stream_url));
-        if let Some(a) = &info.audio_url {
-            cmd.arg("-i").arg(proxy(a));
+        cmd.arg("-i").arg(&video);
+        if let Some(a) = &audio {
+            cmd.arg("-i").arg(a);
             cmd.args(["-map", "0:v:0", "-map", "1:a:0"]);
         }
         cmd.args(["-c", "copy"]);

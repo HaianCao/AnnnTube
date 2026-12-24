@@ -75,6 +75,28 @@ pub fn remote_proxy_url(
     out
 }
 
+/// The picture and the sound to download from an HLS address of this proxy,
+/// also addresses of this proxy. ffmpeg given a master playlist opens every
+/// size, sound and subtitle in it before it starts, which takes minutes with
+/// sources that list dozens. None when there is nothing to choose.
+pub fn best_hls_streams(proxied: &str) -> Option<(String, Option<String>)> {
+    if !url_path_is_playlist(proxied) {
+        return None;
+    }
+    let resp = proxy_client()
+        .get(proxied)
+        .timeout(SMALL_REQUEST_TIMEOUT)
+        .send()
+        .ok()
+        .filter(|r| r.status().is_success())?;
+    let mut body = String::new();
+    // Larger than what it was rewritten from: each address names the proxy.
+    resp.take(4 * MAX_PLAYLIST_BYTES)
+        .read_to_string(&mut body)
+        .ok()?;
+    crate::hls::best_streams(&body)
+}
+
 /// `/media.<ext>` when the target's path ends in a media extension, so tools
 /// that judge a link by its extension (ffmpeg's HLS reader refuses segments
 /// without a known one) see the same one through the proxy. The server
