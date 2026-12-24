@@ -17,7 +17,7 @@ flowchart LR
   Core -->|events| UI
   UI -->|"video, pictures, subtitles"| Server
   Core --> DB
-  Core -->|"ffmpeg, ffprobe"| Files[("Library folder")]
+  Core -->|"ffmpeg"| Files[("Library folder")]
   Core -->|"yt-dlp or QuickJS"| Sites(("Sites"))
   Server --> Files
   Server --> Sites
@@ -90,6 +90,7 @@ small window and the full page are the same element in another place.
 |---|---|
 | `lib.rs` | Starting up, and the list of commands |
 | `db.rs` | Progress, history, settings, and moving old databases forward |
+| `later.rs` | Watch Later |
 | `scanner.rs` | Reading the library folder, thumbnails, adding and deleting files |
 | `server.rs`, `hls.rs` | The local server; encrypted streams the web view cannot open |
 | `compress/` | Choosing an AV1 encoder, progress, pausing and going on |
@@ -107,7 +108,8 @@ small window and the full page are the same element in another place.
 | `signin`, `account` | The sign-in window, and using that session without showing it to a script |
 | `play`, `download`, `dlsize`, `headers` | From a link to a stream or a file |
 | `feed`, `topics`, `rank`, `bandit`, `source_taste`, `titles`, `hidden` | Recommendations |
-| `collections`, `details` | Channels, playlists and series; a video's details |
+| `collections`, `follows`, `details` | Channels, playlists and series, the ones followed and their new videos; a video's details |
+| `decor`, `subtitle_style` | What a theme adds besides colours: pictures and movement, looks for subtitles |
 
 ### The rest
 

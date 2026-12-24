@@ -14,7 +14,7 @@ spend the time.
 
 You need Node.js 22.13 or newer, stable Rust, the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) of your system,
-and FFmpeg with FFprobe in `PATH`.
+and FFmpeg in `PATH`.
 
 ```bash
 npm install

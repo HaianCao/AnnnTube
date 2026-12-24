@@ -47,11 +47,12 @@ Five looks built in, day and night, and more to add. The interface speaks Englis
 ### And also
 
 - Shorts with one key to the next
-- Subtitles your way
+- Subtitles in several styles, or your own way
 - Sound only when you do not need the picture
 - Recommendations worked out on your computer
 - Playlists, channels and series that go on to the next one
-- Videos kept for later, one at a time, through a queue
+- Watch Later: set videos aside and watch them one after another
+- Follow channels, playlists and series with no account, their new videos on one page
 
 ## Sources are up to you
 
@@ -62,9 +63,9 @@ Your site is missing? [Write an extension](https://github.com/HaianCao/annntube-
 ## Your things stay yours
 
 - No AnnnTube account, and no server of ours in between.
-- History, progress and library are kept on your computer.
-- Sources see what any visitor shows them: your searches, the topics Home looks up for you and the videos you open. The app
-  also asks GitHub for updates, extensions and yt-dlp.
+- History, progress, what you follow and your library are kept on your computer.
+- Sources see what any visitor shows them: your searches, the topics Home looks up for you, the channels
+  you follow in the app and the videos you open. The app also asks GitHub for updates, extensions and yt-dlp.
 - The code is all here, under the [GPL-3.0](LICENSE).
 
 ## Install
@@ -96,7 +97,7 @@ Microsoft or Apple yet, so the system may warn you the first time. Signing in to
 | `Esc` | Close the menu, leave the small or full window |
 | Double click left / right / middle | Back 10 s / forward 10 s / full screen |
 
-In Shorts: `↓` / `J` next, `↑` / `K` previous, `Space` pause, `Esc` close.
+In Shorts: `↓` / `J` next, `↑` / `K` previous, `←` / `→` back, forward 5 s, `Space` pause, `Esc` close.
 
 </details>
 

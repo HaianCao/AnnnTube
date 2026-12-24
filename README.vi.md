@@ -47,11 +47,12 @@ Năm bộ màu có sẵn, cả sáng lẫn tối, và thêm được nữa. Giao
 ### Và còn nữa
 
 - Video ngắn chuyển bài bằng một phím
-- Phụ đề chỉnh theo ý
+- Phụ đề nhiều kiểu, chỉnh theo ý
 - Chỉ nghe tiếng khi không cần hình
 - Gợi ý tính ngay trên máy bạn
 - Danh sách phát, kênh và phim bộ tự sang tập sau
-- Giữ video để xem sau, từng video một, theo hàng đợi
+- Xem sau: cất video lại rồi xem lần lượt
+- Theo dõi kênh, danh sách phát và phim bộ không cần tài khoản, video mới gom về một trang
 
 ## Nguồn nào là do bạn
 
@@ -62,8 +63,8 @@ Chưa có trang bạn cần? [Tự viết một extension](https://github.com/Ha
 ## Chuyện của bạn là của bạn
 
 - Không cần tài khoản AnnnTube, không có máy chủ nào của chúng tôi ở giữa.
-- Lịch sử, chỗ đang xem và thư viện nằm trên máy bạn.
-- Các nguồn thấy những gì một người xem bình thường cho họ thấy: từ khóa bạn tìm, chủ đề mà Trang chủ tìm giúp bạn và video bạn mở. App cũng lên GitHub lấy bản cập nhật, extension và yt-dlp.
+- Lịch sử, chỗ đang xem, những gì bạn theo dõi và thư viện nằm trên máy bạn.
+- Các nguồn thấy những gì một người xem bình thường cho họ thấy: từ khóa bạn tìm, chủ đề mà Trang chủ tìm giúp bạn, kênh bạn theo dõi trong app và video bạn mở. App cũng lên GitHub lấy bản cập nhật, extension và yt-dlp.
 - Toàn bộ mã nguồn ở ngay đây, theo giấy phép [GPL-3.0](LICENSE).
 
 ## Cài đặt
@@ -95,7 +96,7 @@ nên máy có thể cảnh báo ở lần mở đầu tiên. Đăng nhập vào 
 | `Esc` | Đóng bảng, thoát cửa sổ nhỏ hoặc chế độ đầy cửa sổ |
 | Nhấp đúp trái / phải / giữa | Lùi 10 giây / tiến 10 giây / toàn màn hình |
 
-Trong Video ngắn: `↓` / `J` video sau, `↑` / `K` video trước, `Space` tạm dừng, `Esc` đóng.
+Trong Video ngắn: `↓` / `J` video sau, `↑` / `K` video trước, `←` / `→` lùi, tiến 5 giây, `Space` tạm dừng, `Esc` đóng.
 
 </details>
 
@@ -108,7 +109,7 @@ Lõi viết bằng Rust trong Tauri 2, SQLite để ghi nhớ, React 19 và Type
 ## Chạy thử
 
 Cần **Node.js 22.13+**, **Rust** bản stable, [các gói Tauri yêu cầu](https://v2.tauri.app/start/prerequisites/) cho hệ điều hành
-của bạn, và **FFmpeg** kèm FFprobe trong `PATH`.
+của bạn, và **FFmpeg** trong `PATH`.
 
 ```bash
 git clone https://github.com/HaianCao/AnnnTube.git
