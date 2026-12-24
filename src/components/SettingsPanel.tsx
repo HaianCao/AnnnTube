@@ -1,4 +1,3 @@
-import { confirm as askConfirm, message } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   clearHistory,
@@ -18,6 +17,7 @@ import { COMPRESS_PRESET_KEY, DECOR_KEY, setPref, storedVolume, VOLUME_KEY } fro
 import { applyExtensionTheme, applyTheme, baseTheme, safeThemeVars, THEMES, useThemeInUse } from "../theme";
 import { useI18n } from "../i18n";
 import { useCapabilities } from "../capabilities";
+import { askConfirm } from "../dialogs";
 import type { CompressPreset, EngineStatus, PluginInfo, StorageStats, VideoItem } from "../types";
 import { BrowserCookies } from "./BrowserCookies";
 import { HiddenRecsCard } from "./HiddenRecsCard";
@@ -140,7 +140,7 @@ export default function SettingsPanel({
       })
       .catch((e) => {
         setRegistryUrl(savedRegistryUrl);
-        void message(String(e), { kind: "error" });
+        onError(String(e));
       });
   }
 
@@ -660,13 +660,13 @@ export default function SettingsPanel({
           <button
             className="ghost-btn"
             onClick={async () => {
-              if (!(await askConfirm(t("app.confirmClearHistory"), { kind: "warning" }))) return;
+              if (!(await askConfirm(t("app.confirmClearHistory")))) return;
               try {
                 await clearHistory();
                 setHistCleared(true);
                 setTimeout(() => setHistCleared(false), 2000);
               } catch (e) {
-                void message(String(e), { kind: "error" });
+                onError(String(e));
               }
             }}
           >

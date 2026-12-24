@@ -122,6 +122,7 @@ const VI = {
   "progress.eta": "còn {eta}",
   "progress.videoDone": "Đã tải xong video",
   "progress.videoCancelled": "Đã huỷ tải video",
+  "dialog.ok": "Đồng ý",
   "progress.cancel": "Huỷ",
   "progress.done": "Hoàn thành",
   "progress.failed": "Thất bại",
@@ -786,6 +787,7 @@ const EN: Record<I18nKey, string> = {
   "progress.eta": "{eta} left",
   "progress.videoDone": "Video downloaded",
   "progress.videoCancelled": "Video download cancelled",
+  "dialog.ok": "OK",
   "progress.cancel": "Cancel",
   "progress.done": "Done",
   "progress.failed": "Failed",
@@ -1452,6 +1454,9 @@ export function pickText(text: string | Record<string, string> | undefined, lang
   if (typeof text === "string") return text;
   return text[lang] ?? text.en ?? Object.values(text)[0] ?? "";
 }
+
+/** A text in the language in use, outside of a component. */
+export const translateNow: Translate = (key, vars) => activeTranslate(key, vars);
 
 /** Whether a failure is the core's message `code` (one without
  * parameters), whether it is still coded or already shown as text. */

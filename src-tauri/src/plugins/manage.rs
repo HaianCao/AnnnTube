@@ -88,12 +88,12 @@ pub async fn set_registry_url(
         let vietnamese = current_locale().lang == "vi";
         let (title, body, ok, cancel) = if vietnamese {
             (
-                "Đổi nguồn extension",
+                "Đổi nơi lấy tiện ích",
                 format!(
-                    "Extension sẽ được tải và cài từ:\n\n{url}\n\nChỉ đồng ý nếu chính bạn vừa nhập địa chỉ này và tin nguồn đó: extension từ đây được chạy trong app."
+                    "Tiện ích sẽ được tải và cài từ:\n\n{url}\n\nChỉ đồng ý nếu chính bạn vừa nhập địa chỉ này và tin nguồn đó: tiện ích từ đây được chạy trong app."
                 ),
                 "Dùng nguồn này",
-                "Hủy",
+                "Huỷ",
             )
         } else {
             (

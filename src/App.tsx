@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 // Use the plugin's `confirm` and await it: inside Tauri `window.confirm` is replaced
 // by one that returns a Promise, which is always truthy, so `if (!confirm(...))`
 // never stopped anything.
-import { confirm as askConfirm, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import Player from "./components/Player";
 import QueuePanel from "./components/QueuePanel";
@@ -18,6 +18,7 @@ import { ImportModal } from "./components/ImportModal";
 import { RemoteCard } from "./components/RemoteCard";
 import { detailsForStorage, pickDetails, setCardThumbnailRules, sourceLine, storedDetails } from "./mediaFormat";
 import { ThemeDecor } from "./components/ThemeDecor";
+import { askConfirm } from "./dialogs";
 import { extensionThemes, recoverTheme, restoreTheme, syncExtensionTheme } from "./theme";
 import { ONBOARDED_KEY, restorePrefs } from "./prefs";
 import { NO_SUBTITLE } from "./subtitles";
@@ -1148,7 +1149,7 @@ export default function App() {
   };
 
   const handleDeleteVideo = async (item: VideoItem) => {
-    if (!(await askConfirm(t("app.confirmDelete", { name: item.name }), { kind: "warning" }))) return;
+    if (!(await askConfirm(t("app.confirmDelete", { name: item.name })))) return;
     try {
       // Asked now: another may have started while the question was open.
       if (nowRef.current.playing?.path === item.path) {
@@ -1188,7 +1189,7 @@ export default function App() {
   };
 
   const doReset = async () => {
-    if (!(await askConfirm(t("app.confirmReset"), { kind: "warning" }))) return;
+    if (!(await askConfirm(t("app.confirmReset")))) return;
     try {
       // First, or it would save its place into the emptied database.
       cancelResolve();
@@ -1571,7 +1572,7 @@ export default function App() {
                   <button
                     className="ghost-btn danger-btn-top"
                     onClick={async () => {
-                      if (!(await askConfirm(t("app.confirmClearHistory"), { kind: "warning" }))) return;
+                      if (!(await askConfirm(t("app.confirmClearHistory")))) return;
                       try {
                         await clearHistory();
                         setHistory([]);

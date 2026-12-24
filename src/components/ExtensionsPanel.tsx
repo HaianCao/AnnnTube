@@ -1,7 +1,7 @@
-import { confirm as askConfirm } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { pickText, useI18n, type I18nKey } from "../i18n";
 import { useCapabilities } from "../capabilities";
+import { askConfirm } from "../dialogs";
 import {
   fetchMarketplaceExtensions,
   getEngineStatus,
@@ -164,7 +164,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   async function handleUninstallExt(id: string) {
     const gone = plugins.find((p) => p.id === id);
     const name = gone?.name ?? id;
-    if (!(await askConfirm(t("ext.confirmUninstall", { name }), { kind: "warning" }))) return;
+    if (!(await askConfirm(t("ext.confirmUninstall", { name })))) return;
     setBusyId(id);
     setStatusMsg("");
     try {
