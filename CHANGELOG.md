@@ -12,6 +12,7 @@ What users notice in each version. Versions follow
 - Themes can do more than colours: things that fall, pictures in the menu and on the logo, pictures that fly by and, on Windows, pictures that reach out over the corners of the window. They stop while a video fills the window, follow the system's setting for less movement, and can be turned off in Settings.
 - A source that opens videos by link only says so on its page in Extensions.
 - The themes of extensions stand beside the app's own in Settings, which shows the one in use. Removing an extension takes its theme away.
+- Subtitles have styles, chosen in Settings or in the player: three of the app, and those extensions bring. A theme can come with subtitles to match, and each can be used without the other.
 - Pasting a link anywhere in the app opens it.
 - Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.
 

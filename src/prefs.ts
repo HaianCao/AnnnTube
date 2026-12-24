@@ -16,6 +16,8 @@ export const THEME_KEY = "annntube_theme";
 export const EXTENSION_THEME_KEY = "annntube_theme_extension";
 /** "off" when the user wants only the colours of themes. */
 export const DECOR_KEY = "annntube_theme_decor";
+/** How subtitles look; see `SubtitleChoice`. */
+export const SUBTITLE_STYLE_KEY = "annntube_subtitle_style";
 
 /** A saved volume (0–1) read back, or 0.8 when none was saved or it is not
  * one (`Number(null)` is 0: a missing value must not mean silence). */
@@ -63,7 +65,7 @@ export function setPref(key: string, value: string): void {
 
 /** Puts back the preferences of a WebView whose storage was cleared. */
 export function restorePrefs(): void {
-  for (const key of [ENHANCE_KEY, VOLUME_KEY, MUTED_KEY, COMPRESS_PRESET_KEY, DECOR_KEY]) {
+  for (const key of [ENHANCE_KEY, VOLUME_KEY, MUTED_KEY, COMPRESS_PRESET_KEY, DECOR_KEY, SUBTITLE_STYLE_KEY]) {
     void getSetting(key)
       .then((v) => {
         if (v && !localStorage.getItem(key)) localStorage.setItem(key, v);

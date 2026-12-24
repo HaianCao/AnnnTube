@@ -22,6 +22,7 @@ import { askConfirm } from "./dialogs";
 import { extensionThemes, recoverTheme, restoreTheme, syncExtensionTheme } from "./theme";
 import { ONBOARDED_KEY, restorePrefs } from "./prefs";
 import { NO_SUBTITLE } from "./subtitles";
+import { syncSubtitleStyles } from "./subtitleStyle";
 import { isErrorCode, LANG_KEY, useI18n } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
@@ -283,6 +284,7 @@ export default function App() {
       .then((list) => {
         setPlugins(list);
         syncExtensionTheme(list);
+        syncSubtitleStyles(list);
         syncLocales(list);
       })
       .catch(() => undefined);

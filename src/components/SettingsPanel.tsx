@@ -13,6 +13,8 @@ import {
 } from "../api";
 import { saveEnhance, storedEnhance, type EnhanceMode } from "../enhance";
 import { artUrl, decorIsOn, useThemeDecor } from "../decor";
+import { chooseSubtitleStyle, useSubtitleStyles } from "../subtitleStyle";
+import { SubtitlePreview } from "./SubtitlePreview";
 import { COMPRESS_PRESET_KEY, DECOR_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
 import { applyExtensionTheme, applyTheme, baseTheme, safeThemeVars, THEMES, useThemeInUse } from "../theme";
 import { useI18n } from "../i18n";
@@ -116,6 +118,7 @@ export default function SettingsPanel({
   const caps = useCapabilities();
   const themeDecor = useThemeDecor();
   const themeInUse = useThemeInUse();
+  const subStyles = useSubtitleStyles();
   const [decorOn, setDecorOn] = useState(decorIsOn);
   const [dbDir, setDbDir] = useState("");
   const [defaultRoot, setDefaultRoot] = useState("");
@@ -290,6 +293,34 @@ export default function SettingsPanel({
             />
           </div>
         )}
+        <div style={{ marginTop: 14 }}>
+          <div className="setting-label">{t("subs.title")}</div>
+          <div className="setting-desc">{t("subs.desc")}</div>
+        </div>
+        <div className="theme-grid" role="group" aria-label={t("subs.title")}>
+          {subStyles.options.map((o) => {
+            const active = o.id === subStyles.chosen.id;
+            return (
+              <button
+                key={o.id}
+                className={`theme-swatch${active ? " active" : ""}`}
+                aria-pressed={active}
+                onClick={() => chooseSubtitleStyle(o.id)}
+              >
+                <SubtitlePreview style={o.style} />
+                <div className="theme-meta">
+                  <span className="theme-name">{"key" in o.label ? t(o.label.key) : o.label.name}</span>
+                  {"name" in o.label && <span className="theme-kind">{t("theme.fromExtension")}</span>}
+                </div>
+                {active && (
+                  <span className="theme-check">
+                    <CheckIcon size={13} />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {/* 2. Storage */}

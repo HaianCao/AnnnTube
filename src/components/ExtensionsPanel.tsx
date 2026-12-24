@@ -14,9 +14,11 @@ import {
 } from "../api";
 import { setPref } from "../prefs";
 import { applyExtensionTheme, useThemeInUse } from "../theme";
+import { chooseSubtitleStyle, useSubtitleStyles } from "../subtitleStyle";
 import { AccountCard } from "./AccountCard";
 import { ExtAvatar } from "./ExtAvatar";
 import { MarkdownView } from "./MarkdownView";
+import { SubtitlePreview } from "./SubtitlePreview";
 import { ExtensionLogs } from "./ExtensionLogs";
 import { ExtensionSettings } from "./ExtensionSettings";
 import { sharedDomains } from "../extensionDomains";
@@ -43,6 +45,10 @@ const BUILTIN_IDS = new Set(["local"]);
 /** A registry's tag for a source that suits someone who has none yet. */
 const STARTER_TAG = "starter";
 
+/** A theme of subtitles only, or one of the app that has them too. */
+const subtitlesLabel = (e: Pick<PluginInfo, "theme_vars">): I18nKey =>
+  e.theme_vars ? "ext.withSubtitles" : "ext.themeSubtitles";
+
 type SelectedItem =
   | { origin: "installed"; plugin: PluginInfo; market?: MarketplaceItem }
   | { origin: "marketplace"; market: MarketplaceItem };
@@ -51,11 +57,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const { lang, setLang, registerLocale, removeLocale, t } = useI18n();
   const caps = useCapabilities();
   const themeInUse = useThemeInUse();
+  const subStyles = useSubtitleStyles();
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [market, setMarket] = useState<MarketplaceItem[]>([]);
   const [marketError, setMarketError] = useState("");
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | ExtensionKind>("all");
+  /** Of the themes: those for the app, or those for subtitles. */
+  const [themePart, setThemePart] = useState<"all" | "app" | "subtitles">("all");
   const [loadingMarket, setLoadingMarket] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
@@ -145,7 +154,12 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
         const info = (await listPlugins()).find((p) => p.id === item.id);
         if (info?.needs_engine) await ensureEngineForSource();
       }
-      if (!old && item.kind === "theme" && item.theme_vars) applyExtensionTheme(item);
+      if (!old && item.kind === "theme") {
+        // Subtitles that come with a theme show by themselves, unless another
+        // style was chosen for them.
+        if (item.theme_vars) applyExtensionTheme(item);
+        else if (item.subtitle_style) chooseSubtitleStyle(`ext:${item.id}`);
+      }
       if ((item.kind ?? "source") === "language" && item.locale_code && item.locale_name && item.locale_dict) {
         registerLocale(item.locale_code, item.locale_name, item.locale_dict);
         if (!old || old.locale_code === lang) setLang(item.locale_code);
@@ -186,13 +200,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const installedIds = useMemo(() => new Set(plugins.map((p) => p.id)), [plugins]);
 
   const matchQuery = useCallback(
-    (name: string, desc: string, domains: string[], author: string, kind: ExtensionKind, tags: string[] = []) => {
-      if (kindFilter !== "all" && kind !== kindFilter) return false;
+    (e: PluginInfo | MarketplaceItem, name: string, desc: string) => {
+      if (kindFilter !== "all" && (e.kind ?? "source") !== kindFilter) return false;
+      if (kindFilter === "theme" && themePart !== "all" && !(themePart === "app" ? e.theme_vars : e.subtitle_style)) return false;
       const q = query.trim().toLowerCase();
       if (!q) return true;
-      return `${name} ${desc} ${author} ${domains.join(" ")} ${tags.join(" ")}`.toLowerCase().includes(q);
+      return `${name} ${desc} ${e.author} ${e.domains.join(" ")} ${(e.tags ?? []).join(" ")}`.toLowerCase().includes(q);
     },
-    [query, kindFilter],
+    [query, kindFilter, themePart],
   );
 
   // In the user's language where the extension has it; one installed before it
@@ -208,7 +223,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
       plugins.filter((p) => {
         const displayName = p.id === "local" ? t("ext.localName") : p.name;
         const displayDesc = p.id === "local" ? t("ext.localDesc") : describe(p);
-        return matchQuery(displayName, displayDesc, p.domains, p.author, p.kind ?? "source", p.tags ?? []);
+        return matchQuery(p, displayName, displayDesc);
       }),
     [plugins, matchQuery, describe, t],
   );
@@ -218,7 +233,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
       market.filter(
         (m) =>
           !installedIds.has(m.id) &&
-          matchQuery(m.name, describe(m), m.domains, m.author, m.kind ?? "source", m.tags ?? []),
+          matchQuery(m, m.name, describe(m)),
       ),
     [market, installedIds, matchQuery, describe],
   );
@@ -245,13 +260,18 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
     return null;
   }, [selectedId, plugins, market, marketById, filteredInstalled, filteredMarketplace]);
 
+  /** Whether subtitles look as this extension has them. */
+  const subtitlesOf = (id: string) =>
+    subStyles.chosen.id === `ext:${id}` || (subStyles.chosen.id === "theme" && subStyles.themed === id);
+
   /** What the list says of an installed one. Of the themes and languages one is
    * in use, which matters more than that the others are on. */
   const statusOf = (p: PluginInfo): I18nKey | null => {
     if (p.id === "local") return "ext.alwaysOn";
     if (!p.enabled) return "ext.disabledBadge";
     if ((p.kind ?? "source") === "source") return "ext.enabledBadge";
-    const inUse = p.kind === "theme" ? "extension" in themeInUse && themeInUse.extension === p.id : p.locale_code === lang;
+    const inUse =
+      p.kind === "theme" ? ("extension" in themeInUse && themeInUse.extension === p.id) || subtitlesOf(p.id) : p.locale_code === lang;
     return inUse ? "ext.inUse" : null;
   };
 
@@ -302,6 +322,26 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
               </button>
             ))}
           </div>
+          {kindFilter === "theme" && (
+            <div className="ext-filter-pills ext-filter-sub" role="group" aria-label={t("ext.filterTheme")}>
+              {(
+                [
+                  ["all", t("ext.filterAll")],
+                  ["app", t("ext.themeApp")],
+                  ["subtitles", t("ext.themeSubtitles")],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  className={`ext-pill${themePart === k ? " active" : ""}`}
+                  aria-pressed={themePart === k}
+                  onClick={() => setThemePart(k)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="ext-scroll">
@@ -333,6 +373,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                       <div className="ext-row-desc">{displayDesc}</div>
                       <div className="ext-row-meta">
                         <span>{p.author}</span>
+                        {p.subtitle_style && <span>· {t(subtitlesLabel(p))}</span>}
                         {status && <span>· {t(status)}</span>}
                       </div>
                     </div>
@@ -381,6 +422,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                         <div className="ext-row-meta">
                           <span>{m.author}</span>
                           <span>· v{m.version}</span>
+                          {m.subtitle_style && <span>· {t(subtitlesLabel(m))}</span>}
                         </div>
                       </div>
                     </button>
@@ -422,6 +464,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           const themeVars = isInst
             ? (selected.plugin.theme_vars ?? selected.market?.theme_vars ?? null)
             : (selected.market.theme_vars ?? null);
+          const subtitleStyle = (isInst ? selected.plugin.subtitle_style : selected.market.subtitle_style) ?? null;
           const themeInUseHere = "extension" in themeInUse && themeInUse.extension === id;
           const license = isInst
             ? (selected.plugin.license || selected.market?.license || null)
@@ -467,6 +510,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     <h2>{name}</h2>
                     <span className="pill-tag">v{version}</span>
                     <span className="pill-tag">{kindLabel(kind)}</span>
+                    {subtitleStyle && <span className="pill-tag">{t(subtitlesLabel({ theme_vars: themeVars }))}</span>}
                     {id === "local" && <span className="pill-tag">{t("ext.defaultTag")}</span>}
                     {linkOnly && <span className="pill-tag">{t("ext.linkOnly")}</span>}
                   </div>
@@ -541,6 +585,16 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                           >
                             {themeInUseHere ? <CheckIcon size={14} /> : <PaletteIcon size={14} />}
                             <span>{t(themeInUseHere ? "ext.inUse" : "ext.applyTheme")}</span>
+                          </button>
+                        )}
+                        {subtitleStyle && (
+                          <button
+                            className="btn accent"
+                            disabled={!selected.plugin.enabled || subtitlesOf(id)}
+                            onClick={() => chooseSubtitleStyle(`ext:${id}`)}
+                          >
+                            {subtitlesOf(id) ? <CheckIcon size={14} /> : <PaletteIcon size={14} />}
+                            <span>{t(subtitlesOf(id) ? "ext.subtitlesInUse" : "ext.applySubtitles")}</span>
                           </button>
                         )}
                         {kind === "language" && localeCode && localeName && localeDict && (
@@ -643,6 +697,12 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                             </span>
                           ))}
                         </div>
+                      </div>
+                    )}
+                    {subtitleStyle && (
+                      <div className="ext-detail-block" style={{ marginBottom: 18 }}>
+                        <h4>{t("subs.title")}</h4>
+                        <SubtitlePreview style={subtitleStyle} large />
                       </div>
                     )}
                     {readmeText ? (

@@ -1,4 +1,5 @@
 import type { ThemeDecor } from "./decor";
+import type { SubtitleStyle } from "./subtitleStyle";
 
 export interface VideoItem {
   path: string;
@@ -159,6 +160,8 @@ export interface PluginInfo {
   theme_vars?: Record<string, string> | null;
   /** What a theme adds besides colours. */
   decor?: ThemeDecor | null;
+  /** How a theme has subtitles look; it may have only this. */
+  subtitle_style?: SubtitleStyle | null;
   locale_code?: string | null;
   locale_name?: string | null;
   locale_dict?: Record<string, string> | null;
@@ -209,6 +212,8 @@ export interface PluginManifest {
   theme_vars?: Record<string, string> | null;
   /** What a theme adds besides colours. */
   decor?: ThemeDecor | null;
+  /** How a theme has subtitles look; it may have only this. */
+  subtitle_style?: SubtitleStyle | null;
   locale_code?: string | null;
   locale_name?: string | null;
   locale_dict?: Record<string, string> | null;

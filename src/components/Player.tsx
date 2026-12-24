@@ -21,6 +21,7 @@ import { MUTED_KEY, onPref, parseVolume, setPref, storedMuted, storedVolume, VOL
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import type { MediaDetails, RemoteSubtitle } from "../types";
 import { fmtCount, fmtDate, fmtUploadDate, isLive, qualityLabel } from "../mediaFormat";
+import { chooseSubtitleStyle, subtitleCss, useSubtitleStyles } from "../subtitleStyle";
 import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
 import { VerifiedMark } from "./MediaBadges";
 import {
@@ -161,7 +162,9 @@ export default function Player({
   const toggleMini = mini?.toggle;
   const [topBarVisible, setTopBarVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"main" | "speed" | "enhance" | "cc">("main");
+  const [settingsTab, setSettingsTab] = useState<"main" | "speed" | "enhance" | "cc" | "ccStyle">("main");
+  const subStyles = useSubtitleStyles();
+  const styleOpen = settingsOpen && settingsTab === "ccStyle";
   const [mediaErr, setMediaErr] = useState(false);
   // Which video this is: its link changes when the stream is asked for again.
   const storageKey = mediaKey ?? path;
@@ -1107,19 +1110,21 @@ export default function Player({
           </div>
         )}
         {enhancer.layer}
-        {activeSub !== "off" && subCues.length > 0 && (() => {
+        {((activeSub !== "off" && subCues.length > 0) || styleOpen) && (() => {
           const activeLines: string[] = [];
-          for (const c of subCues) {
+          for (const c of activeSub === "off" ? [] : subCues) {
             if (cur >= c.start && cur <= c.end) {
               for (const line of c.text.split("\n")) {
                 if (line && !activeLines.includes(line)) activeLines.push(line);
               }
             }
           }
+          // Something to see the style on while it is being chosen.
+          if (activeLines.length === 0 && styleOpen) activeLines.push(t("subs.sample"));
           if (activeLines.length === 0) return null;
           return (
-            <div className={`player-sub-overlay${controlsVisible ? " lifted" : ""}`}>
-              <span className="player-sub-text">{activeLines.join("\n")}</span>
+            <div className={`player-sub-overlay${controlsVisible || settingsOpen ? " lifted" : ""}${styleOpen ? " beside" : ""}`}>
+              <span className="player-sub-text" style={subtitleCss(subStyles.chosen.style)}>{activeLines.join("\n")}</span>
             </div>
           );
         })()}
@@ -1301,6 +1306,12 @@ export default function Player({
                             : (allSubs.find((s) => s.url === activeSub)?.label ?? t("player.on"))} ›
                         </span>
                       </button>
+                      <button className="psm-row" onClick={() => setSettingsTab("ccStyle")}>
+                        <span>{t("subs.title")}</span>
+                        <span className="psm-val">
+                          {"key" in subStyles.chosen.label ? t(subStyles.chosen.label.key) : subStyles.chosen.label.name} ›
+                        </span>
+                      </button>
                       <button className="psm-row" onClick={() => setSettingsTab("enhance")}>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                           <SparklesIcon size={13} />
@@ -1358,6 +1369,23 @@ export default function Player({
                       >
                         <span>{t("player.ccPick")}</span>
                       </button>
+                    </>
+                  )}
+                  {settingsTab === "ccStyle" && (
+                    <>
+                      <button className="psm-head" onClick={() => setSettingsTab("main")}>
+                        ‹ {t("subs.title")}
+                      </button>
+                      {subStyles.options.map((o) => (
+                        <button
+                          key={o.id}
+                          className={`psm-row${o.id === subStyles.chosen.id ? " active" : ""}`}
+                          onClick={() => chooseSubtitleStyle(o.id)}
+                        >
+                          <span>{"key" in o.label ? t(o.label.key) : o.label.name}</span>
+                          {o.id === subStyles.chosen.id && <CheckIcon size={14} />}
+                        </button>
+                      ))}
                     </>
                   )}
                   {settingsTab === "enhance" && (
