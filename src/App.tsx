@@ -39,7 +39,6 @@ import {
   getSetting,
   hideRecommendation,
   listHistory,
-  autoUpdateExtensions,
   listPlugins,
   listRemoteMedia,
   pluginDownload,
@@ -52,6 +51,7 @@ import {
   setSetting,
   upsertMediaMeta,
 } from "./api";
+import { updateExtensionsAndTheme } from "./extensionUpdates";
 import {
   balancedSearchTree,
   fromLocalVideo,
@@ -249,7 +249,7 @@ export default function App() {
     const check = () => {
       if (running || !navigator.onLine) return;
       running = true;
-      void autoUpdateExtensions()
+      void updateExtensionsAndTheme()
         .then((names) => {
           if (names.length > 0) reloadPlugins();
         })

@@ -20,6 +20,7 @@ What users notice in each version. Versions follow
 ### Fixed
 
 - The window can be moved by any free part of the top bar, also next to the logo and the buttons.
+- A theme in use that was updated by itself kept its old look until it was applied again.
 - Choosing one source on Home shows its videos much sooner: only that source is asked.
 - Videos that would not play or download while signed in to a source ("Requested format is not available", mostly YouTube) are now opened without the account.
 - When a site gives nothing for your account any more, the app has it renew the sign-in once and asks again.

@@ -3,6 +3,7 @@ import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DecorPlace, ThemeDecor } from "../../components/ThemeDecor";
 import { cornerBytes, moveFlake, onThrow, restoreDecor, spreadFlakes, throwFlakes, type DecorParticles } from "../../decor";
+import { updateExtensionsAndTheme } from "../../extensionUpdates";
 import { DECOR_KEY, setPref } from "../../prefs";
 import { applyCustomThemeVars, applyTheme, clearCustomThemeVars, restoreCustomThemeVars } from "../../theme";
 import { fakeBackend, renderApp } from "./harness";
@@ -124,4 +125,25 @@ it("keeps falling pictures in the window and ends the thrown ones", () => {
   let left = thrown;
   for (let i = 0; i < 40; i++) left = left.filter((f) => moveFlake(f, 0.05, w, h));
   expect(left).toHaveLength(0);
+});
+
+it("shows the new look of the theme in use when it was updated by itself", async () => {
+  const theme = (accent: string) => ({ id: "leaves", name: "Leaves", kind: "theme", theme_vars: { "--accent": accent }, decor });
+  let installed = theme("#111111");
+  fakeBackend({
+    list_plugins: () => [installed],
+    auto_update_extensions: () => {
+      installed = theme("#222222");
+      return ["Leaves"];
+    },
+  });
+  const accent = () => document.documentElement.style.getPropertyValue("--accent");
+  applyCustomThemeVars({ "--accent": "#999999" }, "dark");
+  await updateExtensionsAndTheme();
+  expect(accent()).toBe("#999999");
+
+  installed = theme("#111111");
+  applyCustomThemeVars(installed.theme_vars, "dark");
+  await updateExtensionsAndTheme();
+  expect(accent()).toBe("#222222");
 });
