@@ -9,6 +9,10 @@ What users notice in each version. Versions follow
 
 - The guide for new users shows how to follow a channel and to set a video aside in Watch Later.
 
+### Fixed
+
+- The guide for new users no longer sets out for one place and turns to another while a page loads.
+
 ## 0.4.0 (beta) - 2026-12-24
 
 ### Added

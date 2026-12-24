@@ -20,6 +20,8 @@ export interface TourState {
 export interface TourSpot {
   selector: string;
   text: I18nKey;
+  /** Second best: only when nothing better turns up in a moment. */
+  late?: boolean;
 }
 
 export interface TourStep {
@@ -70,8 +72,8 @@ export const TOUR: TourStep[] = [
     title: "tour.watchTitle",
     spots: [
       { selector: `${CARD}:not(.short-thumb)`, text: "tour.watch" },
-      { selector: ".main .skeleton", text: "tour.watchWait" },
-      { selector: at("search"), text: "tour.watchSearch" },
+      { selector: ".main .skeleton", text: "tour.watchWait", late: true },
+      { selector: at("search"), text: "tour.watchSearch", late: true },
     ],
     text: "tour.watchSearch",
     done: (s) => s.playing || s.shortsOpen,
@@ -98,7 +100,7 @@ export const TOUR: TourStep[] = [
     spots: [
       { selector: at("follow"), text: "tour.follow" },
       // Not every source tells whose the video is.
-      { selector: at("nav-following"), text: "tour.followNav" },
+      { selector: at("nav-following"), text: "tour.followNav", late: true },
     ],
     text: "tour.followNav",
     done: (s) => !s.playing || !s.online,
@@ -164,6 +166,64 @@ export function currentStep(index: number, state: TourState): number {
   let i = index;
   while (i < TOUR.length - 1 && TOUR[i].done?.(state)) i++;
   return i;
+}
+
+/** What the app does has to hold this long before the tour follows it. */
+const SETTLE_MS = 250;
+/** How long something better may take to turn up: before a second best spot is
+ * shown, and before a note that points at nothing. */
+const LATE_MS = 1500;
+const NOTHING_MS = 2500;
+/** A second best note stays at least this long, so that it can be read. */
+const READ_MS = 1200;
+
+/** Decides when a note gives way to the next. Pages load and buttons come and
+ * go: without it, the tour would set out for one place and turn to another. */
+export class Pace {
+  private shown: { step: number; spot: number; late: boolean; at: number } | null = null;
+  private step = -1;
+  private stepAt = 0;
+  private lateAt: number | null = null;
+  private pressed = false;
+
+  /** The user pressed Next or Skip: nothing to wait for. */
+  press() {
+    this.pressed = true;
+  }
+
+  /** `spot`: the first of the step's spots on screen, or how many it has when
+   * none is. "show" it now, "keep" what is there, or "hide" that as it is over. */
+  look(step: number, spot: number, now: number): "show" | "keep" | "hide" {
+    const { shown } = this;
+    if (shown?.step === step && shown.spot === spot) {
+      this.step = step;
+      this.lateAt = null;
+      return "show";
+    }
+    if (this.step !== step) {
+      this.step = step;
+      this.stepAt = now;
+      this.lateAt = null;
+    }
+    const { spots } = TOUR[step];
+    const nothing = spot >= spots.length;
+    const late = nothing ? spots.length > 0 : !!spots[spot].late;
+    const moved = shown?.step !== step;
+    const settled = !shown || !moved || this.pressed ? now : this.stepAt + SETTLE_MS;
+    let from = settled;
+    if (late || (!moved && spot > shown!.spot)) {
+      this.lateAt ??= now;
+      from = Math.max(from, this.lateAt + (nothing ? NOTHING_MS : LATE_MS));
+    } else {
+      this.lateAt = null;
+      if (!moved && shown!.late) from = Math.max(from, shown!.at + READ_MS);
+    }
+    if (now < from) return moved && now >= settled ? "hide" : "keep";
+    this.shown = { step, spot, late, at: now };
+    this.lateAt = null;
+    this.pressed = false;
+    return "show";
+  }
 }
 
 export interface Box {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentStep, noteAt, TOUR, type TourState } from "../tour";
+import { currentStep, noteAt, Pace, TOUR, type TourState } from "../tour";
 
 const start: TourState = { view: "home", hasSource: false, playing: false, online: false, shortsOpen: false, mini: false };
 const id = (index: number, s: Partial<TourState>) => TOUR[currentStep(index, { ...start, ...s })].id;
@@ -41,6 +41,57 @@ describe("the guided tour", () => {
     expect(names.length).toBeGreaterThan(8);
     // The sidebar's are made from its pages' names.
     for (const n of names) expect(code, n).toContain(`"${n.replace(/^nav-/, "")}"`);
+  });
+
+  /** What is shown over time: `spots` says which spot of the step is on screen
+   * from when on. */
+  const play = (pace: Pace, step: string, spots: [number, number][], start: number, end: number) => {
+    const seen: string[] = [];
+    for (let now = start; now <= end; now += 50) {
+      const spot = spots.filter(([at]) => at <= now).pop()![1];
+      const what = pace.look(from(step), spot, now);
+      const s = what === "show" ? `${step} ${spot}` : what;
+      if (seen[seen.length - 1] !== s) seen.push(s);
+    }
+    return seen;
+  };
+
+  it("waits for the videos instead of pointing at the search box first", () => {
+    const pace = new Pace();
+    play(pace, "home", [[0, 0]], 0, 500);
+    // The search box is there at once, the first video 600 ms later.
+    expect(play(pace, "watch", [[550, 2], [1150, 0]], 550, 3000)).toEqual(["keep", "hide", "watch 0"]);
+  });
+
+  it("points at the search box when no video comes", () => {
+    const pace = new Pace();
+    play(pace, "home", [[0, 0]], 0, 500);
+    expect(play(pace, "watch", [[550, 2]], 550, 4000)).toEqual(["keep", "hide", "watch 2"]);
+    // Late ones are pointed at, once the note could be read.
+    expect(play(pace, "watch", [[4050, 0]], 4050, 6000).pop()).toBe("watch 0");
+  });
+
+  it("does not go back to choosing a source while one is being added", () => {
+    const pace = new Pace();
+    play(pace, "source", [[0, 2], [500, 1], [1000, 0]], 0, 2000);
+    // Its button is gone before the app knows the source.
+    expect(play(pace, "source", [[2050, 2]], 2050, 2800)).toEqual(["keep"]);
+    expect(play(pace, "home", [[2850, 0]], 2850, 3500)).toEqual(["keep", "home 0"]);
+  });
+
+  it("does not follow what holds only for a moment", () => {
+    const pace = new Pace();
+    play(pace, "picture", [[0, 0]], 0, 500);
+    // The player is closed and there again with the next video.
+    expect(play(pace, "shorts", [[550, 0]], 550, 700)).toEqual(["keep"]);
+    expect(play(pace, "picture", [[750, 0]], 750, 1500)).toEqual(["picture 0"]);
+  });
+
+  it("goes on at once when Next is pressed", () => {
+    const pace = new Pace();
+    play(pace, "picture", [[0, 0]], 0, 500);
+    pace.press();
+    expect(pace.look(from("mini"), 0, 501)).toBe("show");
   });
 
   it("keeps its note beside the target and inside the window", () => {

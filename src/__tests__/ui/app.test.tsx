@@ -227,15 +227,22 @@ describe("App", () => {
     const seen = { key: "annntube_onboarded", value: "1" };
 
     it("welcomes, then shows around from one button to the next", async () => {
+      // Nothing has a size here, and the guide points only at what is on screen.
+      const onScreen = vi
+        .spyOn(Element.prototype, "getClientRects")
+        .mockReturnValue([new DOMRect()] as unknown as DOMRectList);
       const backend = newcomer();
       renderApp(<App />);
       fireEvent.click(await screen.findByRole("button", { name: /I'm new here/ }));
       expect(backend.of("set_setting")).toContainEqual(seen);
       expect(screen.getByRole("dialog", { name: "Add a source of videos" })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
-      expect(await screen.findByRole("dialog", { name: "Install your first source" })).toBeTruthy();
+      // The list is empty here, which the guide tells only after a while.
+      const next = { name: "Install your first source" };
+      expect(await screen.findByRole("dialog", next, { timeout: 4000 })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Leave the guide" }));
       expect(screen.queryByRole("dialog")).toBeNull();
+      onScreen.mockRestore();
     });
 
     it("lets who knows it straight in, and does not greet who used it before", async () => {
