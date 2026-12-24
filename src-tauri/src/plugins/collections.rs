@@ -125,8 +125,9 @@ pub async fn plugin_search_collections(
     limit: Option<u32>,
     offset: Option<u32>,
     seed: Option<u32>,
+    source: Option<String>,
 ) -> Result<Vec<RemoteVideoItem>, String> {
-    let items = collections_found(app, db, query, limit, offset, seed).await?;
+    let items = collections_found(app, db, query, limit, offset, seed, source).await?;
     remember_sources(&items);
     Ok(items)
 }
@@ -142,6 +143,7 @@ async fn collections_found(
     limit: Option<u32>,
     offset: Option<u32>,
     seed: Option<u32>,
+    source: Option<String>,
 ) -> Result<Vec<RemoteVideoItem>, String> {
     let count = limit.unwrap_or(12).clamp(1, 30);
     let offset = offset.unwrap_or(0).min(400);
@@ -160,7 +162,10 @@ async fn collections_found(
     if queries.is_empty() {
         return Ok(Vec::new());
     }
-    let sources = enabled_sources(&app, &db, |c| c.collection_search);
+    let mut sources = enabled_sources(&app, &db, |c| c.collection_search);
+    if let Some(id) = source {
+        sources.retain(|a| a.adapter.info().id == id);
+    }
     if sources.is_empty() {
         return Ok(Vec::new());
     }

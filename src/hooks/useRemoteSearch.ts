@@ -2,9 +2,9 @@ import { useRef, useState } from "react";
 import { pluginSearch } from "../api";
 import type { RemoteVideoItem } from "../types";
 
-/** Searching the sources turned on, page by page. `onSearch` runs when a new
- * search starts. */
-export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void) {
+/** Searching the sources turned on, or only one of them, page by page.
+ * `onSearch` runs when a new search starts. */
+export function useRemoteSearch(enabled: boolean, onSearch: (q: string, source: string | null) => void) {
   const searchReqRef = useRef(0);
   const [remoteResults, setRemoteResults] = useState<RemoteVideoItem[]>([]);
   const [remoteSearching, setRemoteSearching] = useState(false);
@@ -14,15 +14,18 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
   // The search was answered, so having no results means nothing was found.
   const [remoteAnswered, setRemoteAnswered] = useState(false);
   const remoteQueryRef = useRef("");
+  // The one source asked, or null for all of them.
+  const remoteSourceRef = useRef<string | null>(null);
   const remoteOffsetRef = useRef(0);
   const remoteBusyRef = useRef(false);
   const remoteHasMoreRef = useRef(false);
   const remoteUrlsRef = useRef<Set<string>>(new Set());
   const remoteEmptyStreak = useRef(0);
 
-  const searchOnline = async (q: string) => {
+  const searchOnline = async (q: string, source: string | null) => {
     const reqId = ++searchReqRef.current;
     remoteQueryRef.current = q;
+    remoteSourceRef.current = source;
     remoteBusyRef.current = true;
     remoteOffsetRef.current = 0;
     remoteUrlsRef.current.clear();
@@ -33,9 +36,9 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
     setRemoteHasMore(false);
     setRemoteError("");
     setRemoteAnswered(false);
-    onSearch(q);
+    onSearch(q, source);
     try {
-      const res = await pluginSearch(q, 16, 0);
+      const res = await pluginSearch(q, 16, 0, source);
       if (reqId !== searchReqRef.current) return;
       remoteUrlsRef.current = new Set(res.map((x) => x.webpage_url));
       setRemoteResults(res);
@@ -69,7 +72,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
     remoteBusyRef.current = true;
     setRemoteLoadingMore(true);
     try {
-      const more = await pluginSearch(q, 12, nextOff);
+      const more = await pluginSearch(q, 12, nextOff, remoteSourceRef.current);
       if (reqId !== searchReqRef.current) return;
       const fresh = more.filter((x) => !remoteUrlsRef.current.has(x.webpage_url));
       for (const item of fresh) remoteUrlsRef.current.add(item.webpage_url);
@@ -99,10 +102,20 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
     }
   };
 
+  /** Goes on with the search for another source. What all of them gave is
+   * enough when it has some of that source's; anything else is asked again. */
+  const searchSource = (source: string | null) => {
+    const q = remoteQueryRef.current;
+    if (!q || remoteSourceRef.current === source) return;
+    const given = remoteSourceRef.current === null && !remoteSearching && remoteResults.some((r) => r.plugin_id === source);
+    if (!given) void searchOnline(q, source);
+  };
+
   /** Drops the results, and the answer of a search still running. */
   const clearRemoteSearch = () => {
     searchReqRef.current += 1;
     remoteQueryRef.current = "";
+    remoteSourceRef.current = null;
     remoteOffsetRef.current = 0;
     remoteBusyRef.current = false;
     remoteHasMoreRef.current = false;
@@ -126,6 +139,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string) => void)
     remoteBusyRef,
     remoteHasMoreRef,
     searchOnline,
+    searchSource,
     loadMoreRemoteSearch,
     clearRemoteSearch,
   };

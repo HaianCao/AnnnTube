@@ -47,8 +47,9 @@ pub async fn plugin_search(
     query: String,
     limit: Option<u32>,
     offset: Option<u32>,
+    source: Option<String>,
 ) -> Result<Vec<RemoteVideoItem>, String> {
-    let items = search_found(app, db, query, limit, offset).await?;
+    let items = search_found(app, db, query, limit, offset, source).await?;
     remember_sources(&items);
     Ok(items)
 }
@@ -59,6 +60,7 @@ async fn search_found(
     query: String,
     limit: Option<u32>,
     offset: Option<u32>,
+    source: Option<String>,
 ) -> Result<Vec<RemoteVideoItem>, String> {
     let q = query.trim().to_string();
     if q.is_empty() {
@@ -66,7 +68,10 @@ async fn search_found(
     }
     let count = limit.unwrap_or(18).clamp(1, 30);
     let start_offset = offset.unwrap_or(0).min(400);
-    let enabled_adapters = enabled_sources(&app, &db, |c| c.search);
+    let mut enabled_adapters = enabled_sources(&app, &db, |c| c.search);
+    if let Some(id) = source {
+        enabled_adapters.retain(|a| a.adapter.info().id == id);
+    }
     if enabled_adapters.is_empty() {
         return Ok(Vec::new());
     }

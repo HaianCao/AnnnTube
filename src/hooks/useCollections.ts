@@ -56,8 +56,9 @@ export function useCollections(hasCollectionSearch: boolean) {
   });
   const searchCollsReqRef = useRef(0);
 
-  /** Channels, playlists and series for Home (query null: the feed's topics) or a search. */
-  const loadCollectionShelf = async (query: string | null, seed = 0) => {
+  /** Channels, playlists and series for Home (query null: the feed's topics) or a
+   * search, from one source or from all of them. */
+  const loadCollectionShelf = async (query: string | null, seed = 0, source: string | null = null) => {
     if (!hasCollectionSearch) {
       if (query === null) setCollRecs({ items: [], loading: false });
       else setSearchColls({ q: query, items: [], loading: false });
@@ -68,7 +69,7 @@ export function useCollections(hasCollectionSearch: boolean) {
     const req = ++counter.current;
     if (query === null) setCollRecs((c) => ({ ...c, loading: true }));
     else setSearchColls({ q: query, items: [], loading: true });
-    const items = await pluginSearchCollections(query, 12, 0, seed).catch(() => [] as RemoteVideoItem[]);
+    const items = await pluginSearchCollections(query, 12, 0, seed, source).catch(() => [] as RemoteVideoItem[]);
     if (req !== counter.current) return;
     if (query !== null) {
       setSearchColls({ q: query, items, loading: false });

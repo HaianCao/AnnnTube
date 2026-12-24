@@ -174,8 +174,9 @@ export interface DownloadProgress {
 export const checkAppUpdate = () => invoke<UpdateInfo>("check_app_update");
 /** Downloads and starts the installer; the app closes itself on success. */
 export const installAppUpdate = () => invoke<void>("install_app_update");
-export const pluginSearch = (query: string, limit = 18, offset = 0) =>
-  invoke<RemoteVideoItem[]>("plugin_search", { query, limit, offset });
+/** Videos found for `query` by one source, or by all of them when it is null. */
+export const pluginSearch = (query: string, limit = 18, offset = 0, source: string | null = null) =>
+  invoke<RemoteVideoItem[]>("plugin_search", { query, limit, offset, source });
 /** Updates installed extensions that have a newer version; returns their names. */
 export const autoUpdateExtensions = () => invoke<string[]>("auto_update_extensions");
 export const pluginRecommendations = (
@@ -195,8 +196,14 @@ export const pluginLinkKind = (url: string) =>
   invoke<CollectionKind | null>("plugin_link_kind", { url });
 /** Channels, playlists and series for `query`, or for the feed's topics
  * (picked by `seed`) when it is null. */
-export const pluginSearchCollections = (query: string | null, limit = 12, offset = 0, seed = 0) =>
-  invoke<RemoteVideoItem[]>("plugin_search_collections", { query, limit, offset, seed });
+export const pluginSearchCollections = (
+  query: string | null,
+  limit = 12,
+  offset = 0,
+  seed = 0,
+  /** The one source to ask, or all of them. */
+  source: string | null = null,
+) => invoke<RemoteVideoItem[]>("plugin_search_collections", { query, limit, offset, seed, source });
 export const pluginCollection = (
   url: string,
   kind: CollectionKind | null,

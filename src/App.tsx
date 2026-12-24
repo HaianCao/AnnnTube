@@ -311,9 +311,10 @@ export default function App() {
     remoteBusyRef,
     remoteHasMoreRef,
     searchOnline,
+    searchSource,
     loadMoreRemoteSearch,
     clearRemoteSearch,
-  } = useRemoteSearch(hasSearchPlugin, (q) => void loadCollectionShelf(q));
+  } = useRemoteSearch(hasSearchPlugin, (q, source) => void loadCollectionShelf(q, 0, source));
 
   const sourceOptions = useMemo(
     () => plugins.filter((p) => p.id !== "local" && p.enabled && p.kind === "source"),
@@ -468,6 +469,13 @@ export default function App() {
     lastRecSource.current = recSource;
     if (view === "home") void loadRecommendations(false, true);
     else dropRecommendations(() => true);
+    // Only when another source is chosen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceFilter]);
+
+  // A search goes on with the source chosen, without waiting for the others.
+  useEffect(() => {
+    if (sourceFilter !== "local") searchSource(recSource);
     // Only when another source is chosen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceFilter]);
@@ -692,7 +700,9 @@ export default function App() {
     leaveMedia();
     setCollStack([]);
     if (view === "extensions" || view === "settings" || view === "queue") setView("home");
-    if (hasSearchPlugin) await searchOnline(q);
+    // The user's own videos are found as the query is typed.
+    if (sourceFilter === "local") clearRemoteSearch();
+    else if (hasSearchPlugin) await searchOnline(q, recSource);
   };
 
   useEffect(() => {
@@ -989,7 +999,7 @@ export default function App() {
     if (distToBottom > 1100) return;
 
     // 1) Active online search results
-    if (remoteResults.length > 0 && !remoteSearching && remoteHasMoreRef.current && !remoteBusyRef.current) {
+    if (sourceFilter !== "local" && remoteResults.length > 0 && !remoteSearching && remoteHasMoreRef.current && !remoteBusyRef.current) {
       void loadMoreRemoteSearch();
       return;
     }
@@ -1066,6 +1076,7 @@ export default function App() {
   const isFiltered = !!query.trim() || filterBy !== "all" || sourceFilter !== "all";
   const clearFilters = () => {
     setQuery("");
+    clearRemoteSearch();
     setFilterBy("all");
     setSourceFilter("all");
   };
@@ -1506,7 +1517,7 @@ export default function App() {
             view !== "settings" &&
             view !== "queue" &&
             query.trim() &&
-            (hasSearchPlugin ||
+            ((hasSearchPlugin && sourceFilter !== "local") ||
               (hasAnyPlugin &&
                 (query.trim().startsWith("http://") || query.trim().startsWith("https://")))) &&
             !remoteSearching &&
