@@ -20,7 +20,7 @@
         "minHeight": 180,
         "center": true,
         "decorations": false,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-gpu-mem-discardable-limit-mb=32"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-gpu-mem-discardable-limit-mb=32 --disk-cache-size=104857600"
       }
     ],
     "security": {
