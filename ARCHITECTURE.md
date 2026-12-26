@@ -110,6 +110,7 @@ small window and the full page are the same element in another place.
 | `signin`, `account` | The sign-in window, and using that session without showing it to a script |
 | `play`, `download`, `dlsize`, `headers` | From a link to a stream or a file |
 | `feed`, `topics`, `rank`, `bandit`, `source_taste`, `titles`, `hidden` | Recommendations |
+| `suggest` | Words the sources offer while the user types a search |
 | `collections`, `follows`, `details` | Channels, playlists and series, the ones followed and their new videos; a video's details |
 | `decor`, `subtitle_style` | What a theme adds besides colours: pictures and movement, looks for subtitles |
 

@@ -5,6 +5,7 @@
 //!
 //! ```js
 //! async function search(query, { limit, offset }) { return [/* items */]; }
+//! async function suggest(query, { limit }) { return [/* words to search for */]; }
 //! async function recommend(seeds, { limit, offset, follow }) { return [/* items */]; }
 //! async function feed({ limit, cursor }) { return { items: [], cursor }; }
 //! async function resolve(url) { return { streamUrl, title, ... }; }
@@ -70,6 +71,8 @@ const MAX_REQUESTS_PER_CALL: u32 = 60;
 const MAX_STORAGE_BYTES: usize = 256 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// The user goes on typing meanwhile.
+const SUGGEST_TIMEOUT: Duration = Duration::from_secs(4);
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Glue between plugin code and the Rust host. Runs before the plugin script.
@@ -155,6 +158,7 @@ const EXPORTS: &str = r#"JSON.stringify({
   collection: typeof globalThis.collection === "function",
   searchCollections: typeof globalThis.searchCollections === "function",
   feed: typeof globalThis.feed === "function",
+  suggest: typeof globalThis.suggest === "function",
   captions: typeof globalThis.captions === "function" && typeof globalThis.captionsRead === "function",
 })"#;
 
@@ -172,6 +176,8 @@ pub struct JsExports {
     pub search_collections: bool,
     #[serde(default)]
     pub feed: bool,
+    #[serde(default)]
+    pub suggest: bool,
     #[serde(default)]
     pub captions: bool,
 }
@@ -1084,6 +1090,50 @@ fn is_http_url(u: &str) -> bool {
     (t.starts_with("https://") || t.starts_with("http://")) && t.len() <= 4096
 }
 
+/// The texts in a list from outside; what is not one is left out.
+fn texts_in(list: &serde_json::Value) -> Vec<String> {
+    let texts = list.as_array().into_iter().flatten();
+    texts
+        .filter_map(|t| Some(t.as_str()?.to_string()))
+        .collect()
+}
+
+/// The words the page of `spec` offers for `query`, asked under the rules a
+/// script's own requests keep to, on `domains` only.
+pub(super) fn suggested_by_page(
+    plugin_id: &str,
+    domains: &[String],
+    spec: &super::registry::SuggestPage,
+    query: &str,
+    locale: &crate::platform::Locale,
+) -> Result<Vec<String>, String> {
+    let env = HostEnv {
+        plugin_id: plugin_id.into(),
+        allowed_hosts: Some(domains.to_vec()),
+        storage_path: None,
+        local_network: false,
+        account: None,
+        settings_json: "{}".into(),
+        deadline: Instant::now() + SUGGEST_TIMEOUT,
+        requests: Mutex::new(0),
+    };
+    let url = spec.link(query, &locale.lang, &locale.region);
+    let asked = serde_json::from_value(serde_json::json!({ "url": url }));
+    let answer = env
+        .send(asked.map_err(|e| e.to_string())?)
+        .and_then(|r| match r.status {
+            200 => serde_json::from_str(&r.body).map_err(|e| e.to_string()),
+            other => Err(format!("status {other}")),
+        });
+    match answer {
+        Ok(page) => Ok(texts_in(&spec.words(&page))),
+        Err(e) => {
+            super::logs::error(plugin_id, &format!("suggest: {e}"));
+            Err(e)
+        }
+    }
+}
+
 fn opt_http(u: Option<String>) -> Option<String> {
     u.filter(|s| is_http_url(s))
 }
@@ -1282,6 +1332,7 @@ impl SourcePlugin for JsSourcePlugin {
             feed: ex.feed,
             feed_login: ex.feed && self.manifest.feed_needs_login,
             own_related: ex.related,
+            suggest: ex.suggest,
         };
         info
     }
@@ -1303,6 +1354,24 @@ impl SourcePlugin for JsSourcePlugin {
             SEARCH_TIMEOUT,
         )?;
         self.to_items(out, limit)
+    }
+
+    fn suggest(
+        &self,
+        ctx: &PluginContext<'_>,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<String>, String> {
+        if !self.exports().suggest {
+            return Ok(Vec::new());
+        }
+        // Never as the signed-in user: words being typed are not theirs to keep.
+        let out = self.script.call(
+            "suggest",
+            serde_json::json!([query, { "limit": limit, "lang": ctx.locale.lang, "region": ctx.locale.region }]),
+            SUGGEST_TIMEOUT,
+        )?;
+        Ok(texts_in(&out))
     }
 
     /// `recommend(seeds, { limit, offset, follow, kind, lang, region })`: the
@@ -1608,6 +1677,22 @@ mod tests {
     }
 
     #[test]
+    fn a_script_offers_words_to_search_for() {
+        let s = script(
+            "function suggest(q, { limit }) { return [q + ' live', 5, null, 'x'.repeat(limit)]; }",
+            &[],
+        );
+        assert!(s.exports().unwrap().suggest);
+        let out = s.call(
+            "suggest",
+            serde_json::json!(["a", { "limit": 2 }]),
+            SUGGEST_TIMEOUT,
+        );
+        assert_eq!(texts_in(&out.unwrap()), ["a live", "xx"]);
+        assert!(texts_in(&serde_json::json!({ "not": "a list" })).is_empty());
+    }
+
+    #[test]
     fn only_internet_addresses_without_local_network() {
         let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
         for private in [
@@ -1676,6 +1761,7 @@ mod tests {
                 collection: false,
                 search_collections: false,
                 feed: false,
+                suggest: false,
                 captions: false,
             }
         );

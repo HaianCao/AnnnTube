@@ -128,6 +128,8 @@ export interface PluginCapabilities {
   feed_login?: boolean;
   /** Lists videos like one watched from its own data, not a title search. */
   own_related?: boolean;
+  /** Offers words to search for while the user types. */
+  suggest?: boolean;
 }
 
 export type ExtensionKind = "source" | "theme" | "language" | "captions";

@@ -26,6 +26,7 @@ mod play;
 mod signin;
 mod source_taste;
 pub mod subtitle_style;
+mod suggest;
 mod titles;
 mod topics;
 mod ytdlp;
@@ -45,6 +46,7 @@ pub use hidden::*;
 pub use manage::*;
 pub use play::*;
 pub use signin::*;
+pub use suggest::*;
 use topics::*;
 pub use ytdlp::*;
 
@@ -102,6 +104,9 @@ pub struct PluginCapabilities {
     /// the app asks it for videos like the ones the user watched.
     #[serde(default)]
     pub own_related: bool,
+    /// Offers words to search for while the user types (`SourcePlugin::suggest`).
+    #[serde(default)]
+    pub suggest: bool,
 }
 
 /// What a list of media is. The app only uses it for labels and for what it
@@ -613,6 +618,16 @@ pub trait SourcePlugin: Send + Sync {
         _limit: u32,
         _offset: u32,
     ) -> Result<Vec<RemoteVideoItem>, String> {
+        Ok(Vec::new())
+    }
+
+    /// Words to search for that go on from what the user typed so far.
+    fn suggest(
+        &self,
+        _ctx: &PluginContext<'_>,
+        _query: &str,
+        _limit: u32,
+    ) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
 

@@ -433,6 +433,7 @@ impl SourcePlugin for LocalPlugin {
                 feed: false,
                 feed_login: false,
                 own_related: false,
+                suggest: false,
             },
         }
     }

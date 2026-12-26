@@ -132,6 +132,7 @@ pub fn run() {
             updater::install_app_update,
             plugins::update_ytdlp_engine,
             plugins::plugin_search,
+            plugins::search_suggestions,
             plugins::plugin_recommendations,
             plugins::hide_recommendation,
             plugins::unhide_recommendation,

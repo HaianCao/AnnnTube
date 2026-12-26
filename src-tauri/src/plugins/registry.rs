@@ -222,6 +222,9 @@ pub struct YtdlpOptions {
     /// one of `kind`, unless its link says otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collection_search: Vec<CollectionSearch>,
+    /// Where the site offers words to search for while the user types.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<SuggestPage>,
     /// yt-dlp `--extractor-args` that tailor listings to the user, with
     /// `{lang}` (`vi`) and `{region}` (`VN`), e.g. `youtube:lang={lang}`.
     /// Left out when a value it uses is unknown. Only letters, digits and
@@ -251,6 +254,41 @@ pub struct YtdlpOptions {
     /// The page that player says it is embedded in, for sites that check it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embed_referer: Option<String>,
+}
+
+/// `ytdlp.suggest`: a page of the source that answers what was typed with a
+/// JSON list of words to search for.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SuggestPage {
+    /// An https link with `{query}`, and `{lang}` and `{region}` if it likes.
+    pub url_template: String,
+    /// Where the list is in the answer, as a JSON pointer such as `/1`.
+    #[serde(default)]
+    pub items: String,
+    /// Where the words are in each entry of it, when that is not a plain text.
+    #[serde(default)]
+    pub text: String,
+}
+
+impl SuggestPage {
+    pub fn link(&self, query: &str, lang: &str, region: &str) -> String {
+        let enc = |v: &str| {
+            percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
+        };
+        self.url_template
+            .replace("{lang}", &enc(lang))
+            .replace("{region}", &enc(region))
+            .replace("{query}", &enc(query))
+    }
+
+    /// The list in an answer of the page.
+    pub fn words(&self, answer: &serde_json::Value) -> serde_json::Value {
+        let list = answer.pointer(&self.items).and_then(|l| l.as_array());
+        list.into_iter()
+            .flatten()
+            .filter_map(|entry| entry.pointer(&self.text).cloned())
+            .collect()
+    }
 }
 
 /// One `ytdlp.collection_search` page: `url_template` has `{query}`.
@@ -528,6 +566,7 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
                 && m.ytdlp
                     .as_ref()
                     .is_some_and(|o| o.related_url_rule.is_some()),
+            suggest: m.kind == "source" && m.ytdlp.as_ref().is_some_and(|o| o.suggest.is_some()),
         },
     }
 }
@@ -585,6 +624,19 @@ impl DynamicYtdlpAdapter {
 impl SourcePlugin for DynamicYtdlpAdapter {
     fn info(&self) -> PluginInfo {
         manifest_info(&self.manifest)
+    }
+
+    fn suggest(
+        &self,
+        ctx: &PluginContext<'_>,
+        query: &str,
+        _limit: u32,
+    ) -> Result<Vec<String>, String> {
+        let m = &self.manifest;
+        match m.ytdlp.as_ref().and_then(|o| o.suggest.as_ref()) {
+            Some(page) => super::js::suggested_by_page(&m.id, &m.domains, page, query, &ctx.locale),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn search(
@@ -1295,6 +1347,18 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
             .any(|d| host == d || host.ends_with(&format!(".{d}")))
         {
             return Err("shorts_url_template must point to one of the domains".into());
+        }
+    }
+    if let Some(s) = &o.suggest {
+        let plain = s.url_template.replace("{lang}", "").replace("{region}", "");
+        let ok = validate_query_template(&plain).is_ok_and(|_| !plain.contains("{hashtag}"))
+            && on_own_domains(m, &plain.replace("{query}", "x"));
+        if !ok {
+            return Err("ytdlp.suggest.url_template must be an https:// link on one of the domains with {query}".into());
+        }
+        let pointer = |p: &str| p.is_empty() || (p.starts_with('/') && is_short_token(p, 100));
+        if !pointer(&s.items) || !pointer(&s.text) {
+            return Err("ytdlp.suggest: items and text must be JSON pointers like /1".into());
         }
     }
     if o.collection_search.len() > 3 {
@@ -2186,6 +2250,52 @@ mod tests {
         ] {
             let m = manifest(serde_json::json!({ "ytdlp": bad.clone() }));
             assert!(registry::validate_manifest(&m).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_page_offers_words_to_search_for() {
+        let with = |template: &str, items: &str| -> registry::PluginManifest {
+            serde_json::from_value(serde_json::json!({
+                "id": "sug", "name": "Sug", "version": "1.0.0", "author": "me",
+                "description": "x", "domains": ["example.org"],
+                "ytdlp": { "suggest": { "url_template": template, "items": items, "text": "/0" } },
+            }))
+            .unwrap()
+        };
+        let good = with(
+            "https://www.example.org/s?hl={lang}&gl={region}&q={query}",
+            "/1",
+        );
+        registry::validate_manifest(&good).unwrap();
+        assert!(registry::manifest_info(&good).capabilities.suggest);
+        let page = good.ytdlp.unwrap().suggest.unwrap();
+        assert_eq!(
+            page.link("a&b {lang}", "vi", "VN"),
+            "https://www.example.org/s?hl=vi&gl=VN&q=a%26b%20%7Blang%7D"
+        );
+        let answer = serde_json::json!(["lo", [["lofi", 0], ["lofi girl", 0], []]]);
+        assert_eq!(
+            page.words(&answer),
+            serde_json::json!(["lofi", "lofi girl"])
+        );
+        assert_eq!(
+            page.words(&serde_json::json!({ "other": 1 })),
+            serde_json::json!([])
+        );
+        for (template, items) in [
+            ("https://evil.com/s?q={query}", "/1"),
+            ("http://example.org/s?q={query}", "/1"),
+            ("https://example.org/s", "/1"),
+            ("https://example.org/{hashtag}?q={query}", "/1"),
+            ("https://example.org/s?q={query}&x={y}", "/1"),
+            ("https://example.org/s?q={query}", "1"),
+        ] {
+            let m = with(template, items);
+            assert!(
+                registry::validate_manifest(&m).is_err(),
+                "{template} {items}"
+            );
         }
     }
 
