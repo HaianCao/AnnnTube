@@ -579,16 +579,14 @@ fn compress_file(app: &AppHandle, src: &Path, preset: &str) -> Result<Compressed
 }
 
 /// Moves what the app remembers about the original (place reached, details,
-/// history) to the compressed copy that takes its place.
-fn move_records(app: &AppHandle, from: &str, to: &str) {
-    let Some(db) = app.try_state::<DbState>() else {
-        return;
-    };
-    let Ok(conn) = db.0.lock() else { return };
+/// history, captions, watch later) to the compressed copy that takes its place.
+fn move_records(conn: &rusqlite::Connection, from: &str, to: &str) {
     for sql in [
         "UPDATE OR IGNORE media_meta SET uri=?2 WHERE uri=?1",
         "UPDATE OR IGNORE progress SET path=?2 WHERE path=?1",
         "UPDATE history SET path=?2 WHERE path=?1",
+        "UPDATE OR IGNORE captions SET uri=?2 WHERE uri=?1",
+        "UPDATE OR IGNORE watch_later SET link=?2, uri=?2 WHERE uri=?1",
     ] {
         let _ = conn.execute(sql, params![from, to]);
     }
@@ -619,7 +617,11 @@ fn run_compress(app: &AppHandle, src: &Path, preset: &str) {
         }
     };
     let trashed = whole && platform::get().storage.move_to_trash(src);
-    move_records(app, &src_str, &out);
+    if let Some(db) = app.try_state::<DbState>() {
+        if let Ok(conn) = db.0.lock() {
+            move_records(&conn, &src_str, &out);
+        }
+    }
     // The uninstaller offers to delete the files the app added. The copy of a
     // video that was the user's own is still the user's own.
     if crate::db::is_managed_file(app, &src_str) {
@@ -784,6 +786,39 @@ pub fn kill_active_ffmpeg_on_exit() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_known_of_the_original_goes_to_the_compressed_copy() {
+        let dir = std::env::temp_dir().join(format!("annntube_moved_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::db::init_db_at(&dir.join("test.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO media_meta(uri,source_id,title,updated_at) VALUES('a.mkv', 'local', 'A', 1);
+             INSERT INTO progress(path,pos,dur,updated_at) VALUES('a.mkv', 5, 9, 1);
+             INSERT INTO history(path,watched_at) VALUES('a.mkv', 1);
+             INSERT INTO captions(uri,service,lang,made,updated_at) VALUES('a.mkv', 'c', 'vi', '{}', 1);
+             INSERT INTO watch_later(link,uri,source_id,title,media_kind,added_at)
+               VALUES('a.mkv', 'a.mkv', 'local', 'A', 'video', 1);",
+        )
+        .unwrap();
+        move_records(&conn, "a.mkv", "a.annntube.mp4");
+        for place in [
+            "media_meta.uri",
+            "progress.path",
+            "history.path",
+            "captions.uri",
+            "watch_later.uri",
+            "watch_later.link",
+        ] {
+            let (table, column) = place.split_once('.').unwrap();
+            let now: String = conn
+                .query_row(&format!("SELECT {column} FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(now, "a.annntube.mp4", "{place}");
+        }
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn segment_count_covers_the_video_without_empty_segments() {

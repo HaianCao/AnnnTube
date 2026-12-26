@@ -542,6 +542,14 @@ fn forget_history(conn: &Connection) -> Result<(), String> {
         let _ = conn.execute(&format!("DELETE FROM {t}"), []);
     }
     prune_online_meta(conn, i64::MAX)?;
+    // The captions made of a video hold all that was said in it.
+    conn.execute(
+        "DELETE FROM captions
+         WHERE (uri LIKE 'http://%' OR uri LIKE 'https://%')
+           AND NOT EXISTS (SELECT 1 FROM media_meta m WHERE m.uri = captions.uri)",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
     // The place reached in a finished one still names its link.
     conn.execute(
         "DELETE FROM progress
@@ -983,7 +991,11 @@ mod tests {
              INSERT INTO progress(path,pos,dur,updated_at) VALUES
                ('https://s.example/end', 599, 600, 100),
                ('https://s.example/half', 300, 600, 100),
-               ('D:\\v\\a.mp4', 600, 600, 100);",
+               ('D:\\v\\a.mp4', 600, 600, 100);
+             INSERT INTO captions(uri,service,lang,made,updated_at) VALUES
+               ('https://s.example/end', 'c', 'vi', '{}', 100),
+               ('https://s.example/half', 'c', 'vi', '{}', 100),
+               ('D:\\v\\a.mp4', 'c', 'vi', '{}', 100);",
         )
         .unwrap();
         // While the history has it, it stays.
@@ -997,11 +1009,16 @@ mod tests {
             all("SELECT uri FROM media_meta"),
             ["https://s.example/half"]
         );
-        assert_eq!(
-            all("SELECT path FROM progress ORDER BY path"),
-            ["D:\\v\\a.mp4", "https://s.example/half"],
-            "a library file keeps being watched"
-        );
+        for list in [
+            "SELECT path FROM progress ORDER BY path",
+            "SELECT uri FROM captions ORDER BY uri",
+        ] {
+            assert_eq!(
+                all(list),
+                ["D:\\v\\a.mp4", "https://s.example/half"],
+                "a library file keeps being watched"
+            );
+        }
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }

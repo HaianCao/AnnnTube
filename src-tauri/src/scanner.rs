@@ -705,7 +705,9 @@ pub fn delete_video(path: String, app: AppHandle, db: State<'_, DbState>) -> Res
         for table in ["progress", "history", "jobs"] {
             let _ = conn.execute(&format!("DELETE FROM {table} WHERE path=?1"), params![path]);
         }
-        let _ = conn.execute("DELETE FROM media_meta WHERE uri=?1", params![path]);
+        for table in ["media_meta", "captions"] {
+            let _ = conn.execute(&format!("DELETE FROM {table} WHERE uri=?1"), params![path]);
+        }
         sub.map(|s| {
             let given = videos_given(&conn, &s);
             (s, given)
