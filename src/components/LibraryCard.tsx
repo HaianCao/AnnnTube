@@ -1,37 +1,20 @@
-import { useEffect, useState } from "react";
 import { pressable } from "../a11y";
 import { CardTitle } from "./CardTitle";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 import { CheckIcon, FilmIcon, PlaySolidIcon } from "./Icons";
-import { fmtDuration, fmtSize, thumbUrl } from "../api";
+import { fmtDuration, fmtSize } from "../api";
 import { cardThumbnail, fmtDate, sourceLine } from "../mediaFormat";
 import { isOnline, sourceLabel, sourceOf } from "../media/adapter";
 import { isCompressed, isWebLink } from "../paths";
+import { useImageUrl } from "../hooks/useImageUrl";
 import { useI18n } from "../i18n";
 import type { VideoItem } from "../types";
 
 /** The picture of a library video: its local frame or its source's image. */
 export function Thumb({ item }: { item: VideoItem }) {
-  const thumb = item.thumbnail;
-  const isRemote = !!thumb && isWebLink(thumb);
+  const picture = useImageUrl(item.thumbnail);
   // Worked out on every render, so it follows the extensions' rules once they load.
-  const remoteUrl = isRemote ? cardThumbnail(thumb) ?? "" : "";
-  const [localUrl, setLocalUrl] = useState<string>("");
-  useEffect(() => {
-    let alive = true;
-    setLocalUrl("");
-    if (thumb && !isRemote) {
-      void thumbUrl(thumb)
-        .then((u) => {
-          if (alive) setLocalUrl(u);
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      alive = false;
-    };
-  }, [thumb, isRemote]);
-  const url = isRemote ? remoteUrl : localUrl;
+  const url = item.thumbnail && isWebLink(item.thumbnail) ? cardThumbnail(picture) : picture;
   if (!url) {
     return (
       <div className="thumb-placeholder">

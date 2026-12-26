@@ -12,11 +12,11 @@ import {
   saveProgress,
   streamUrl,
   subtitleUrl,
-  thumbUrl,
 } from "../api";
 import { ENHANCE_MODES, type EnhanceMode } from "../enhance";
 import { isPlaylist, useLiveSound } from "../hooks/useLiveSound";
 import { useEnhance } from "../hooks/useEnhance";
+import { useImageUrl } from "../hooks/useImageUrl";
 import { MUTED_KEY, onPref, parseVolume, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import type { MediaDetails, PluginInfo, RemoteSubtitle } from "../types";
@@ -254,7 +254,7 @@ export default function Player({
   const [isAudioOnly, setIsAudioOnly] = useState(false);
   const [audioOnlyMode, setAudioOnlyMode] = useState(false);
   const pendingSeekRef = useRef<{ time: number; play: boolean } | null>(null);
-  const [coverUrl, setCoverUrl] = useState("");
+  const coverUrl = useImageUrl(thumbnail);
 
   const effectiveAudioOnly = isAudioOnly || audioOnlyMode;
   const enhancer = useEnhance(videoRef, src, !effectiveAudioOnly && !inCorner);
@@ -343,26 +343,6 @@ export default function Player({
       alive = false;
     };
   }, [activeSub]);
-
-  useEffect(() => {
-    let alive = true;
-    if (!thumbnail) {
-      setCoverUrl("");
-      return;
-    }
-    if (isWebLink(thumbnail)) {
-      setCoverUrl(thumbnail);
-    } else {
-      void thumbUrl(thumbnail)
-        .then((u) => {
-          if (alive) setCoverUrl(u);
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      alive = false;
-    };
-  }, [thumbnail]);
 
   // `onNext` is new at every render, which must not start the second again.
   const onNextRef = useRef(onNext);
