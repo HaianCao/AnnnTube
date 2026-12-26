@@ -272,6 +272,11 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_public_ip(IpAddr::V4(v4));
             }
+            // An IPv4 address behind a network's NAT64, 64:ff9b::/96.
+            if let [0x64, 0xff9b, 0, 0, 0, 0, a, b] = v6.segments() {
+                let v4 = (u32::from(a) << 16) | u32::from(b);
+                return is_public_ip(IpAddr::V4(v4.into()));
+            }
             let first = v6.segments()[0];
             !(v6.is_loopback()
                 || v6.is_unspecified()
@@ -1707,10 +1712,16 @@ mod tests {
             "fd00::1",
             "fe80::1",
             "::ffff:192.168.1.1",
+            "64:ff9b::192.168.1.1",
         ] {
             assert!(!is_public_ip(ip(private)), "{private}");
         }
-        for public in ["1.1.1.1", "142.250.0.1", "2606:4700::1111"] {
+        for public in [
+            "1.1.1.1",
+            "142.250.0.1",
+            "2606:4700::1111",
+            "64:ff9b::1.1.1.1",
+        ] {
             assert!(is_public_ip(ip(public)), "{public}");
         }
 
