@@ -12,8 +12,8 @@ import { useAppUpdate } from "./updates";
 import { ShortsPlayer } from "./components/ShortsPlayer";
 import { CollectionPage } from "./components/CollectionPage";
 import { ImportModal } from "./components/ImportModal";
-import { RemoteCard } from "./components/RemoteCard";
-import { detailsForStorage, pickDetails, setCardThumbnailRules, sourceLine, storedDetails } from "./mediaFormat";
+import { OnlineCard } from "./components/OnlineCard";
+import { detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
 import { ThemeDecor } from "./components/ThemeDecor";
 import { askConfirm } from "./dialogs";
 import { extensionThemes, recoverTheme, restoreTheme, syncExtensionTheme } from "./theme";
@@ -1355,21 +1355,16 @@ export default function App() {
                         cols={gridCols.video}
                         items={related.items}
                         render={(r) => (
-                          <RemoteCard
+                          <OnlineCard
                             key={r.webpage_url}
-                            title={r.title}
-                            subtitle={sourceLine(r.plugin_name, r.uploader)}
-                            thumbnail={r.thumbnail}
-                            duration={r.duration}
-                            isShort={r.media_kind === "short"}
-                            details={r}
-                            resolving={resolvingUrl === r.webpage_url}
+                            item={r}
+                            resolvingUrl={resolvingUrl}
                             onPlay={() =>
                               r.media_kind === "collection"
                                 ? openCollectionItem(r)
                                 : void playRemoteUrl(r.webpage_url, r.title)
                             }
-                            menu={onlineMenu(r)}
+                            menuFor={onlineMenu}
                           />
                         )}
                       />
@@ -1641,6 +1636,7 @@ export default function App() {
                 shorts={treeShorts}
                 hasMore={remoteHasMore}
                 loadingMore={remoteLoadingMore}
+                layoutKey={`${remoteQueryRef.current}|${sourceFilter}`}
                 cols={gridCols}
                 resolvingUrl={resolvingUrl}
                 onOpenCollection={(r) => openCollectionItem(r)}

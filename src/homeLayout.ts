@@ -1,3 +1,8 @@
+/** How many of `n` items to show so that a grid never ends on a half row while
+ * more can load; a first load too small for one row is shown as it is. */
+export const fullRows = (n: number, cols: number, hasMore: boolean): number =>
+  hasMore && n >= cols ? Math.floor(n / cols) * cols : n;
+
 export type RecBlock = { kind: "videos" | "shorts"; start: number; count: number };
 
 /**
@@ -53,7 +58,7 @@ export function planRecBlocks(
     const remV = videos - v;
     let takeV = remV >= perBlock ? perBlock : hasMore ? Math.floor(remV / cols) * cols : remV;
     // A first load that is too small for a full row still shows what it has.
-    if (takeV === 0 && out.length === 0 && remV > 0 && shorts < shortCols) takeV = remV;
+    if (takeV === 0 && out.length === 0) takeV = remV;
     if (takeV === 0) {
       // No videos to place. A feed with no videos at all still shows one shelf.
       if (out.length === 0 && videos === 0) placeShelf();
@@ -68,4 +73,28 @@ export function planRecBlocks(
     if (takeV < perBlock) break;
   }
   return out;
+}
+
+/**
+ * Lays out search results as `planRecBlocks` does, two rows of videos at a
+ * time, but leaves nothing out: they are what the user asked for. Shorts found
+ * alone fill the page, and those left once all has loaded end it.
+ */
+export function planSearchBlocks(
+  videos: number,
+  shorts: number,
+  cols: number,
+  shortCols: number,
+  hasMore: boolean,
+  from: RecBlock[] = [],
+): RecBlock[] {
+  if (videos === 0) {
+    return shorts > 0 ? [{ kind: "shorts", start: 0, count: fullRows(shorts, shortCols, hasMore) }] : [];
+  }
+  const blocks = planRecBlocks(videos, shorts, cols, shortCols, hasMore, 2, from);
+  const placed = blocks.reduce((n, b) => (b.kind === "shorts" ? n + b.count : n), 0);
+  if (hasMore || placed >= shorts) return blocks;
+  const last = blocks[blocks.length - 1];
+  const start = last?.kind === "shorts" ? last.start : placed;
+  return [...blocks.filter((b) => b.start !== start || b.kind !== "shorts"), { kind: "shorts", start, count: shorts - start }];
 }

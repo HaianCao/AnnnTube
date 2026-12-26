@@ -1,11 +1,13 @@
-import type { ReactNode } from "react";
+import { useRef } from "react";
+import { fullRows, planSearchBlocks, type RecBlock } from "../homeLayout";
 import { useI18n } from "../i18n";
 import { sourceLine } from "../mediaFormat";
 import type { MediaKind, UnifiedMediaItem } from "../media/adapter";
 import type { RemoteVideoItem, VideoItem } from "../types";
 import { CollectionShelf } from "./CollectionCard";
-import { RefreshIcon, ShortsIcon } from "./Icons";
 import { Thumb } from "./LibraryCard";
+import { LoadingMore } from "./LoadingMore";
+import { MixedFeed } from "./MixedFeed";
 import { RemoteCard, type CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 import { CardSkeletons } from "./CardSkeletons";
@@ -23,6 +25,7 @@ export function SearchResults({
   shorts,
   hasMore,
   loadingMore,
+  layoutKey,
   cols,
   resolvingUrl,
   onOpenCollection,
@@ -42,6 +45,8 @@ export function SearchResults({
   shorts: UnifiedMediaItem[];
   hasMore: boolean;
   loadingMore: boolean;
+  /** What was searched for, and where. */
+  layoutKey: string;
   cols: { video: number; short: number };
   resolvingUrl: string;
   onOpenCollection: (r: RemoteVideoItem) => void;
@@ -52,6 +57,8 @@ export function SearchResults({
   menuFor: (item: UnifiedMediaItem) => CardMenuItem[];
 }) {
   const { t } = useI18n();
+  /** The layout on screen, which loading more only extends below. */
+  const layoutRef = useRef<{ key: string; blocks: RecBlock[] } | null>(null);
   return (
     <section className="remote-section">
       <div className="library-toolbar">
@@ -126,111 +133,43 @@ export function SearchResults({
             );
 
             if (kindFilter === "video") {
-              const listV =
-                hasMore && videos.length >= cols.video
-                  ? videos.slice(0, Math.floor(videos.length / cols.video) * cols.video)
-                  : videos;
               return (
                 <VirtualGrid
                   className="grid"
                   cols={cols.video}
-                  items={listV}
+                  items={videos.slice(0, fullRows(videos.length, cols.video, hasMore))}
                   render={renderVideoCard}
                 />
               );
             }
             if (kindFilter === "short") {
-              const listS =
-                hasMore && shorts.length >= cols.short
-                  ? shorts.slice(0, Math.floor(shorts.length / cols.short) * cols.short)
-                  : shorts;
               return (
                 <VirtualGrid
                   className="grid shorts-grid"
                   cols={cols.short}
                   estimateRowHeight={330}
-                  items={listS}
-                  render={(it, i) => renderShortCard(it, i)}
+                  items={shorts.slice(0, fullRows(shorts.length, cols.short, hasMore))}
+                  render={renderShortCard}
                 />
               );
             }
-
-            // Responsive YouTube-style interleaved layout:
-            // 2 full rows of videos (videoCols * 2) -> 1 single full row of Shorts (shortCols) — zero blank holes!
-            const VIDEOS_PER_BLOCK = cols.video * 2;
-            const SHORTS_PER_SHELF = cols.short;
-            const sections: ReactNode[] = [];
-            let vCursor = 0;
-            let sCursor = 0;
-            let blockIdx = 0;
-            while (vCursor < videos.length || sCursor < shorts.length) {
-              const remainingV = videos.length - vCursor;
-              const fullV = Math.floor(remainingV / cols.video) * cols.video;
-              const takeV =
-                remainingV >= VIDEOS_PER_BLOCK
-                  ? VIDEOS_PER_BLOCK
-                  : !hasMore
-                    ? remainingV
-                    : fullV > 0
-                      ? fullV
-                      : sections.length === 0 && shorts.length < SHORTS_PER_SHELF
-                        ? remainingV
-                        : 0;
-              const vSlice = takeV > 0 ? videos.slice(vCursor, vCursor + takeV) : [];
-              if (vSlice.length > 0) {
-                sections.push(
-                  <VirtualGrid
-                    key={`vblk-${blockIdx}`}
-                    className="grid"
-                    cols={cols.video}
-                    style={blockIdx > 0 ? { marginTop: 22 } : undefined}
-                    items={vSlice}
-                    render={renderVideoCard}
-                  />,
-                );
-                vCursor += vSlice.length;
-              }
-              const remainingS = shorts.length - sCursor;
-              const takeS =
-                remainingS >= SHORTS_PER_SHELF
-                  ? SHORTS_PER_SHELF
-                  : !hasMore
-                    ? remainingS
-                    : 0;
-              const sSlice = takeS > 0 ? shorts.slice(sCursor, sCursor + takeS) : [];
-              if (sSlice.length > 0) {
-                const baseIdx = sCursor;
-                sections.push(
-                  <div key={`sblk-${blockIdx}`} style={{ marginTop: 22 }}>
-                    <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <ShortsIcon size={15} />
-                      <span>{t("lib.treeShorts")}</span>
-                    </h4>
-                    <VirtualGrid
-                      className="grid shorts-grid"
-                      cols={cols.short}
-                      estimateRowHeight={330}
-                      items={sSlice}
-                      render={(it, i) => renderShortCard(it, baseIdx + i)}
-                    />
-                  </div>,
-                );
-                sCursor += sSlice.length;
-              }
-              if (vSlice.length === 0 && sSlice.length === 0) break;
-              blockIdx++;
-            }
-            return sections;
+            const key = `${cols.video}|${cols.short}|${layoutKey}`;
+            const shown = layoutRef.current?.key === key ? layoutRef.current.blocks : [];
+            const blocks = planSearchBlocks(videos.length, shorts.length, cols.video, cols.short, hasMore, shown);
+            layoutRef.current = { key, blocks };
+            return (
+              <MixedFeed
+                blocks={blocks}
+                videos={videos}
+                shorts={shorts}
+                cols={cols}
+                renderVideo={renderVideoCard}
+                renderShort={renderShortCard}
+              />
+            );
           })()}
 
-          {loadingMore && (
-            <div className="load-more-wrap" style={{ marginTop: 20 }}>
-              <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                <RefreshIcon size={14} className="spin" />
-                <span>...</span>
-              </span>
-            </div>
-          )}
+          {loadingMore && <LoadingMore />}
         </>
       )}
     </section>

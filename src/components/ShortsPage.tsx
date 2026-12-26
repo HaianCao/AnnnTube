@@ -1,8 +1,11 @@
+import { fullRows } from "../homeLayout";
 import { useI18n } from "../i18n";
 import type { RemoteVideoItem, VideoItem } from "../types";
 import { PuzzleIcon, RefreshIcon, SearchIcon } from "./Icons";
 import { Card } from "./LibraryCard";
-import { RemoteCard, type CardMenuItem } from "./RemoteCard";
+import { LoadingMore } from "./LoadingMore";
+import { OnlineCard } from "./OnlineCard";
+import type { CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 
 /** The Shorts page: the library's short clips, then recommended Shorts. */
@@ -105,44 +108,28 @@ export function ShortsPage({
               </button>
             </div>
           )}
-          {!loading && recs.length > 0 && (() => {
-            const visibleShortRecs =
-              hasMore && recs.length >= cols.short
-                ? recs.slice(0, Math.floor(recs.length / cols.short) * cols.short)
-                : recs;
-            return (
-              <>
-                <VirtualGrid
-                  className="grid shorts-grid"
-                  cols={cols.short}
-                  estimateRowHeight={330}
-                  items={visibleShortRecs}
-                  render={(r, idx) => (
-                    <RemoteCard
-                      key={r.webpage_url}
-                      title={r.title}
-                      subtitle={r.plugin_name}
-                      thumbnail={r.thumbnail}
-                      duration={r.duration}
-                      details={r}
-                      isShort
-                      resolving={resolvingUrl === r.webpage_url}
-                      onPlay={() => onOpenShort(localShorts.length + idx)}
-                      menu={menuFor(r)}
-                    />
-                  )}
-                />
-                {loadingMore && (
-                  <div className="load-more-wrap" style={{ marginTop: 20 }}>
-                    <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                      <RefreshIcon size={14} className="spin" />
-                      <span>...</span>
-                    </span>
-                  </div>
+          {!loading && recs.length > 0 && (
+            <>
+              <VirtualGrid
+                className="grid shorts-grid"
+                cols={cols.short}
+                estimateRowHeight={330}
+                items={recs.slice(0, fullRows(recs.length, cols.short, hasMore))}
+                render={(r, idx) => (
+                  <OnlineCard
+                    key={r.webpage_url}
+                    item={r}
+                    subtitle={r.plugin_name}
+                    isShort
+                    resolvingUrl={resolvingUrl}
+                    onPlay={() => onOpenShort(localShorts.length + idx)}
+                    menuFor={menuFor}
+                  />
                 )}
-              </>
-            );
-          })()}
+              />
+              {loadingMore && <LoadingMore />}
+            </>
+          )}
         </section>
       )}
     </div>

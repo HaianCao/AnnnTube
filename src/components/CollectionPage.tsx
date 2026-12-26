@@ -5,7 +5,8 @@ import { sourceLine } from "../mediaFormat";
 import type { CollectionKind, RemoteVideoItem } from "../types";
 import { CollectionCard, collectionKindLabel } from "./CollectionCard";
 import { ArrowLeftIcon, BellIcon, RefreshIcon } from "./Icons";
-import { RemoteCard, type CardMenuItem } from "./RemoteCard";
+import { OnlineCard } from "./OnlineCard";
+import type { CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 
 /** A channel's, playlist's or series' entries, as its source's extension lists them. */
@@ -29,7 +30,7 @@ interface Props {
   /** The titles of the collections this one was opened from, outermost first. */
   trail: string[];
   cols: number;
-  resolvingUrl?: string | null;
+  resolvingUrl: string;
   onBack: () => void;
   onLoadMore: () => void;
   onPlay: (item: RemoteVideoItem) => void;
@@ -87,17 +88,13 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
             r.media_kind === "collection" ? (
               <CollectionCard key={r.webpage_url} item={r} onOpen={() => onOpen(r)} />
             ) : (
-              <RemoteCard
+              <OnlineCard
                 key={r.webpage_url}
-                title={r.title}
+                item={r}
                 subtitle={sourceLine(r.episode ? t("coll.episode", { n: r.episode }) : r.plugin_name, r.uploader)}
-                thumbnail={r.thumbnail}
-                duration={r.duration}
-                isShort={r.media_kind === "short"}
-                details={r}
-                resolving={resolvingUrl === r.webpage_url}
+                resolvingUrl={resolvingUrl}
                 onPlay={() => onPlay(r)}
-                menu={menuFor(r)}
+                menuFor={menuFor}
               />
             )
           }

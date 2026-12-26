@@ -1,12 +1,13 @@
-import type { ReactNode, RefObject } from "react";
+import type { RefObject } from "react";
 import { planRecBlocks, type RecBlock } from "../homeLayout";
 import { useI18n } from "../i18n";
-import { sourceLine } from "../mediaFormat";
 import type { RemoteVideoItem } from "../types";
 import { CollectionShelf } from "./CollectionCard";
-import { RefreshIcon, SearchIcon, ShortsIcon } from "./Icons";
-import { RemoteCard, type CardMenuItem } from "./RemoteCard";
-import { VirtualGrid } from "./VirtualGrid";
+import { RefreshIcon, SearchIcon } from "./Icons";
+import { LoadingMore } from "./LoadingMore";
+import { MixedFeed } from "./MixedFeed";
+import { OnlineCard } from "./OnlineCard";
+import type { CardMenuItem } from "./RemoteCard";
 import { CardSkeletons } from "./CardSkeletons";
 
 /** Home's recommendations: videos with rows of Shorts between them, and the
@@ -73,7 +74,6 @@ export function HomeFeed({
       {(() => {
         const recVideos = items.filter((r) => r.media_kind !== "short");
         const recShorts = items.filter((r) => r.media_kind === "short");
-        const sections: ReactNode[] = [];
         const key = `${cols.video}|${cols.short}|${layoutKey}`;
         const shownBlocks = layoutRef.current?.key === key ? layoutRef.current.blocks : [];
         const blocks = planRecBlocks(
@@ -90,79 +90,42 @@ export function HomeFeed({
         // and on top it would hold the page back.
         const shelf = collections && (
           <CollectionShelf
-            key="collections"
             title={t("lib.collectionsTitle")}
             items={collections.items}
             loading={collections.loading}
             onOpen={onOpenCollection}
           />
         );
-        for (const b of blocks) {
-          if (b.kind === "videos") {
-            sections.push(
-              <VirtualGrid
-                key={`rv-${b.start}`}
-                className="grid"
-                cols={cols.video}
-                style={b.start > 0 ? { marginTop: 22 } : undefined}
-                items={recVideos.slice(b.start, b.start + b.count)}
-                render={(r) => (
-                  <RemoteCard
-                    key={r.webpage_url}
-                    title={r.title}
-                    subtitle={sourceLine(r.plugin_name, r.uploader)}
-                    thumbnail={r.thumbnail}
-                    duration={r.duration}
-                    details={r}
-                    resolving={resolvingUrl === r.webpage_url}
-                    onPlay={() => onPlayUrl(r.webpage_url, r.title)}
-                    menu={menuFor(r)}
-                  />
-                )}
-              />,
-            );
-          } else {
-            sections.push(
-              <div key={`rs-${b.start}`} style={{ marginTop: 22 }}>
-                <h4 className="rec-sub-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <ShortsIcon size={15} />
-                  <span>{t("lib.treeShorts")}</span>
-                </h4>
-                <VirtualGrid
-                  className="grid shorts-grid"
-                  cols={cols.short}
-                  estimateRowHeight={330}
-                  items={recShorts.slice(b.start, b.start + b.count)}
-                  render={(r, i) => (
-                    <RemoteCard
-                      key={r.webpage_url}
-                      title={r.title}
-                      subtitle={r.plugin_name}
-                      thumbnail={r.thumbnail}
-                      duration={r.duration}
-                      details={r}
-                      isShort
-                      resolving={resolvingUrl === r.webpage_url}
-                      onPlay={() => onOpenShort(b.start + i)}
-                      menu={menuFor(r)}
-                    />
-                  )}
-                />
-              </div>,
-            );
-          }
-        }
-        if (items.length > 0) sections.splice(blocks[0]?.kind === "videos" ? 1 : 0, 0, shelf);
-        return sections;
+        return (
+          <MixedFeed
+            blocks={blocks}
+            videos={recVideos}
+            shorts={recShorts}
+            cols={cols}
+            shelf={items.length > 0 && shelf}
+            renderVideo={(r) => (
+              <OnlineCard
+                key={r.webpage_url}
+                item={r}
+                resolvingUrl={resolvingUrl}
+                onPlay={() => onPlayUrl(r.webpage_url, r.title)}
+                menuFor={menuFor}
+              />
+            )}
+            renderShort={(r, i) => (
+              <OnlineCard
+                key={r.webpage_url}
+                item={r}
+                subtitle={r.plugin_name}
+                resolvingUrl={resolvingUrl}
+                onPlay={() => onOpenShort(i)}
+                menuFor={menuFor}
+              />
+            )}
+          />
+        );
       })()}
-      {loadingMore && (
-        <div className="load-more-wrap" style={{ marginTop: 20 }}>
-          <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-            <RefreshIcon size={14} className="spin" />
-            <span>...</span>
-          </span>
-        </div>
-      )}
+      {loadingMore && <LoadingMore />}
     </section>
   ) : (
     <section className="remote-section">
