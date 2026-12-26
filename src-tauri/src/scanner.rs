@@ -130,7 +130,10 @@ pub(crate) fn thumb_file_name(video: &Path) -> String {
     format!("{}-w{}.jpg", hash_path_hex(video), platform::THUMB_WIDTH)
 }
 
-fn make_thumbnail(video: &Path, dur: f64, app_data: &Path) -> Option<String> {
+/// The picture of a video, made when there is none newer than the video. An
+/// empty file in its place says that the video has none (a song without a
+/// cover), so later scans do not look for one again.
+fn make_thumbnail(video: &Path, info: &platform::MediaInfo, app_data: &Path) -> Option<String> {
     let stamp = video
         .metadata()
         .and_then(|m| m.modified())
@@ -151,18 +154,23 @@ fn make_thumbnail(video: &Path, dur: f64, app_data: &Path) -> Option<String> {
             .unwrap_or(0)
             >= stamp
         {
-            return Some(out.to_string_lossy().to_string());
+            return (meta.len() > 0).then(|| out.to_string_lossy().to_string());
         }
     }
     let _ = std::fs::create_dir_all(&thumbs);
     // Full-size thumbnail from before the size was in the name.
     let _ = std::fs::remove_file(thumbs.join(format!("{}.jpg", hash_path_hex(video))));
-    let seek = if dur > 0.0 { dur * 0.25 } else { 0.0 };
+    let seek = info.duration.max(0.0) * 0.25;
     if platform::get().thumbnailer.extract_frame(video, seek, &out) {
-        Some(out.to_string_lossy().to_string())
-    } else {
-        None
+        return Some(out.to_string_lossy().to_string());
     }
+    // Only when it is known to be sound alone and the tools do work: anything
+    // else that failed may work the next time.
+    let sound_alone = info.video_codec.is_none() && info.audio_codec.is_some();
+    if sound_alone && platform::capabilities().media_tools {
+        let _ = std::fs::write(&out, b"");
+    }
+    None
 }
 
 fn remove_thumbnail(thumbs: &Path, video: &Path) {
@@ -223,7 +231,7 @@ fn read_video(
         size: file.size,
         duration: info.duration,
         modified: file.modified_ms,
-        thumbnail: make_thumbnail(&file.path, info.duration, app_data),
+        thumbnail: make_thumbnail(&file.path, &info, app_data),
         subtitle_path: sibling_subtitle(&file.path).map(|p| p.to_string_lossy().to_string()),
         progress: ratio,
         watched: ratio >= WATCHED_SHARE,
@@ -738,6 +746,33 @@ pub fn reveal_in_folder(app: AppHandle, path: String) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::utils::now_ms;
+
+    #[test]
+    fn a_picture_is_not_looked_for_again_in_what_has_none() {
+        let dir = std::env::temp_dir().join(format!("annntube-no-picture-{}", now_ms()));
+        std::fs::create_dir_all(dir.join("thumbs")).unwrap();
+        let song = dir.join("song.mp3");
+        std::fs::write(&song, b"not really a song").unwrap();
+        let picture = dir.join("thumbs").join(thumb_file_name(&song));
+        let info = platform::MediaInfo::default();
+        // Noted by an earlier scan: nothing is tried.
+        std::fs::write(&picture, b"").unwrap();
+        assert_eq!(make_thumbnail(&song, &info, &dir), None);
+        assert!(picture.exists());
+        // Not known to be sound alone: the next scan tries again.
+        std::fs::remove_file(&picture).unwrap();
+        assert_eq!(make_thumbnail(&song, &info, &dir), None);
+        assert!(!picture.exists());
+        if platform::capabilities().media_tools {
+            let sound = platform::MediaInfo {
+                audio_codec: Some("mp3".into()),
+                ..info
+            };
+            assert_eq!(make_thumbnail(&song, &sound, &dir), None);
+            assert!(picture.exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_a_video_file_can_be_deleted() {
