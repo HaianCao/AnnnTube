@@ -473,11 +473,14 @@ fn handle_client(mut stream: TcpStream) {
             respond(403, &[], b"forbidden", &mut stream);
             return;
         }
-        let referer = query_param(query, "r");
-        let ua = query_param(query, "ua");
-        let session = query_param(query, "s");
+        let link = Link {
+            referer: query_param(query, "r"),
+            user_agent: query_param(query, "ua"),
+            session: query_param(query, "s"),
+            behind: query_param(query, "b").and_then(|b| b.parse().ok()),
+        };
         if let Some(key_url) = query_param(query, "k") {
-            let up = Upstream::new(referer.as_deref(), ua.as_deref(), session.as_deref());
+            let up = Upstream::new(&link);
             let iv = query_param(query, "iv").and_then(|v| crate::hls::parse_iv(&v));
             stream_decrypted(
                 &up,
@@ -494,9 +497,7 @@ fn handle_client(mut stream: TcpStream) {
             &remote_url,
             is_head,
             range_hdr.as_deref(),
-            referer.as_deref(),
-            ua.as_deref(),
-            session.as_deref(),
+            &link,
             &mut stream,
         );
         return;
@@ -803,21 +804,26 @@ fn url_path_is_playlist(url: &str) -> bool {
 /// Points every address in an HLS playlist (segments, keys, init sections,
 /// variant playlists) back at this proxy, absolute and with the same headers,
 /// since the player would otherwise resolve relative ones against the proxy.
-fn rewrite_playlist(
-    body: &str,
-    base: &reqwest::Url,
-    referer: Option<&str>,
-    user_agent: Option<&str>,
-    session: Option<&str>,
-) -> String {
+fn rewrite_playlist(body: &str, base: &reqwest::Url, link: &Link) -> String {
+    let lists = body.contains("#EXT-X-STREAM-INF");
+    let held = link
+        .behind
+        .and_then(|secs| crate::hls::held_back(body, secs));
+    let body = held.as_deref().unwrap_or(body);
     let proxy = |u: &str| -> String {
         match base.join(u.trim()) {
-            Ok(abs) if matches!(abs.scheme(), "http" | "https") => remote_proxy_url(
-                abs.to_string(),
-                referer.map(String::from),
-                user_agent.map(String::from),
-                session.map(String::from),
-            ),
+            Ok(abs) if matches!(abs.scheme(), "http" | "https") => {
+                let mut out = remote_proxy_url(
+                    abs.to_string(),
+                    link.referer.clone(),
+                    link.user_agent.clone(),
+                    link.session.clone(),
+                );
+                if let Some(secs) = link.behind.filter(|_| lists) {
+                    out.push_str(&format!("&b={secs}"));
+                }
+                out
+            }
             _ => u.to_string(),
         }
     };
@@ -855,6 +861,16 @@ fn rewrite_playlist(
     out
 }
 
+/// What an address of this proxy says besides the target's.
+#[derive(Default)]
+struct Link {
+    referer: Option<String>,
+    user_agent: Option<String>,
+    session: Option<String>,
+    /// A live stream is given out as it was this many seconds ago.
+    behind: Option<f64>,
+}
+
 /// How the proxy asks a stream's server: with the headers its source needs.
 struct Upstream<'a> {
     referer: Option<&'a str>,
@@ -863,15 +879,11 @@ struct Upstream<'a> {
 }
 
 impl<'a> Upstream<'a> {
-    fn new(
-        referer: Option<&'a str>,
-        user_agent: Option<&'a str>,
-        session_id: Option<&str>,
-    ) -> Self {
+    fn new(link: &'a Link) -> Self {
         Upstream {
-            referer,
-            user_agent,
-            session: stream_session(session_id),
+            referer: link.referer.as_deref(),
+            user_agent: link.user_agent.as_deref(),
+            session: stream_session(link.session.as_deref()),
         }
     }
 
@@ -993,12 +1005,10 @@ fn stream_remote_proxy(
     remote_url: &str,
     is_head: bool,
     range_hdr: Option<&str>,
-    referer: Option<&str>,
-    user_agent: Option<&str>,
-    session_id: Option<&str>,
+    link: &Link,
     stream: &mut TcpStream,
 ) {
-    let up = Upstream::new(referer, user_agent, session_id);
+    let up = Upstream::new(link);
     // A playlist is rewritten whole, so it is never fetched in parts.
     let playlist_url = url_path_is_playlist(remote_url);
     let range_hdr = if playlist_url { None } else { range_hdr };
@@ -1048,7 +1058,7 @@ fn stream_remote_proxy(
             .read_to_string(&mut body)
             .is_ok();
         if read && body.trim_start().starts_with("#EXTM3U") {
-            let out = rewrite_playlist(&body, &base, referer, user_agent, session_id);
+            let out = rewrite_playlist(&body, &base, link);
             let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
                 out.len()
@@ -1521,9 +1531,11 @@ mod tests {
         let out = rewrite_playlist(
             body,
             &base,
-            Some("https://example.com/"),
-            None,
-            Some("00112233aabbccdd"),
+            &Link {
+                referer: Some("https://example.com/".into()),
+                session: Some("00112233aabbccdd".into()),
+                ..Link::default()
+            },
         );
         let enc = |v: &str| {
             percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
@@ -1540,6 +1552,21 @@ mod tests {
         assert!(out.contains("&s=00112233aabbccdd"));
         assert!(url_path_is_playlist("https://a.b/x/index.M3U8?sig=1"));
         assert!(!url_path_is_playlist("https://a.b/x.mp4?f=.m3u8"));
+    }
+
+    #[test]
+    fn a_live_stream_is_given_out_as_it_was() {
+        let base = reqwest::Url::parse("https://a.b/x.m3u8").unwrap();
+        let link = Link {
+            behind: Some(6.0),
+            ..Link::default()
+        };
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5\nhd.m3u8\n";
+        assert!(rewrite_playlist(master, &base, &link).ends_with("&b=6\n"));
+        let list: String = (0..8).map(|n| format!("#EXTINF:4,\n{n}.ts\n")).collect();
+        let out = rewrite_playlist(&format!("#EXTM3U\n{list}"), &base, &link);
+        assert_eq!(out.matches("#EXTINF").count(), 6);
+        assert!(!out.contains("&b="));
     }
 
     #[test]
@@ -1620,7 +1647,8 @@ mod tests {
                 let _ = s.write_all(&[head.as_bytes(), body].concat());
             }
         });
-        let up = Upstream::new(None, None, None);
+        let link = Link::default();
+        let up = Upstream::new(&link);
         assert_eq!(segment_key(&up, &url), None);
         let key = Some(b"0123456789abcdef".to_vec());
         assert_eq!(segment_key(&up, &url), key);
@@ -1632,7 +1660,7 @@ mod tests {
     fn encrypted_mp4_playlists_leave_decrypting_to_the_proxy() {
         let base = reqwest::Url::parse("https://cdn.example.com/v/index.m3u8").unwrap();
         let body = "#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"/k.key\",IV=0x1F\n#EXTINF:6,\n0.m4s\n";
-        let out = rewrite_playlist(body, &base, None, None, None);
+        let out = rewrite_playlist(body, &base, &Link::default());
         assert!(!out.contains("EXT-X-KEY"));
         let lines: Vec<&str> = out.lines().collect();
         assert!(lines[1].starts_with("#EXT-X-MAP") && !lines[1].contains("&k="));

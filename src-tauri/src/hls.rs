@@ -141,6 +141,41 @@ pub fn best_streams(master: &str) -> Option<(String, Option<String>)> {
     Some((uri.to_string(), sound))
 }
 
+/// Segments that stay: players start three from the end.
+const LEAST_SEGMENTS: usize = 3;
+
+/// The playlist of a live stream without its newest `secs` seconds, or less
+/// if few segments would be left. None for a playlist that is no such one.
+pub fn held_back(body: &str, secs: f64) -> Option<String> {
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let is = |tag: &str| lines.iter().any(|l| l.starts_with(tag));
+    if is("#EXT-X-ENDLIST") || is("#EXT-X-STREAM-INF") {
+        return None;
+    }
+    // Where each segment ends, and how long it is.
+    let mut segments = Vec::new();
+    let mut length = None;
+    for (n, line) in lines.iter().enumerate() {
+        if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            length = rest.split(',').next()?.trim().parse::<f64>().ok();
+        } else if !line.is_empty() && !line.starts_with('#') {
+            segments.push((n, length.take()?));
+        }
+    }
+    let mut left = secs;
+    while segments.len() > LEAST_SEGMENTS && left > 0.0 {
+        left -= segments.pop()?.1;
+    }
+    let (end, _) = segments.last()?;
+    // Parts of segments are for players close to the newest one.
+    let early = ["PART", "PRELOAD-HINT", "SERVER-CONTROL", "RENDITION-REPORT"];
+    let kept = lines[..=*end].iter().filter(|l| {
+        !l.strip_prefix("#EXT-X-")
+            .is_some_and(|tag| early.iter().any(|e| tag.starts_with(e)))
+    });
+    Some(kept.flat_map(|l| [*l, "\n"]).collect())
+}
+
 /// Decrypts a whole segment; None when the key does not fit it.
 pub fn decrypt(key: &[u8], iv: u128, data: &[u8]) -> Option<Vec<u8>> {
     cbc::Decryptor::<aes::Aes128>::new_from_slices(key, &iv.to_be_bytes())
@@ -190,6 +225,24 @@ mod tests {
         assert_eq!(picked(bare), Some(("b.m3u8".into(), None)));
         assert_eq!(picked("#EXTM3U\n#EXTINF:6,\n0.ts\n"), None);
         assert_eq!(picked("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5\n"), None);
+    }
+
+    #[test]
+    fn a_live_playlist_loses_its_newest_segments() {
+        let head = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n";
+        let list =
+            |n: usize| -> String { (0..n).map(|i| format!("#EXTINF:4.0,\n{i}.ts\n")).collect() };
+        let fast = "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n";
+        let part = "#EXT-X-PART:DURATION=1,URI=\"p.ts\"\n";
+        let live = format!("{head}{fast}{}{part}", list(6));
+        assert_eq!(
+            held_back(&live, 6.0),
+            Some(format!("{head}{}", list(4))),
+            "in whole segments"
+        );
+        assert_eq!(held_back(&live, 60.0), Some(format!("{head}{}", list(3))));
+        assert_eq!(held_back(&format!("{live}#EXT-X-ENDLIST"), 6.0), None);
+        assert_eq!(held_back("#EXTM3U\n", 6.0), None);
     }
 
     #[test]
