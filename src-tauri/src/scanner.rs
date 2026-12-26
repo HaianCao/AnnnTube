@@ -350,19 +350,6 @@ pub async fn scan_videos(
     Ok(items)
 }
 
-fn dir_size(path: &Path) -> u64 {
-    if !path.exists() {
-        return 0;
-    }
-    walkdir::WalkDir::new(path)
-        .follow_links(false)
-        .into_iter()
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| e.metadata().ok().map(|m| m.len()))
-        .sum()
-}
-
 // Off the UI thread: touches the disk or spawns a process.
 #[tauri::command(async)]
 pub fn storage_stats(root: String, app: AppHandle) -> Result<StorageStats, String> {
@@ -386,12 +373,12 @@ pub fn storage_stats(root: String, app: AppHandle) -> Result<StorageStats, Strin
         }
     }
 
-    let work_bytes = dir_size(&root_path.join(".annntube-work"));
+    let work_bytes = crate::utils::dir_size(&root_path.join(".annntube-work"));
     let db = db_path(&app);
     let db_bytes = std::fs::metadata(&db).map(|m| m.len()).unwrap_or(0);
     let thumbs_bytes = db
         .parent()
-        .map(|p| dir_size(&p.join("thumbs")))
+        .map(|p| crate::utils::dir_size(&p.join("thumbs")))
         .unwrap_or(0);
 
     Ok(StorageStats {

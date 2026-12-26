@@ -274,11 +274,12 @@ fn installer_dir() -> PathBuf {
     std::env::temp_dir().join("AnnnTube-update")
 }
 
-/// Removes the installer an update left. One that still runs, as it does when
-/// it opens the app again, is left for the next start.
+/// Removes the installer an update left. It opens the app again before it ends,
+/// so for a while it may still be running.
 pub fn remove_old_installer() {
-    std::thread::spawn(|| {
-        let _ = std::fs::remove_dir_all(installer_dir());
+    let dir = installer_dir();
+    crate::cleanup::retry(20, Duration::from_secs(3), || {
+        !dir.exists() || std::fs::remove_dir_all(&dir).is_ok()
     });
 }
 

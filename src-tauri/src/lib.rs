@@ -1,6 +1,7 @@
 #[macro_use]
 mod errors;
 mod captions;
+mod cleanup;
 mod compress;
 mod db;
 mod hls;
@@ -48,11 +49,12 @@ pub fn run() {
             if let Err(e) = db::prune_old_online_meta(&conn) {
                 eprintln!("[db] pruning online video details failed: {e}");
             }
+            cleanup::compact_db(&conn);
             app.manage(db::DbState(Mutex::new(conn)));
             plugins::clear_cookie_files(app.handle());
             plugins::prepare_engine_temp(app.handle());
             compress::reconcile_jobs(app.handle());
-            updater::remove_old_installer();
+            cleanup::run(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {

@@ -241,6 +241,22 @@ pub(super) fn finished_file_in(dir: &Path) -> Option<PathBuf> {
         .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
 }
 
+/// Deletes what downloads interrupted by closing the app left in `dir`; only
+/// those from before `before`, when it is given.
+pub fn remove_interrupted_downloads(dir: &Path, before: Option<std::time::SystemTime>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        if e.file_name()
+            .to_string_lossy()
+            .starts_with(".annntube-tmp-dl-")
+            && path.is_dir()
+            && before.is_none_or(|t| crate::cleanup::older_than(&path, t))
+        {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
 pub(super) fn remove_dir_with_retry(dir: &Path) {
     // Killed processes can hold their files for a moment on Windows.
     for _ in 0..10 {
@@ -424,19 +440,8 @@ impl<'a> DownloadJob<'a> {
         if !has_room(free) {
             return Err(disk_full(free));
         }
-        // Only one download runs at a time, so any other temp folder is a
-        // leftover from a download interrupted by closing the app.
-        if let Ok(entries) = std::fs::read_dir(dest_dir) {
-            for e in entries.flatten() {
-                if e.file_name()
-                    .to_string_lossy()
-                    .starts_with(".annntube-tmp-dl-")
-                    && e.path().is_dir()
-                {
-                    let _ = std::fs::remove_dir_all(e.path());
-                }
-            }
-        }
+        // Only one download runs at a time, so any other is a leftover.
+        remove_interrupted_downloads(dest_dir, None);
         let id = DOWNLOAD_CURRENT
             .lock()
             .ok()

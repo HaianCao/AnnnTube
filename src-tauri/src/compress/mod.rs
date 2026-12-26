@@ -246,6 +246,28 @@ fn work_dir_of(src: &Path) -> PathBuf {
     src.with_file_name(WORK_DIR).join(&key[..16])
 }
 
+/// Deletes the parts in `folder` that no job will go on with: its video is
+/// gone, or it is on the list no more. Only those from before `before`.
+pub fn remove_unused_parts(folder: &Path, jobs: &[PathBuf], before: std::time::SystemTime) {
+    let all = folder.join(WORK_DIR);
+    let Ok(entries) = std::fs::read_dir(&all) else {
+        return;
+    };
+    let used: Vec<PathBuf> = jobs
+        .iter()
+        .filter(|src| src.is_file())
+        .map(|src| work_dir_of(src))
+        .collect();
+    for dir in entries.flatten().map(|e| e.path()) {
+        let unused = !used.iter().any(|u| u.file_name() == dir.file_name());
+        if unused && dir.is_dir() && crate::cleanup::older_than(&dir, before) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    // Only when it is empty.
+    let _ = std::fs::remove_dir(all);
+}
+
 /// Describes what the parts of a job are made from. Parts made from another
 /// version of the file or with other settings must not be joined with new ones.
 fn marker_of(src: &Path, preset: &str) -> std::io::Result<String> {
@@ -818,6 +840,29 @@ mod tests {
         }
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parts_stay_only_while_a_job_can_go_on_with_them() {
+        let root = std::env::temp_dir().join(format!("annn-parts-{}", now_ms()));
+        std::fs::create_dir_all(&root).unwrap();
+        let [listed, gone, dropped] = ["a.mp4", "b.mp4", "c.mp4"].map(|n| root.join(n));
+        std::fs::write(&listed, b"x").unwrap();
+        std::fs::write(&dropped, b"x").unwrap();
+        for src in [&listed, &gone, &dropped] {
+            std::fs::create_dir_all(work_dir_of(src)).unwrap();
+        }
+        let jobs = [listed.clone(), gone.clone()];
+        let now = std::time::SystemTime::now();
+        remove_unused_parts(&root, &jobs, now - Duration::from_secs(60));
+        assert!(work_dir_of(&dropped).exists(), "made since the app started");
+        let later = now + Duration::from_secs(60);
+        remove_unused_parts(&root, &jobs, later);
+        assert!(work_dir_of(&listed).exists());
+        assert!(!work_dir_of(&gone).exists() && !work_dir_of(&dropped).exists());
+        remove_unused_parts(&root, &[], later);
+        assert!(!root.join(WORK_DIR).exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

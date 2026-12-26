@@ -67,6 +67,9 @@ fn remove_replaced_engines(bin: &Path) {
             let _ = std::fs::remove_dir_all(left.path());
         }
     }
+    let zip = bin.join(UNPACKED_ASSET);
+    let _ = std::fs::remove_file(zip.with_extension("download"));
+    let _ = std::fs::remove_file(zip);
     let Some(current) = unpacked_engine(bin) else {
         return;
     };

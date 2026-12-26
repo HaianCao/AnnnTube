@@ -656,29 +656,34 @@ pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), Stri
     Ok(())
 }
 
+fn default_library_root(app: &AppHandle) -> PathBuf {
+    let videos = app.path().video_dir().map(|p| p.join("AnnnTube"));
+    videos.unwrap_or_else(|_| {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join("videos")
+    })
+}
+
+/// The library's folder: the one chosen, or the app's own.
+pub fn library_root(app: &AppHandle, conn: &Connection) -> PathBuf {
+    setting(conn, "library_root")
+        .filter(|s| !s.trim().is_empty())
+        .map_or_else(|| default_library_root(app), PathBuf::from)
+}
+
 #[tauri::command]
 pub fn app_paths(app: AppHandle, db: State<'_, DbState>) -> Result<AppPaths, String> {
     let db_file = db_path(&app);
-    let default_root = app
-        .path()
-        .video_dir()
-        .map(|p| p.join("AnnnTube"))
-        .unwrap_or_else(|_| {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join("videos")
-        });
+    let default_root = default_library_root(&app);
     let _ = std::fs::create_dir_all(&default_root);
-    let default_str = default_root.to_string_lossy().to_string();
-    let active_root =
-        db.0.lock()
-            .ok()
-            .and_then(|conn| setting(&conn, "library_root"))
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| default_str.clone());
-    sync_library_root_hint(&app, &active_root);
+    let active_root = match db.0.lock() {
+        Ok(conn) => library_root(&app, &conn),
+        Err(_) => default_root.clone(),
+    };
+    sync_library_root_hint(&app, &active_root.to_string_lossy());
     Ok(AppPaths {
-        default_root: default_str,
+        default_root: default_root.to_string_lossy().to_string(),
         db_dir: db_file
             .parent()
             .map(|p| p.to_string_lossy().to_string())
