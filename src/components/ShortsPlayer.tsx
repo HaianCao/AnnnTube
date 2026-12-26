@@ -198,6 +198,21 @@ export function ShortsPlayer({
     else v.pause();
   }, []);
 
+  /** Moves the separate audio to the video's time. Never one still seeking: a
+   *  seek on top of another starts its load again, and it may never play. */
+  const matchAudio = () => {
+    const a = audioRef.current;
+    const v = videoRef.current;
+    if (!a || !v || a.seeking) return;
+    if (Math.abs(a.currentTime - v.currentTime) > 0.25) a.currentTime = v.currentTime;
+  };
+
+  /** Plays it along with the video. */
+  const playAudio = () => {
+    const a = audioRef.current;
+    if (a?.paused && !videoRef.current?.paused) void a.play().catch(() => undefined);
+  };
+
   const skip = useCallback((by: number) => {
     const v = videoRef.current;
     if (v && Number.isFinite(v.duration)) v.currentTime = Math.min(v.duration, Math.max(0, v.currentTime + by));
@@ -346,46 +361,26 @@ export function ShortsPlayer({
               onLoadedMetadata={(e) => mini?.fit(e.currentTarget)}
               onPlay={() => {
                 setPaused(false);
-                const a = audioRef.current;
-                const v = videoRef.current;
-                if (a && audioSrc && v) {
-                  a.currentTime = v.currentTime;
-                  void a.play().catch(() => undefined);
-                }
+                matchAudio();
+                playAudio();
               }}
               onPause={() => {
                 setPaused(true);
                 audioRef.current?.pause();
               }}
-              onSeeked={() => {
-                if (audioRef.current && videoRef.current) {
-                  audioRef.current.currentTime = videoRef.current.currentTime;
-                }
-              }}
+              onSeeked={matchAudio}
               onWaiting={() => {
                 audioRef.current?.pause();
               }}
               onPlaying={() => {
-                const a = audioRef.current;
-                const v = videoRef.current;
-                if (a && audioSrc && v && !v.paused) {
-                  if (Math.abs(a.currentTime - v.currentTime) > 0.25) {
-                    a.currentTime = v.currentTime;
-                  }
-                  void a.play().catch(() => undefined);
-                }
+                matchAudio();
+                playAudio();
               }}
               onTimeUpdate={() => {
-                const a = audioRef.current;
-                const v = videoRef.current;
-                if (a && audioSrc && v) {
-                  if (Math.abs(a.currentTime - v.currentTime) > 0.25) {
-                    a.currentTime = v.currentTime;
-                  }
-                  if (!v.paused && a.paused) {
-                    void a.play().catch(() => undefined);
-                  }
-                }
+                // One still loading has not caught up yet: moving it again
+                // would start its load over.
+                if ((audioRef.current?.readyState ?? 0) >= 3) matchAudio();
+                playAudio();
               }}
             />
           )}

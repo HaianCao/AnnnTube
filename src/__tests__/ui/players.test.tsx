@@ -144,6 +144,41 @@ describe("ShortsPlayer", () => {
     expect(container.querySelector(".shorts-title")!.textContent).toBe("x");
   });
 
+  it("does not move a separate sound that is still on its way", async () => {
+    fakeBackend({
+      add_history: () => null,
+      upsert_media_meta: () => null,
+      plugin_resolve: (a) => ({ webpage_url: a.url, plugin_id: "demo", title: "x", stream_url: "https://cdn/v", audio_url: "https://cdn/a", duration: 20 }),
+      remote_proxy_url: (a) => `http://127.0.0.1/remote?u=${String(a.url)}`,
+    });
+    const { container } = renderApp(<ShortsPlayer items={[short("a")]} initialIndex={0} onClose={vi.fn()} />);
+    const [v, a] = await waitFor(() => {
+      const found = [container.querySelector("video"), container.querySelector("audio")];
+      expect(found).not.toContain(null);
+      return found as HTMLMediaElement[];
+    });
+    let [seeking, ready, seeks, at] = [false, 0, 0, 0];
+    Object.defineProperties(a, {
+      seeking: { get: () => seeking },
+      readyState: { get: () => ready },
+      currentTime: { get: () => at, set: (t: number) => void ((at = t), seeks++) },
+    });
+    v.currentTime = 10;
+    fireEvent.timeUpdate(v);
+    expect(seeks).toBe(0);
+    fireEvent.seeked(v);
+    expect(at).toBe(10);
+    seeking = true;
+    ready = 4;
+    v.currentTime = 15;
+    fireEvent.timeUpdate(v);
+    fireEvent.playing(v);
+    expect(seeks).toBe(1);
+    seeking = false;
+    fireEvent.timeUpdate(v);
+    expect(at).toBe(15);
+  });
+
   it("does not start a Short over when more are loaded behind it", async () => {
     const backend = fakeBackend({
       add_history: () => null,
