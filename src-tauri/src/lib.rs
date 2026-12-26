@@ -52,6 +52,7 @@ pub fn run() {
             plugins::clear_cookie_files(app.handle());
             plugins::prepare_engine_temp(app.handle());
             compress::reconcile_jobs(app.handle());
+            updater::remove_old_installer();
             Ok(())
         })
         .on_window_event(|window, event| match event {

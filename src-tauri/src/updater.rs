@@ -270,12 +270,24 @@ fn validate_build(build: &PlatformBuild) -> Result<(), String> {
     Ok(())
 }
 
+fn installer_dir() -> PathBuf {
+    std::env::temp_dir().join("AnnnTube-update")
+}
+
+/// Removes the installer an update left. One that still runs, as it does when
+/// it opens the app again, is left for the next start.
+pub fn remove_old_installer() {
+    std::thread::spawn(|| {
+        let _ = std::fs::remove_dir_all(installer_dir());
+    });
+}
+
 fn download_installer(
     app: &AppHandle,
     version: &str,
     build: &PlatformBuild,
 ) -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join("AnnnTube-update");
+    let dir = installer_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let safe_version: String = version
         .chars()
