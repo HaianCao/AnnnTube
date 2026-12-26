@@ -5,6 +5,7 @@
 
 mod cues;
 mod live;
+mod service;
 mod sound;
 mod speech;
 mod voice;

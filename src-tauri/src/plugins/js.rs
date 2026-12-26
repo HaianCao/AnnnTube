@@ -769,6 +769,22 @@ impl JsScript {
         }
     }
 
+    /// The keys and tokens the user saved for it, which no message may show.
+    pub fn secrets(&self) -> Vec<String> {
+        let Some((fields, path)) = &self.settings else {
+            return Vec::new();
+        };
+        let values = super::settings::effective(fields, path);
+        fields
+            .iter()
+            .filter(|f| f.kind == "secret")
+            // Scripts trim what was pasted.
+            .filter_map(|f| values.get(&f.key)?.as_str().map(str::trim))
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
     /// Evaluates the script in a fresh sandbox and runs `f` inside it.
     fn with_context<R>(
         &self,
