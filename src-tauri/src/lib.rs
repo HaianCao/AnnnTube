@@ -1,5 +1,8 @@
 #[macro_use]
 mod errors;
+// Nothing starts it yet.
+#[allow(dead_code)]
+mod captions;
 mod compress;
 mod db;
 mod hls;
