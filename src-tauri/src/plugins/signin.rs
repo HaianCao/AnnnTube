@@ -54,10 +54,7 @@ impl SignInSite {
     }
 
     pub(super) fn owns(&self, host: &str) -> bool {
-        let host = host.trim_start_matches('.');
-        self.domains
-            .iter()
-            .any(|d| host == d || host.ends_with(&format!(".{d}")))
+        super::headers::host_allowed(host.trim_start_matches('.'), &self.domains)
     }
 }
 
@@ -70,10 +67,7 @@ pub(super) fn signed_in_key(id: &str) -> String {
 pub(super) fn get_plugin_cookies(db: &DbState, info: &PluginInfo) -> Cookies {
     if crate::platform::SIGN_IN_WINDOW {
         if let Some(site) = SignInSite::of(info) {
-            let signed_in =
-                db.0.lock()
-                    .is_ok_and(|c| setting(&c, &signed_in_key(&site.id)).as_deref() == Some("1"));
-            if signed_in {
+            if signed_in(db, &site.id) {
                 return Cookies::Session(Arc::new(site));
             }
         }
@@ -170,7 +164,7 @@ impl Cookies {
                     before.as_deref().unwrap_or("").lines().collect();
                 let new = text.lines().filter(|l| !old.contains(l)).count();
                 // Signed out of meanwhile: nothing is kept.
-                if signed_in(app, &site.id) {
+                if signed_in(&app.state::<DbState>(), &site.id) {
                     keep_session(&site.id, Some(text));
                 }
                 logs::error(
@@ -243,11 +237,12 @@ fn may_renew(id: &str) -> bool {
     true
 }
 
-fn signed_in(app: &AppHandle, id: &str) -> bool {
-    app.state::<DbState>()
-        .0
-        .lock()
-        .is_ok_and(|c| setting(&c, &signed_in_key(id)).as_deref() == Some("1"))
+fn noted_signed_in(conn: &rusqlite::Connection, id: &str) -> bool {
+    setting(conn, &signed_in_key(id)).as_deref() == Some("1")
+}
+
+fn signed_in(db: &DbState, id: &str) -> bool {
+    db.0.lock().is_ok_and(|conn| noted_signed_in(&conn, id))
 }
 
 fn cookie_file_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -349,7 +344,7 @@ fn set_signed_in(app: &AppHandle, id: &str, on: bool) {
     let Ok(conn) = db.0.lock() else {
         return;
     };
-    let was = setting(&conn, &signed_in_key(id)).as_deref() == Some("1");
+    let was = noted_signed_in(&conn, id);
     let saved = if on {
         write_setting(&conn, &signed_in_key(id), "1")
     } else {
@@ -401,10 +396,7 @@ pub fn plugin_account(db: State<'_, DbState>, id: String) -> &'static str {
     if let Some(state) = under_way(&id) {
         return state;
     }
-    let on =
-        db.0.lock()
-            .is_ok_and(|c| setting(&c, &signed_in_key(&id)).as_deref() == Some("1"));
-    if on {
+    if signed_in(&db, &id) {
         "signed_in"
     } else {
         "signed_out"

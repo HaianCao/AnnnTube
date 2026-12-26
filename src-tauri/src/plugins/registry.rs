@@ -1,4 +1,5 @@
 use super::{PluginCapabilities, PluginContext, PluginInfo, RemoteVideoItem, SourcePlugin};
+use crate::utils::{is_web_link, url_encode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -272,13 +273,10 @@ pub struct SuggestPage {
 
 impl SuggestPage {
     pub fn link(&self, query: &str, lang: &str, region: &str) -> String {
-        let enc = |v: &str| {
-            percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
-        };
         self.url_template
-            .replace("{lang}", &enc(lang))
-            .replace("{region}", &enc(region))
-            .replace("{query}", &enc(query))
+            .replace("{lang}", &url_encode(lang))
+            .replace("{region}", &url_encode(region))
+            .replace("{query}", &url_encode(query))
     }
 
     /// The list in an answer of the page.
@@ -439,7 +437,6 @@ impl YtdlpOptions {
     }
 }
 
-/// `s` without `tail` at its end, whatever the case of its ASCII letters.
 /// Whether `title` names a tab of `channel`: "<channel> - <tab>".
 fn is_tab_of(title: &str, channel: &str) -> bool {
     !channel.trim().is_empty()
@@ -448,6 +445,7 @@ fn is_tab_of(title: &str, channel: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(" - "))
 }
 
+/// `s` without `tail` at its end, whatever the case of its ASCII letters.
 fn without_tail(mut s: String, tail: &str) -> String {
     let start = s.len().saturating_sub(tail.len());
     if s.get(start..)
@@ -601,6 +599,16 @@ pub struct DynamicYtdlpAdapter {
 }
 
 impl DynamicYtdlpAdapter {
+    /// What yt-dlp lists for this source, read as `opts` say.
+    fn listed<'a>(&'a self, opts: &'a YtdlpOptions) -> super::providers::ListSource<'a> {
+        super::providers::ListSource {
+            id: &self.manifest.id,
+            name: &self.manifest.name,
+            opts,
+            markers: short_markers(&self.manifest),
+        }
+    }
+
     /// The video's embedded player and how to ask for it, for a site that
     /// shows the video's own page to signed-in users only.
     fn embedded<'a>(
@@ -651,19 +659,17 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         };
         let short_only = super::only_shorts(&self.manifest.media_types);
         let opts = self.manifest.ytdlp.clone().unwrap_or_default();
-        let markers = short_markers(&self.manifest);
+        let source = self.listed(&opts);
         let run = |target: &str, all_short: bool| {
-            super::providers::ytdlp_search(
+            super::providers::ytdlp_list(
                 ctx,
-                &self.manifest.id,
-                &self.manifest.name,
-                &opts,
-                &markers,
-                target,
+                &source,
+                &[target],
                 limit,
                 offset,
                 short_only || all_short,
             )
+            .map(|l| l.items)
         };
         let end = offset.saturating_add(limit);
         let by_prefix = |q: &str| format!("{prefix}{end}:{q}");
@@ -692,17 +698,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
                     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
                     let (found, searched) = std::thread::scope(|s| {
                         let pages = s.spawn(|| {
-                            super::providers::ytdlp_list_all(
-                                ctx,
-                                &self.manifest.id,
-                                &self.manifest.name,
-                                &opts,
-                                &markers,
-                                &rest,
-                                limit,
-                                offset,
-                                true,
-                            )
+                            super::providers::ytdlp_list(ctx, &source, &rest, limit, offset, true)
                         });
                         let searched = run(&by_prefix(&shorts_query()), false);
                         (pages.join(), searched)
@@ -802,11 +798,8 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         let short_only = super::only_shorts(&self.manifest.media_types);
         let page = super::providers::ytdlp_list(
             ctx,
-            &self.manifest.id,
-            &self.manifest.name,
-            &opts,
-            &short_markers(&self.manifest),
-            &target,
+            &self.listed(&opts),
+            &[target.as_str()],
             limit,
             offset,
             short_only,
@@ -855,11 +848,8 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         if let Some(page) = page {
             let items = super::providers::ytdlp_list(
                 ctx,
-                &self.manifest.id,
-                &self.manifest.name,
-                &opts,
-                &short_markers(&self.manifest),
-                &page,
+                &self.listed(&opts),
+                &[page.as_str()],
                 limit.saturating_add(1),
                 0,
                 false,
@@ -895,11 +885,8 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         let list = || {
             super::providers::ytdlp_list(
                 ctx,
-                &self.manifest.id,
-                &self.manifest.name,
-                &opts,
-                &short_markers(&self.manifest),
-                &url,
+                &self.listed(&opts),
+                &[url.as_str()],
                 limit,
                 offset,
                 short_only,
@@ -936,20 +923,16 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         if q.is_empty() || pages.is_empty() {
             return Ok(Vec::new());
         }
-        let enc = percent_encoding::utf8_percent_encode(q, percent_encoding::NON_ALPHANUMERIC)
-            .to_string();
+        let q = url_encode(q);
         let per = (limit / pages.len() as u32).max(1);
         let mut out = Vec::new();
         let mut first_err = None;
         for page in &pages {
-            let url = page.url_template.replace("{query}", &enc);
+            let url = page.url_template.replace("{query}", &q);
             match super::providers::ytdlp_list(
                 ctx,
-                &self.manifest.id,
-                &self.manifest.name,
-                &opts,
-                &super::ShortMarkers::default(),
-                &url,
+                &self.listed(&opts),
+                &[url.as_str()],
                 per,
                 offset,
                 false,
@@ -1201,16 +1184,13 @@ pub fn shorts_page_links(template: &str, query: &str, tries: u32) -> Vec<String>
     if q.is_empty() {
         return Vec::new();
     }
-    let enc = |v: &str| {
-        percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
-    };
-    let with_query = template.replace("{query}", &enc(q));
+    let with_query = template.replace("{query}", &url_encode(q));
     if !template.contains("{hashtag}") {
         return vec![with_query];
     }
     hashtag_candidates(q, tries.clamp(1, MAX_HASHTAG_TRIES) as usize)
         .into_iter()
-        .map(|h| with_query.replace("{hashtag}", &enc(&h)))
+        .map(|h| with_query.replace("{hashtag}", &url_encode(&h)))
         .collect()
 }
 
@@ -1230,16 +1210,19 @@ fn validate_id_template(field: &str, t: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
+/// Whether `url` is a page of one of the source's domains.
+fn on_domains_of(m: &PluginManifest, url: &reqwest::Url) -> bool {
+    url.host_str()
+        .is_some_and(|h| super::headers::host_allowed(h, &m.domains))
+}
+
 /// Whether `url` is a plain https link to one of the source's domains.
 fn on_own_domains(m: &PluginManifest, url: &str) -> bool {
     reqwest::Url::parse(url).is_ok_and(|u| {
-        let host = u.host_str().unwrap_or("");
         u.scheme() == "https"
             && u.username().is_empty()
             && u.password().is_none()
-            && m.domains
-                .iter()
-                .any(|d| host == d || host.ends_with(&format!(".{d}")))
+            && on_domains_of(m, &u)
     })
 }
 
@@ -1314,14 +1297,7 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
     }
     if let Some(rule) = &o.related_url_rule {
         validate_url_rules(std::slice::from_ref(rule))?;
-        let filled = rule.replace.replace('$', "");
-        let own = reqwest::Url::parse(&filled).is_ok_and(|u| {
-            let host = u.host_str().unwrap_or("");
-            m.domains
-                .iter()
-                .any(|d| host == d || host.ends_with(&format!(".{d}")))
-        });
-        if !own {
+        if !on_own_domains(m, &rule.replace.replace('$', "")) {
             return Err("ytdlp.related_url_rule must point to one of the domains".into());
         }
     }
@@ -1339,13 +1315,7 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
         }
     }
     if let Some(t) = &o.shorts_url_template {
-        let url = validate_query_template(t)?;
-        let host = url.host_str().unwrap_or("");
-        if !m
-            .domains
-            .iter()
-            .any(|d| host == d || host.ends_with(&format!(".{d}")))
-        {
+        if !on_domains_of(m, &validate_query_template(t)?) {
             return Err("shorts_url_template must point to one of the domains".into());
         }
     }
@@ -1374,23 +1344,12 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
         let url = validate_query_template(&c.url_template).map_err(|_| {
             "collection_search.url_template must be an https:// link with {query}".to_string()
         })?;
-        let host = url.host_str().unwrap_or("");
-        if !m
-            .domains
-            .iter()
-            .any(|d| host == d || host.ends_with(&format!(".{d}")))
-        {
+        if !on_domains_of(m, &url) {
             return Err("collection_search.url_template must point to one of the domains".into());
         }
     }
     if let Some(t) = &o.watch_url_template {
-        let url = validate_id_template("watch_url_template", t)?;
-        let host = url.host_str().unwrap_or("");
-        let own = m
-            .domains
-            .iter()
-            .any(|d| host == d || host.ends_with(&format!(".{d}")));
-        if !own {
+        if !on_domains_of(m, &validate_id_template("watch_url_template", t)?) {
             return Err("watch_url_template must point to one of the domains".into());
         }
     }
@@ -1751,7 +1710,7 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
             .map(|b| b.to_vec())
             .map_err(|_| err!("registry.fetch"))
     };
-    let raw_bytes = if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+    let raw_bytes = if !is_web_link(trimmed) {
         let p = Path::new(local_path);
         if p.is_file() {
             std::fs::read(p).map_err(|e| err!("registry.readLocal", e = e))?

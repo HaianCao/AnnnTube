@@ -4,7 +4,7 @@ use super::{
     classify_media_kind, details, PluginCapabilities, PluginContext, PluginInfo, RemoteVideoItem,
     ShortMarkers, SourcePlugin,
 };
-use crate::utils::run_output_with_timeout;
+use crate::utils::{is_web_link, run_output_with_timeout};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -64,32 +64,12 @@ impl Drop for SearchSlot {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn ytdlp_search(
-    ctx: &PluginContext<'_>,
-    plugin_id: &str,
-    plugin_name: &str,
-    opts: &YtdlpOptions,
-    markers: &ShortMarkers,
-    // What yt-dlp reads: a search like `ytsearch20:cats`, or a page link.
-    target: &str,
-    limit: u32,
-    offset: u32,
-    // Every result is a Short (a Shorts-only source or page).
-    short_only: bool,
-) -> Result<Vec<RemoteVideoItem>, String> {
-    ytdlp_list(
-        ctx,
-        plugin_id,
-        plugin_name,
-        opts,
-        markers,
-        target,
-        limit,
-        offset,
-        short_only,
-    )
-    .map(|l| l.items)
+/// The source a list is made for, and how its extension reads one.
+pub struct ListSource<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub opts: &'a YtdlpOptions,
+    pub markers: ShortMarkers,
 }
 
 /// Whether a source's `locale_extractor_args` value made a listing fail
@@ -121,6 +101,13 @@ fn errors_in(stderr: &str) -> String {
     }
 }
 
+/// A page's name as yt-dlp gives it, which for a hashtag's is as in its link.
+fn page_name(raw: &str) -> String {
+    percent_encoding::percent_decode_str(raw)
+        .decode_utf8_lossy()
+        .into_owned()
+}
+
 /// What yt-dlp listed.
 pub struct Listing {
     pub items: Vec<RemoteVideoItem>,
@@ -132,47 +119,25 @@ pub struct Listing {
     pub listed: usize,
 }
 
-/// Same as `ytdlp_list_all` for one page.
-#[allow(clippy::too_many_arguments)]
+/// Lists what yt-dlp reads in `targets` (searches like `ytsearch20:cats`, or
+/// page links) one after another in a single yt-dlp, `limit` from each:
+/// starting it takes seconds on some computers, each page about one. The name
+/// it gives is the first page's. `short_only`: every result is a Short (a
+/// Shorts-only source or page).
 pub fn ytdlp_list(
     ctx: &PluginContext<'_>,
-    plugin_id: &str,
-    plugin_name: &str,
-    opts: &YtdlpOptions,
-    markers: &ShortMarkers,
-    target: &str,
-    limit: u32,
-    offset: u32,
-    short_only: bool,
-) -> Result<Listing, String> {
-    ytdlp_list_all(
-        ctx,
-        plugin_id,
-        plugin_name,
-        opts,
-        markers,
-        &[target],
-        limit,
-        offset,
-        short_only,
-    )
-}
-
-/// Lists pages one after another in a single yt-dlp, `limit` from each:
-/// starting it takes seconds on some computers, each page about one. The name
-/// it gives is the first page's.
-#[allow(clippy::too_many_arguments)]
-pub fn ytdlp_list_all(
-    ctx: &PluginContext<'_>,
-    plugin_id: &str,
-    plugin_name: &str,
-    opts: &YtdlpOptions,
-    markers: &ShortMarkers,
+    source: &ListSource<'_>,
     targets: &[&str],
     limit: u32,
     offset: u32,
     short_only: bool,
 ) -> Result<Listing, String> {
+    let ListSource {
+        id: plugin_id,
+        name: plugin_name,
+        opts,
+        markers,
+    } = source;
     let start = offset.saturating_add(1);
     let end = offset.saturating_add(limit);
     let run = |locale_args: Option<&str>| {
@@ -251,11 +216,7 @@ pub fn ytdlp_list_all(
                 .as_str()
                 .or_else(|| v["playlist"].as_str())
                 .filter(|t| !t.trim().is_empty())
-                .map(|t| {
-                    percent_encoding::percent_decode_str(t)
-                        .decode_utf8_lossy()
-                        .into_owned()
-                });
+                .map(page_name);
         }
         let id = v["id"].as_str().unwrap_or_default().to_string();
         let uploader = v["uploader"]
@@ -269,28 +230,18 @@ pub fn ytdlp_list_all(
             .filter(|t| !t.trim().is_empty())
             .map(String::from)
             .or_else(|| {
-                // yt-dlp keeps a hashtag page's name as it appears in the link.
                 v["playlist_title"]
                     .as_str()
                     .filter(|t| !t.trim().is_empty())
-                    .map(|t| {
-                        percent_encoding::percent_decode_str(t)
-                            .decode_utf8_lossy()
-                            .into_owned()
-                    })
+                    .map(page_name)
             })
             .unwrap_or_else(|| "Video".into());
         let title = details::clean_title(&raw_title, uploader.as_deref());
-        let Some(webpage_url) = v["url"]
-            .as_str()
-            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        let Some(webpage_url) = [&v["url"], &v["webpage_url"]]
+            .into_iter()
+            .filter_map(|u| u.as_str())
+            .find(|u| is_web_link(u))
             .map(String::from)
-            .or_else(|| {
-                v["webpage_url"]
-                    .as_str()
-                    .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-                    .map(String::from)
-            })
             .or_else(|| {
                 opts.watch_url_template
                     .as_deref()
@@ -332,15 +283,15 @@ pub fn ytdlp_list_all(
         let media_kind = classify_media_kind(&webpage_url, &title, duration, short_only, markers);
         results.push(RemoteVideoItem {
             id,
-            plugin_id: plugin_id.into(),
-            plugin_name: plugin_name.into(),
+            plugin_id: plugin_id.to_string(),
+            plugin_name: plugin_name.to_string(),
             title,
             webpage_url,
             thumbnail,
             duration,
             uploader,
             media_kind,
-            tags: vec![plugin_id.into()],
+            tags: vec![plugin_id.to_string()],
             score: 1.0 - (idx as f32 * 0.01),
             collection_kind: None,
             item_count: v["playlist_count"]
@@ -440,7 +391,7 @@ impl SourcePlugin for LocalPlugin {
 
     fn matches_url(&self, url: &str) -> bool {
         let lower = url.trim().to_lowercase();
-        !(lower.starts_with("http://") || lower.starts_with("https://"))
+        !is_web_link(&lower)
     }
 }
 

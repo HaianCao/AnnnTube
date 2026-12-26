@@ -313,9 +313,7 @@ fn look(
         items.retain(|i| i.media_kind != "collection");
         Ok(Page {
             title: c.title,
-            thumbnail: c
-                .thumbnail
-                .filter(|t| t.starts_with("https://") || t.starts_with("http://")),
+            thumbnail: c.thumbnail.filter(|t| crate::utils::is_web_link(t)),
             items,
             to_end,
         })
@@ -354,7 +352,7 @@ pub fn follow_collection(
         .or_else(|| link_kind(&info, &url))
         .unwrap_or(CollectionKind::Playlist);
     let title: String = title.trim().chars().take(200).collect();
-    let thumbnail = thumbnail.filter(|t| t.starts_with("https://") || t.starts_with("http://"));
+    let thumbnail = thumbnail.filter(|t| crate::utils::is_web_link(t));
     let link = all_link_keys(&app).key(&url);
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let count: i64 = conn
@@ -435,12 +433,7 @@ pub fn mark_follows_seen(db: State<'_, DbState>, as_of: i64) -> Result<(), Strin
 }
 
 fn mark_seen(conn: &Connection, now: i64) -> Result<(), String> {
-    conn.execute(
-        "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2",
-        params![SEEN_AT, now.to_string()],
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+    crate::db::write_setting(conn, SEEN_AT, &now.to_string())
 }
 
 /// Lets the next look begin once this one ended, however it did.

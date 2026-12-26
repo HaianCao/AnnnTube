@@ -605,10 +605,7 @@ pub trait SourcePlugin: Send + Sync {
         let Some(host) = extract_url_host(url) else {
             return false;
         };
-        self.info().domains.iter().any(|d| {
-            let dl = d.trim().to_lowercase();
-            host == dl || host.ends_with(&format!(".{dl}"))
-        })
+        headers::host_allowed(&host, &self.info().domains)
     }
 
     fn search(

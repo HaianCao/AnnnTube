@@ -48,6 +48,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -208,7 +209,7 @@ struct HostEnv {
     /// The user's settings for the plugin, as JSON, read when the call starts.
     settings_json: String,
     deadline: Instant,
-    requests: Mutex<u32>,
+    requests: AtomicU32,
 }
 
 #[derive(Deserialize)]
@@ -436,12 +437,8 @@ impl HostEnv {
         let url =
             reqwest::Url::parse(req.url.trim()).map_err(|_| format!("Invalid URL: {}", req.url))?;
         check_plugin_url(&url, allowed, self.local_network)?;
-        {
-            let mut n = self.requests.lock().map_err(|e| e.to_string())?;
-            *n += 1;
-            if *n > MAX_REQUESTS_PER_CALL {
-                return Err("The plugin sent too many requests in one call".into());
-            }
+        if self.requests.fetch_add(1, Ordering::Relaxed) >= MAX_REQUESTS_PER_CALL {
+            return Err("The plugin sent too many requests in one call".into());
         }
         if req.account && self.account.is_none() {
             return Err("The user is not signed in, or the plugin has not declared the 'account' permission".into());
@@ -821,7 +818,7 @@ impl JsScript {
                 None => "{}".into(),
             },
             deadline,
-            requests: Mutex::new(0),
+            requests: AtomicU32::new(0),
         });
         context.with(|ctx| {
             install_host(&ctx, env).map_err(|e| js_error(&ctx, e))?;
@@ -1120,7 +1117,7 @@ pub(super) fn suggested_by_page(
         account: None,
         settings_json: "{}".into(),
         deadline: Instant::now() + SUGGEST_TIMEOUT,
-        requests: Mutex::new(0),
+        requests: AtomicU32::new(0),
     };
     let url = spec.link(query, &locale.lang, &locale.region);
     let asked = serde_json::from_value(serde_json::json!({ "url": url }));
@@ -1640,7 +1637,7 @@ mod tests {
             account: None,
             settings_json: "{}".into(),
             deadline: Instant::now() + Duration::from_secs(10),
-            requests: Mutex::new(0),
+            requests: AtomicU32::new(0),
         };
 
         // 127.0.0.1 is allowed, localhost is not: the redirect must be refused.
@@ -1749,7 +1746,7 @@ mod tests {
             account: None,
             settings_json: "{}".into(),
             deadline: Instant::now() + Duration::from_secs(10),
-            requests: Mutex::new(0),
+            requests: AtomicU32::new(0),
         };
         let err = env.http(r#"{"url":"http://localhost:9/"}"#).unwrap_err();
         assert!(err.contains("local_network"), "{err}");
@@ -1877,7 +1874,7 @@ mod tests {
                         account: None,
                         settings_json: "{}".into(),
                         deadline: Instant::now() + Duration::from_secs(10),
-                        requests: Mutex::new(0),
+                        requests: AtomicU32::new(0),
                         storage_path: Some(path),
                     };
                     for n in 0..10 {

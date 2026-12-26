@@ -250,7 +250,7 @@ pub(super) fn title_words(title: &str) -> Vec<String> {
 pub(super) fn topic_words(title: &str) -> Vec<String> {
     title_words(title)
         .into_iter()
-        .filter(|w| w.chars().count() >= 2 && !w.chars().all(|c| c.is_numeric()) && !is_noise(w))
+        .filter(|w| means_something(w))
         .collect()
 }
 
@@ -284,7 +284,6 @@ pub(super) fn title_phrases(title: &str) -> std::collections::HashSet<String> {
 pub(super) fn lead_phrase(title: &str) -> Option<String> {
     title_parts(title).into_iter().find_map(|words| {
         let start = words.iter().position(|w| means_something(w))?;
-        let mut taken = Vec::new();
         let mut meaningful = 0;
         let mut end = start;
         for (i, w) in words.iter().enumerate().skip(start) {
@@ -296,11 +295,7 @@ pub(super) fn lead_phrase(title: &str) -> Option<String> {
                 }
             }
         }
-        if meaningful < 2 {
-            return None;
-        }
-        taken.extend_from_slice(&words[start..=end]);
-        Some(taken.join(" "))
+        (meaningful >= 2).then(|| words[start..=end].join(" "))
     })
 }
 
