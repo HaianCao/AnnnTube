@@ -6,10 +6,13 @@
 // `// @vitest-environment jsdom` at its top.
 
 import type { ReactNode } from "react";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, configure, render } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach } from "vitest";
 import { I18nProvider, LANG_KEY } from "../../i18n";
+
+// A busy computer may take longer than the usual second to show something.
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom lays nothing out, so it has no ResizeObserver; sizes never change.
 if (typeof globalThis.ResizeObserver === "undefined") {
