@@ -64,7 +64,7 @@ Your site is missing? [Write an extension](https://github.com/HaianCao/annntube-
 
 - No AnnnTube account, and no server of ours in between.
 - History, progress, what you follow and your library are kept on your computer.
-- Sources see what any visitor shows them: your searches, the topics Home looks up for you, the channels
+- Sources see what any visitor shows them: your searches (as you type them, unless you turn that off in Settings), the topics Home looks up for you, the channels
   you follow in the app and the videos you open. The app also asks GitHub for updates, extensions and yt-dlp.
 - The code is all here, under the [GPL-3.0](LICENSE).
 
