@@ -248,7 +248,7 @@ pub const WATCHED_SHARE: f64 = 0.95;
 /// user watched, so without that they would only pile up. Library files are
 /// left alone. Returns how many went.
 pub fn prune_online_meta(conn: &Connection, before: i64) -> Result<usize, String> {
-    conn.execute(
+    let gone = conn.execute(
         "DELETE FROM media_meta
          WHERE source_id <> 'local'
            AND (uri LIKE 'http://%' OR uri LIKE 'https://%')
@@ -258,7 +258,17 @@ pub fn prune_online_meta(conn: &Connection, before: i64) -> Result<usize, String
                            WHERE p.path = media_meta.uri AND NOT (p.dur > 1 AND p.pos >= p.dur * ?2))",
         params![before, WATCHED_SHARE],
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    // The captions made of a video hold all that was said in it.
+    conn.execute(
+        "DELETE FROM captions
+         WHERE (uri LIKE 'http://%' OR uri LIKE 'https://%')
+           AND updated_at < ?1
+           AND NOT EXISTS (SELECT 1 FROM media_meta m WHERE m.uri = captions.uri)",
+        params![before],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(gone)
 }
 
 /// `prune_online_meta` for what was last played over a month ago.
@@ -542,14 +552,6 @@ fn forget_history(conn: &Connection) -> Result<(), String> {
         let _ = conn.execute(&format!("DELETE FROM {t}"), []);
     }
     prune_online_meta(conn, i64::MAX)?;
-    // The captions made of a video hold all that was said in it.
-    conn.execute(
-        "DELETE FROM captions
-         WHERE (uri LIKE 'http://%' OR uri LIKE 'https://%')
-           AND NOT EXISTS (SELECT 1 FROM media_meta m WHERE m.uri = captions.uri)",
-        [],
-    )
-    .map_err(|e| e.to_string())?;
     // The place reached in a finished one still names its link.
     conn.execute(
         "DELETE FROM progress
@@ -1037,7 +1039,11 @@ mod tests {
                ('D:\\v\\a.mp4', 'local', 'Library file', 100),
                ('https://s.example/lib', 'local', 'Imported with a link', 100);
              INSERT INTO history(path,watched_at) VALUES('https://s.example/hist', 100);
-             INSERT INTO progress(path,pos,dur,updated_at) VALUES('https://s.example/half', 30, 600, 100);",
+             INSERT INTO progress(path,pos,dur,updated_at) VALUES('https://s.example/half', 30, 600, 100);
+             INSERT INTO captions(uri,service,lang,made,updated_at) VALUES
+               ('https://s.example/old', 'c', 'vi', '{}', 100),
+               ('https://s.example/hist', 'c', 'vi', '{}', 100),
+               ('D:\\v\\a.mp4', 'c', 'vi', '{}', 100);",
         )
         .unwrap();
         let left = |conn: &Connection| -> Vec<String> {
@@ -1049,6 +1055,10 @@ mod tests {
         assert_eq!(prune_online_meta(&conn, 500).unwrap(), 1);
         assert!(!left(&conn).contains(&"https://s.example/old".to_string()));
         assert_eq!(left(&conn).len(), 5);
+        let captions: i64 = conn
+            .query_row("SELECT COUNT(*) FROM captions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(captions, 2, "the captions of a forgotten video go with it");
         // Clearing the history takes what it kept, whatever its age, except
         // what is still half-watched.
         conn.execute("DELETE FROM history", []).unwrap();
