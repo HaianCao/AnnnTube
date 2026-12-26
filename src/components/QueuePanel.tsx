@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { errorText, useI18n } from "../i18n";
 import {
@@ -45,6 +45,9 @@ export default function QueuePanel({
     }
   };
 
+  // The caller's may change at every render; listening goes on without a gap.
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
   useEffect(() => {
     void refresh();
     let disposed = false;
@@ -53,7 +56,7 @@ export default function QueuePanel({
       if (disposed) return;
       void refresh();
       if (ev.payload?.status === "done" || ev.payload?.status === "wiped") {
-        onChanged();
+        onChangedRef.current();
       }
     }).then((u) => {
       if (disposed) {
@@ -66,7 +69,7 @@ export default function QueuePanel({
       disposed = true;
       un?.();
     };
-  }, [onChanged]);
+  }, []);
 
   const jobByPath = new Map(jobs.map((j) => [j.path, j]));
   const pending = videos.filter((v) => {
