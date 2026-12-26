@@ -930,9 +930,7 @@ mod tests {
 
     #[test]
     fn watched_videos_are_read_with_their_score() {
-        let dir = std::env::temp_dir().join(format!("annntube_watched_{}", now_ms()));
-        let _ = std::fs::create_dir_all(&dir);
-        let conn = crate::db::init_db_at(&dir.join("t.db")).unwrap();
+        let conn = crate::db::init_db_at(std::path::Path::new(":memory:")).unwrap();
         let now = 100 * 86_400_000;
         let old = now - 86_400_000;
         conn.execute_batch(&format!(
@@ -968,7 +966,6 @@ mod tests {
                 ("Cooking Pho Bo", None, NEW_FILE_SCORE),
             ]
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

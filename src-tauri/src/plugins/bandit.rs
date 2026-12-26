@@ -353,9 +353,7 @@ mod tests {
 
     #[test]
     fn what_was_shown_and_opened_is_learned_and_fades() {
-        let dir = std::env::temp_dir().join(format!("annntube_bandit_{}", crate::utils::now_ms()));
-        let _ = std::fs::create_dir_all(&dir);
-        let conn = crate::db::init_db_at(&dir.join("t.db")).unwrap();
+        let conn = crate::db::init_db_at(std::path::Path::new(":memory:")).unwrap();
         let day = 86_400_000;
         let arms = |a: &str| vec![a.to_string(), "ch:yt:chan".to_string()];
         record_shown(
@@ -411,6 +409,5 @@ mod tests {
             (later.get("src:yt:topic").won - full / 2.0).abs() < 1e-9,
             "half after the half-life"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

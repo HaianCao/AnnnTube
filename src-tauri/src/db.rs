@@ -840,6 +840,12 @@ mod tests {
         dir.join("test.db")
     }
 
+    /// Windows deletes no file that is open.
+    fn remove_db(conn: Connection, file: &Path) {
+        drop(conn);
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
     fn user_version(conn: &Connection) -> i64 {
         conn.query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap()
@@ -893,6 +899,7 @@ mod tests {
         // Opening again changes nothing.
         let c = init_db_at(&p).unwrap();
         assert_eq!(user_version(&c), SCHEMA_VERSION);
+        remove_db(c, &p);
     }
 
     #[test]
@@ -904,11 +911,12 @@ mod tests {
             .unwrap();
         let c = init_db_at(&p).expect("opens");
         assert_eq!(user_version(&c), 99);
+        remove_db(c, &p);
     }
 
     #[test]
     fn the_history_keeps_each_video_once_and_is_bounded() {
-        let c = init_db_at(&temp_db("history")).unwrap();
+        let c = init_db_at(Path::new(":memory:")).unwrap();
         record_watch(&c, "a.mp4", 1, true).unwrap();
         record_watch(&c, "b.mp4", 2, false).unwrap();
         record_watch(&c, "a.mp4", 3, false).unwrap();
@@ -1027,9 +1035,7 @@ mod tests {
 
     #[test]
     fn online_details_go_once_nothing_refers_to_them() {
-        let dir = std::env::temp_dir().join(format!("annntube_prune_{}", now_ms()));
-        let _ = std::fs::create_dir_all(&dir);
-        let conn = init_db_at(&dir.join("test.db")).unwrap();
+        let conn = init_db_at(Path::new(":memory:")).unwrap();
         conn.execute_batch(
             "INSERT INTO media_meta(uri,source_id,title,updated_at) VALUES
                ('https://s.example/old', 'yt', 'Old, forgotten', 100),
@@ -1071,7 +1077,6 @@ mod tests {
                 "https://s.example/lib".to_string(),
             ]
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

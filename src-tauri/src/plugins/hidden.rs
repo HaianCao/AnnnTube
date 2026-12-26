@@ -217,9 +217,7 @@ mod tests {
 
     #[test]
     fn hidden_and_watched_videos_are_left_out() {
-        let dir = std::env::temp_dir().join(format!("annntube_hidden_{}", now_ms()));
-        let _ = std::fs::create_dir_all(&dir);
-        let conn = crate::db::init_db_at(&dir.join("t.db")).unwrap();
+        let conn = crate::db::init_db_at(std::path::Path::new(":memory:")).unwrap();
         conn.execute_batch(
             "INSERT INTO rec_hidden VALUES('video','yt','https://www.site.com/v/1/','Bad video',1);
              INSERT INTO rec_hidden VALUES('channel','yt','spam channel','Spam Channel',1);
@@ -296,6 +294,5 @@ mod tests {
         assert!(!out("https://site.com/v/5", "Someone", "yt"));
         assert_eq!(hidden.titles, ["Bad video"]);
         assert!(hidden.channel_names.contains("spam channel"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

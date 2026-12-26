@@ -1673,9 +1673,9 @@ mod tests {
     }
 
     fn script(src: &str, perms: &[&str]) -> JsScript {
-        let dir = std::env::temp_dir().join(format!("annn_js_{}", crate::utils::now_ms()));
-        std::fs::create_dir_all(&dir).unwrap();
-        JsScript::from_manifest(&manifest(perms), src.into(), dir.join("demo.storage.json"))
+        // Nothing is stored there: these tests leave no file.
+        let nowhere = std::env::temp_dir().join("annn-js-none/demo.storage.json");
+        JsScript::from_manifest(&manifest(perms), src.into(), nowhere)
     }
 
     #[test]
@@ -2103,10 +2103,11 @@ mod tests {
 
     #[test]
     fn storage_persists_between_calls_only_with_permission() {
-        let s = script(
-            "function search() { const n = (annn.storage.get('n') || 0) + 1; annn.storage.set('n', n); return n; }",
-            &[PERM_STORAGE],
-        );
+        let dir = std::env::temp_dir().join(format!("annn_js_{}", crate::utils::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = "function search() { const n = (annn.storage.get('n') || 0) + 1; annn.storage.set('n', n); return n; }";
+        let file = dir.join("demo.storage.json");
+        let s = JsScript::from_manifest(&manifest(&[PERM_STORAGE]), src.into(), file);
         assert_eq!(
             s.call("search", serde_json::json!([]), SEARCH_TIMEOUT)
                 .unwrap(),
@@ -2117,6 +2118,7 @@ mod tests {
                 .unwrap(),
             2
         );
+        std::fs::remove_dir_all(&dir).unwrap();
 
         let denied = script("function search() { return annn.storage.get('n'); }", &[]);
         let err = denied

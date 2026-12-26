@@ -377,5 +377,6 @@ mod tests {
         let seen = effective(&f, &path);
         assert_eq!(seen["limit"], 20);
         assert_eq!(seen["hd"], true);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
