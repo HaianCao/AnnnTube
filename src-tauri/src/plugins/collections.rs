@@ -98,9 +98,7 @@ pub async fn plugin_collection(
         c.description = c
             .description
             .map(|d| d.chars().take(details::SNIPPET_CHARS).collect());
-        c.thumbnail = c
-            .thumbnail
-            .filter(|t| t.starts_with("https://") || t.starts_with("http://"));
+        c.thumbnail = c.thumbnail.filter(|t| crate::utils::is_web_link(t));
         c.plugin_id = info.id.clone();
         c.plugin_name = info.name.clone();
         c.kind = kind.as_str().into();

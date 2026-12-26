@@ -1,7 +1,7 @@
 use crate::compress::is_compress_running;
 use crate::db::{db_path, DbState, WATCHED_SHARE};
 use crate::platform::{self, MediaFile};
-use crate::utils::EXTS;
+use crate::utils::is_media_path;
 use rusqlite::params;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -447,14 +447,6 @@ fn canonical(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn is_supported_media(p: &Path) -> bool {
-    let ext = p
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    EXTS.contains(&ext.as_str())
-}
-
 /// First free `stem.ext`, `stem (1).ext`, ... in `dir`.
 pub(crate) fn unique_dest(dir: &Path, file_name: &std::ffi::OsStr) -> PathBuf {
     let first = dir.join(file_name);
@@ -552,7 +544,7 @@ pub fn import_videos_inner(paths: Vec<String>, root: String) -> Result<ImportRep
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| raw.clone());
-        if !src.is_file() || !is_supported_media(&src) {
+        if !src.is_file() || !is_media_path(&src) {
             report.skipped.push(name);
             continue;
         }
@@ -675,7 +667,7 @@ fn subtitle_in_use(given: &[String], sub: &Path, deleted: &Path) -> bool {
             return false;
         };
         entries.flatten().map(|e| e.path()).any(|p| {
-            p != deleted && is_supported_media(&p) && sibling_subtitle(&p).as_deref() == Some(sub)
+            p != deleted && is_media_path(&p) && sibling_subtitle(&p).as_deref() == Some(sub)
         })
     };
     picked || next_to_it()
@@ -684,7 +676,7 @@ fn subtitle_in_use(given: &[String], sub: &Path, deleted: &Path) -> bool {
 /// Whether `p` is a video file: the only thing `delete_video` may put in the
 /// trash, whatever path it is given.
 fn is_video_file(p: &Path) -> bool {
-    p.is_file() && is_supported_media(p)
+    p.is_file() && is_media_path(p)
 }
 
 // Off the UI thread: touches the disk or spawns a process.

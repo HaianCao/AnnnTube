@@ -209,7 +209,7 @@ pub(super) fn stream_is_forbidden(info: &RemoteStreamInfo) -> bool {
     [Some(&info.stream_url), info.audio_url.as_ref()]
         .into_iter()
         .flatten()
-        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .filter(|u| crate::utils::is_web_link(u))
         .any(|u| {
             // Bounded ranges: some CDNs (Bilibili) refuse an open one outright.
             let Some(head) = probe(u, "bytes=0-1023") else {

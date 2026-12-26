@@ -24,7 +24,7 @@ use std::time::UNIX_EPOCH;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::utils::EXTS;
+use crate::utils::{ext_of, is_media_path};
 
 /// Technical metadata of a media file, read in one probe.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -412,11 +412,7 @@ pub fn walk_media_files(root: &Path) -> Vec<MediaFile> {
         if is_temp_file(path) || is_internal_path(path) {
             continue;
         }
-        let ext = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if !EXTS.contains(&ext.as_str()) {
+        if !is_media_path(path) {
             continue;
         }
         let Ok(meta) = entry.metadata() else {
@@ -424,7 +420,7 @@ pub fn walk_media_files(root: &Path) -> Vec<MediaFile> {
         };
         out.push(MediaFile {
             path: path.to_path_buf(),
-            ext,
+            ext: ext_of(path),
             size: meta.len(),
             modified_ms: meta
                 .modified()

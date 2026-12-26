@@ -3,7 +3,7 @@
 
 use crate::db::{valid_details, DbState, RemoteMediaMeta, WATCHED_SHARE};
 use crate::plugins::LinkKeys;
-use crate::utils::now_ms;
+use crate::utils::{is_web_link, now_ms};
 use rusqlite::{params, Connection};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -23,13 +23,9 @@ pub struct LaterVideo {
     pub details: Option<String>,
 }
 
-fn is_link(uri: &str) -> bool {
-    uri.starts_with("https://") || uri.starts_with("http://")
-}
-
 /// One video has one key, whichever of its links it was found by.
 fn key(keys: &LinkKeys, uri: &str) -> String {
-    if is_link(uri) {
+    if is_web_link(uri) {
         keys.key(uri)
     } else {
         uri.to_string()

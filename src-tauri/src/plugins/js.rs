@@ -1092,7 +1092,7 @@ struct JsStream {
 
 fn is_http_url(u: &str) -> bool {
     let t = u.trim();
-    (t.starts_with("https://") || t.starts_with("http://")) && t.len() <= 4096
+    crate::utils::is_web_link(t) && t.len() <= 4096
 }
 
 /// The texts in a list from outside; what is not one is left out.

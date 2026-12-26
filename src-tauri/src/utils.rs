@@ -11,12 +11,30 @@ pub const EXTS: &[&str] = &[
     "m4a", "opus", "ogg", "flac", "wav",
 ];
 
-pub fn is_audio_only_path(path: &Path) -> bool {
-    let ext = path
-        .extension()
+/// A file's extension in lowercase; empty when it has none.
+pub fn ext_of(path: &Path) -> String {
+    path.extension()
         .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    AUDIO_EXTS.contains(&ext.as_str())
+        .unwrap_or_default()
+}
+
+/// Whether the name is of a video or audio file the app plays.
+pub fn is_media_path(path: &Path) -> bool {
+    EXTS.contains(&ext_of(path).as_str())
+}
+
+pub fn is_audio_only_path(path: &Path) -> bool {
+    AUDIO_EXTS.contains(&ext_of(path).as_str())
+}
+
+/// Whether `s` is a web address rather than a file or anything else.
+pub fn is_web_link(s: &str) -> bool {
+    s.starts_with("https://") || s.starts_with("http://")
+}
+
+/// `s` as one part of a link: everything but letters and digits is escaped.
+pub fn url_encode(s: &str) -> String {
+    percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
 /// Shared HTTP client (redirects limited to 5, no overall timeout so streams

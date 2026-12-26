@@ -139,7 +139,7 @@ fn text(v: &Value, max: usize) -> Option<String> {
 
 pub fn http_url(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_string())
-        .filter(|s| (s.starts_with("https://") || s.starts_with("http://")) && s.len() <= 2048)
+        .filter(|s| crate::utils::is_web_link(s) && s.len() <= 2048)
 }
 
 pub fn live_status(raw: Option<&str>) -> Option<String> {

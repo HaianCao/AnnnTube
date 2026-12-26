@@ -1,4 +1,4 @@
-use crate::utils::EXTS;
+use crate::utils::{is_media_path, is_web_link, url_encode};
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
@@ -241,10 +241,6 @@ fn sanitize_header_value(v: &str) -> String {
         .collect()
 }
 
-fn url_encode(s: &str) -> String {
-    percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
-}
-
 pub fn url_decode(s: &str) -> String {
     let mut out = Vec::new();
     let bytes = s.as_bytes();
@@ -312,14 +308,6 @@ pub fn content_type(path: &str) -> &'static str {
     } else {
         "application/octet-stream"
     }
-}
-
-fn is_allowed_video(p: &Path) -> bool {
-    let ext = p
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    EXTS.contains(&ext.as_str())
 }
 
 fn is_allowed_thumb(p: &Path) -> bool {
@@ -486,7 +474,7 @@ fn handle_client(mut stream: TcpStream) {
 
     if is_remote {
         let remote_url = query_param(query, "u").unwrap_or_default();
-        if !(remote_url.starts_with("http://") || remote_url.starts_with("https://")) {
+        if !is_web_link(&remote_url) {
             respond(403, &[], b"forbidden", &mut stream);
             return;
         }
@@ -521,7 +509,7 @@ fn handle_client(mut stream: TcpStream) {
     }
 
     let fpath = PathBuf::from(&file_param);
-    if is_file && !is_allowed_video(&fpath) {
+    if is_file && !is_media_path(&fpath) {
         respond(403, &[], b"forbidden", &mut stream);
         return;
     }
@@ -986,7 +974,7 @@ fn stream_decrypted(
     stream: &mut TcpStream,
 ) {
     let clear = Some(key_url)
-        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .filter(|u| is_web_link(u))
         .and_then(|u| segment_key(up, u))
         .and_then(|key| {
             let data = up.bytes(url, BOUNDED_REQUEST_TIMEOUT, MAX_SEGMENT_BYTES)?;
@@ -1359,15 +1347,12 @@ mod tests {
             s.write_all(resp.as_bytes()).unwrap();
         });
 
-        let enc = |v: &str| {
-            percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
-        };
         let upstream_url = format!("http://127.0.0.1:{up_port}/v.mp4");
         let raw = format!(
             "GET /remote?t={tok}&u={}&r={}&ua={} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2-5\r\n\r\n",
-            enc(&upstream_url),
-            enc("https://example.com/"),
-            enc("annn-test"),
+            url_encode(&upstream_url),
+            url_encode("https://example.com/"),
+            url_encode("annn-test"),
         );
         let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
         s.write_all(raw.as_bytes()).unwrap();
@@ -1424,14 +1409,11 @@ mod tests {
                 let _ = s.write_all(&resp);
             }
         });
-        let enc = |v: &str| {
-            percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
-        };
         let upstream_url = format!("http://127.0.0.1:{up_port}/v.m4s");
         for _ in 0..2 {
             let raw = format!(
                 "GET /remote?t={tok}&u={} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=3-\r\n\r\n",
-                enc(&upstream_url)
+                url_encode(&upstream_url)
             );
             let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
             s.write_all(raw.as_bytes()).unwrap();
@@ -1554,16 +1536,13 @@ mod tests {
                 ..Link::default()
             },
         );
-        let enc = |v: &str| {
-            percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
-        };
         assert!(out.starts_with("#EXTM3U\n"));
         assert!(out.contains("URI=\"http://127.0.0.1:"));
-        assert!(out.contains(&enc("https://cdn.example.com/v/1080/init.mp4")));
-        assert!(out.contains(&enc("https://cdn.example.com/k/key.bin")));
-        assert!(out.contains(&enc("https://cdn.example.com/v/1080/0.m4s")));
-        assert!(out.contains(&enc("https://other.example.com/1.m4s")));
-        assert!(out.contains(&format!("&r={}", enc("https://example.com/"))));
+        assert!(out.contains(&url_encode("https://cdn.example.com/v/1080/init.mp4")));
+        assert!(out.contains(&url_encode("https://cdn.example.com/k/key.bin")));
+        assert!(out.contains(&url_encode("https://cdn.example.com/v/1080/0.m4s")));
+        assert!(out.contains(&url_encode("https://other.example.com/1.m4s")));
+        assert!(out.contains(&format!("&r={}", url_encode("https://example.com/"))));
         assert!(!out.contains("#EXTINF:3.0,\n#EXT"));
         assert!(out.ends_with("#EXT-X-ENDLIST\n"));
         assert!(out.contains("&s=00112233aabbccdd"));
