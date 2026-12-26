@@ -176,6 +176,29 @@ pub fn held_back(body: &str, secs: f64) -> Option<String> {
     Some(kept.flat_map(|l| [*l, "\n"]).collect())
 }
 
+/// Where the segment that holds `at` starts, both in seconds from the start of
+/// the playlist. None for one that lists no segments or is still growing.
+pub fn segment_start(body: &str, at: f64) -> Option<f64> {
+    if !body.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
+        return None;
+    }
+    let lengths = body.lines().filter_map(|l| {
+        let secs = l.trim().strip_prefix("#EXTINF:")?.split(',').next()?;
+        secs.trim().parse::<f64>().ok()
+    });
+    let mut start = None;
+    let mut next = 0.0;
+    for length in lengths {
+        // Close to its end is as good as the next one.
+        if start.is_some() && at < next - 0.02 {
+            break;
+        }
+        start = Some(next);
+        next += length;
+    }
+    start
+}
+
 /// Decrypts a whole segment; None when the key does not fit it.
 pub fn decrypt(key: &[u8], iv: u128, data: &[u8]) -> Option<Vec<u8>> {
     cbc::Decryptor::<aes::Aes128>::new_from_slices(key, &iv.to_be_bytes())
@@ -243,6 +266,19 @@ mod tests {
         assert_eq!(held_back(&live, 60.0), Some(format!("{head}{}", list(3))));
         assert_eq!(held_back(&format!("{live}#EXT-X-ENDLIST"), 6.0), None);
         assert_eq!(held_back("#EXTM3U\n", 6.0), None);
+    }
+
+    #[test]
+    fn the_segment_a_moment_is_in_is_found() {
+        let list = "#EXTM3U\n#EXTINF:3.5,\na.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:6.0,\nb.ts\n#EXTINF:6.0,x\nc.ts\n";
+        assert_eq!(segment_start(list, 4.0), None, "live");
+        let list = format!("{list}#EXT-X-ENDLIST\n");
+        let found: Vec<_> = [0.0, 3.4, 3.49, 9.0, 12.0, 99.0]
+            .iter()
+            .map(|at| segment_start(&list, *at))
+            .collect();
+        assert_eq!(found, [0.0, 0.0, 3.5, 3.5, 9.5, 9.5].map(Some).to_vec());
+        assert_eq!(segment_start("#EXTM3U\n#EXT-X-ENDLIST", 1.0), None);
     }
 
     #[test]

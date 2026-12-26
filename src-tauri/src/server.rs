@@ -80,6 +80,12 @@ pub fn remote_proxy_url(
 /// size, sound and subtitle in it before it starts, which takes minutes with
 /// sources that list dozens. None when there is nothing to choose.
 pub fn best_hls_streams(proxied: &str) -> Option<(String, Option<String>)> {
+    crate::hls::best_streams(&playlist(proxied)?)
+}
+
+/// The text of an HLS playlist at an address of this proxy; None for what is
+/// not one.
+pub fn playlist(proxied: &str) -> Option<String> {
     if !url_path_is_playlist(proxied) {
         return None;
     }
@@ -94,7 +100,7 @@ pub fn best_hls_streams(proxied: &str) -> Option<(String, Option<String>)> {
     resp.take(4 * MAX_PLAYLIST_BYTES)
         .read_to_string(&mut body)
         .ok()?;
-    crate::hls::best_streams(&body)
+    Some(body)
 }
 
 /// `/media.<ext>` when the target's path ends in a media extension, so tools

@@ -4,5 +4,13 @@
 //! keeps them, so a stretch is made once.
 
 mod cues;
+mod live;
+mod sound;
 mod speech;
 mod voice;
+
+/// Some sound of a live stream, and where the player was.
+pub struct LiveSound {
+    pub at: f64,
+    pub pcm: Vec<u8>,
+}
