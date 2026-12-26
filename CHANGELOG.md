@@ -11,6 +11,7 @@ What users notice in each version. Versions follow
 
 ### Changed
 
+- Searching your library finds titles without their accents and with the words in any order: "son tung" finds "Sơn Tùng".
 - The guide for new users shows how to follow a channel and to set a video aside in Watch Later.
 
 ### Fixed

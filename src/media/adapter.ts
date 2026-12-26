@@ -1,5 +1,6 @@
 import { translate } from "../i18n";
 import { pickDetails } from "../mediaFormat";
+import { fold, matcher } from "../textMatch";
 import type { MediaDetails, RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
 
 export type MediaKind = "video" | "short";
@@ -94,6 +95,9 @@ export function fromRemoteSearch(r: RemoteVideoItem): UnifiedMediaItem {
   };
 }
 
+/** What a search in the library looks through. */
+export const searchText = (v: VideoItem) => `${v.name} ${v.description ?? ""} ${v.tagsText ?? ""}`;
+
 /**
  * Balanced Tree Search merger:
  * Groups matches by source branch (local + each active plugin) and interleaves them fairly
@@ -104,17 +108,8 @@ export function balancedSearchTree(
   localVideos: VideoItem[],
   remoteResults: RemoteVideoItem[],
 ): UnifiedMediaItem[] {
-  const q = query.trim().toLowerCase();
-  const localMatches = rankMediaItems(
-    localVideos
-      .filter((v) => {
-        if (!q) return true;
-        const hay = `${v.name} ${v.description ?? ""} ${v.tagsText ?? ""}`.toLowerCase();
-        return hay.includes(q);
-      })
-      .map(fromLocalVideo),
-    query,
-  );
+  const fits = matcher(query);
+  const localMatches = rankMediaItems(localVideos.filter((v) => fits(searchText(v))).map(fromLocalVideo), query);
   const byBranch = new Map<string, UnifiedMediaItem[]>();
   if (localMatches.length > 0) byBranch.set("local", localMatches);
 
@@ -164,11 +159,11 @@ export function suggestQueries(
   return out;
 }
 export function rankMediaItems(items: UnifiedMediaItem[], query: string): UnifiedMediaItem[] {
-  const q = query.trim().toLowerCase();
+  const q = fold(query.trim());
   if (!q) return items;
   return [...items].sort((a, b) => {
-    const aExact = a.title.toLowerCase().startsWith(q) ? 0.3 : 0;
-    const bExact = b.title.toLowerCase().startsWith(q) ? 0.3 : 0;
+    const aExact = fold(a.title).startsWith(q) ? 0.3 : 0;
+    const bExact = fold(b.title).startsWith(q) ? 0.3 : 0;
     return b.score + bExact - (a.score + aExact);
   });
 }

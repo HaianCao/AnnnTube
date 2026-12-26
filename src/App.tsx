@@ -65,6 +65,7 @@ import {
   LONGEST_SHORT_SECONDS,
   setSourceNames,
   sourceLabel,
+  searchText,
   suggestQueries,
   type MediaKind,
   type UnifiedMediaItem,
@@ -92,6 +93,7 @@ import { useCollections } from "./hooks/useCollections";
 import { useGridCols } from "./hooks/useGridCols";
 import { useRecommendations, useShortRecommendations } from "./hooks/useRecommendations";
 import { useRemoteSearch } from "./hooks/useRemoteSearch";
+import { matcher } from "./textMatch";
 import { useToast } from "./hooks/useToast";
 import { useMiniWindow } from "./hooks/useMiniWindow";
 import { useWindowFrame } from "./hooks/useWindowFrame";
@@ -904,12 +906,9 @@ export default function App() {
   );
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const fits = matcher(query);
     const list = localWithMeta.filter((v) => {
-      if (q) {
-        const hay = `${v.name} ${v.description ?? ""} ${v.tagsText ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      if (!fits(searchText(v))) return false;
       if (filterBy === "unwatched" && v.watched) return false;
       if (filterBy === "compressed" && !v.path.toLowerCase().endsWith(".annntube.mp4")) return false;
       return true;
@@ -983,10 +982,8 @@ export default function App() {
   );
 
   const continueList = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const remoteCont = remoteAsVideos.filter(
-      (v) => v.progress > 0 && !v.watched && (!q || v.name.toLowerCase().includes(q)),
-    );
+    const fits = matcher(query);
+    const remoteCont = remoteAsVideos.filter((v) => v.progress > 0 && !v.watched && fits(v.name));
     const localCont = filtered.filter((v) => v.progress > 0 && !v.watched);
     // Watched last first; a library video's `modified` is when its file was made.
     const at = (v: VideoItem) => v.watched_at ?? v.modified;
