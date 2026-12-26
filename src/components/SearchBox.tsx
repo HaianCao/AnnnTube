@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent, type RefObject } from "react";
 import { useI18n } from "../i18n";
-import { sourceLabel } from "../media/adapter";
+import { sourceLabel, sourceOf } from "../media/adapter";
 import { forgetSearch, forgetSearches } from "../recentSearches";
 import type { Suggestion } from "../suggestions";
 import type { VideoItem } from "../types";
@@ -118,7 +118,7 @@ export function SearchBox({
                   <Icon size={14} />
                   <span className="search-suggest-text" title={s.text}>{s.text}</span>
                   {s.kind === "video" && (
-                    <span className="search-suggest-from">{sourceLabel(s.video.sourceId ?? "local")}</span>
+                    <span className="search-suggest-from">{sourceLabel(sourceOf(s.video))}</span>
                   )}
                   {s.kind === "recent" && (
                     <button

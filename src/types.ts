@@ -303,7 +303,7 @@ export type CollectionKind = "channel" | "playlist" | "series";
 export interface RemoteStreamInfo extends MediaDetails {
   plugin_id: string;
   /** "video" or "short", from the source's extension. */
-  media_kind?: string;
+  media_kind?: "video" | "short";
   /** Proxy session holding extra headers for the streams; pass to remoteProxyUrl. */
   stream_session?: string | null;
   title: string;

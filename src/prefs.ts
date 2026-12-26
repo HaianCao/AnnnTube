@@ -2,6 +2,7 @@
 // first render, and in the app's database, which outlives a cleared WebView.
 
 import { getSetting, setSetting } from "./api";
+import type { CompressPreset } from "./types";
 
 export const VOLUME_KEY = "annntube_volume";
 export const MUTED_KEY = "annntube_muted";
@@ -24,6 +25,15 @@ export const RECENT_SEARCHES_KEY = "annntube_recent_searches";
 /** "off" when sources are not to be asked while the user types. */
 export const ONLINE_SUGGESTIONS_KEY = "annntube_online_suggestions";
 
+/** A preference as it was saved; null when it never was, or cannot be read. */
+export function readPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /** A saved volume (0–1) read back, or 0.8 when none was saved or it is not
  * one (`Number(null)` is 0: a missing value must not mean silence). */
 export function parseVolume(raw: string | null | undefined): number {
@@ -33,31 +43,19 @@ export function parseVolume(raw: string | null | undefined): number {
 }
 
 /** The volume the user last chose. */
-export function storedVolume(): number {
-  try {
-    return parseVolume(localStorage.getItem(VOLUME_KEY));
-  } catch {
-    return 0.8;
-  }
-}
+export const storedVolume = (): number => parseVolume(readPref(VOLUME_KEY));
 
 /** Whether the user last left the sound off. */
-export function storedMuted(): boolean {
-  try {
-    return localStorage.getItem(MUTED_KEY) === "1";
-  } catch {
-    return false;
-  }
+export const storedMuted = (): boolean => readPref(MUTED_KEY) === "1";
+
+/** How the user last chose to compress. */
+export function storedPreset(): CompressPreset {
+  const saved = readPref(COMPRESS_PRESET_KEY);
+  return saved === "light" || saved === "quality" ? saved : "balanced";
 }
 
 /** Whether a preference that is on until turned "off" is on. */
-export function prefOn(key: string): boolean {
-  try {
-    return localStorage.getItem(key) !== "off";
-  } catch {
-    return true;
-  }
-}
+export const prefOn = (key: string): boolean => readPref(key) !== "off";
 
 const watchers = new Map<string, Set<(value: string) => void>>();
 

@@ -444,44 +444,25 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
           </div>
         ) : (() => {
           const isInst = selected.origin === "installed";
-          const id = isInst ? selected.plugin.id : selected.market.id;
-          const kind: ExtensionKind = isInst
-            ? (selected.plugin.kind ?? "source")
-            : (selected.market.kind ?? "source");
-          const name = id === "local" ? t("ext.localName") : (isInst ? selected.plugin.name : selected.market.name);
-          const desc = id === "local" ? t("ext.localDesc") : describe(isInst ? selected.plugin : selected.market);
-          const author = isInst ? selected.plugin.author : selected.market.author;
-          const version = isInst ? selected.plugin.version : selected.market.version;
-          const domains = isInst ? selected.plugin.domains : selected.market.domains;
-          const loginUrl = isInst
-            ? (selected.plugin.login_url ?? selected.market?.login_url ?? null)
-            : (selected.market.login_url ?? null);
-          const readmeText = isInst
-            ? (selected.plugin.readme ?? selected.market?.readme ?? null)
-            : (selected.market.readme ?? null);
-          const changelogText = isInst
-            ? (selected.plugin.changelog ?? selected.market?.changelog ?? null)
-            : (selected.market.changelog ?? null);
-          const themeVars = isInst
-            ? (selected.plugin.theme_vars ?? selected.market?.theme_vars ?? null)
-            : (selected.market.theme_vars ?? null);
-          const subtitleStyle = (isInst ? selected.plugin.subtitle_style : selected.market.subtitle_style) ?? null;
+          const own = isInst ? selected.plugin : selected.market;
+          // One installed before it had something is told of it by the registry.
+          const pick = <K extends keyof PluginInfo & keyof MarketplaceItem>(key: K) =>
+            own[key] ?? selected.market?.[key] ?? null;
+          const { id, author, version, domains } = own;
+          const kind: ExtensionKind = own.kind ?? "source";
+          const name = id === "local" ? t("ext.localName") : own.name;
+          const desc = id === "local" ? t("ext.localDesc") : describe(own);
+          const loginUrl = pick("login_url");
+          const readmeText = pick("readme");
+          const changelogText = pick("changelog");
+          const themeVars = pick("theme_vars");
+          const subtitleStyle = own.subtitle_style ?? null;
           const themeInUseHere = "extension" in themeInUse && themeInUse.extension === id;
-          const license = isInst
-            ? (selected.plugin.license || selected.market?.license || null)
-            : (selected.market.license || null);
-          const iconSvg = isInst
-            ? (selected.plugin.icon_svg ?? selected.market?.icon_svg ?? null)
-            : (selected.market.icon_svg ?? null);
-          const localeCode = isInst
-            ? (selected.plugin.locale_code ?? selected.market?.locale_code ?? null)
-            : (selected.market.locale_code ?? null);
-          const localeName = isInst
-            ? (selected.plugin.locale_name ?? selected.market?.locale_name ?? null)
-            : (selected.market.locale_name ?? null);
-          const localeDict = isInst
-            ? (selected.plugin.locale_dict ?? selected.market?.locale_dict ?? null)
-            : (selected.market.locale_dict ?? null);
+          const license = own.license || selected.market?.license || null;
+          const iconSvg = pick("icon_svg");
+          const localeCode = pick("locale_code");
+          const localeName = pick("locale_name");
+          const localeDict = pick("locale_dict");
           const marketItem = selected.market;
           const canSearch = isInst ? selected.plugin.capabilities.search : !!selected.market.search_prefix;
           const canRecommend = isInst ? selected.plugin.capabilities.recommend : !!selected.market.search_prefix;

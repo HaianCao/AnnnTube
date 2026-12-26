@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { getSetting } from "./api";
 import { restoreDecor, sameValue, setDecor } from "./decor";
-import { EXTENSION_THEME_KEY, setPref, THEME_KEY } from "./prefs";
+import { EXTENSION_THEME_KEY, readPref, setPref, THEME_KEY } from "./prefs";
 import type { PluginInfo } from "./types";
 
 export type ThemeId = "annn-studio" | "midnight-ocean" | "sakura-night" | "light" | "warm-paper";
@@ -31,14 +31,6 @@ export const baseTheme = (scheme: ExtensionTheme["color_scheme"]): ThemeId =>
 const CUSTOM_THEME_KEY = "annntube_custom_theme_vars";
 const CUSTOM_SCHEME_KEY = "annntube_custom_theme_scheme";
 const appliedCustomKeys = new Set<string>();
-
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
 
 /** Whether a theme value is safe to apply: no way to load anything (url(),
  * image-set()) and no backslash escape that could spell one. Mirrors the
@@ -75,7 +67,7 @@ const listeners = new Set<() => void>();
 
 /** The theme in use: `ext:` and the extension's id, or the app's own. */
 const themeInUse = () => {
-  const extension = read(EXTENSION_THEME_KEY);
+  const extension = readPref(EXTENSION_THEME_KEY);
   return extension ? `ext:${extension}` : loadTheme();
 };
 
@@ -91,19 +83,19 @@ export function useThemeInUse(): { extension: string } | { own: ThemeId } {
 }
 
 function setInUse(extension: string): void {
-  if (read(EXTENSION_THEME_KEY) !== extension) setPref(EXTENSION_THEME_KEY, extension);
+  if (readPref(EXTENSION_THEME_KEY) !== extension) setPref(EXTENSION_THEME_KEY, extension);
   listeners.forEach((l) => l());
 }
 
 /** The app's theme last chosen: in use, or what an extension's goes back to. */
 export function loadTheme(): ThemeId {
-  const v = read(THEME_KEY);
+  const v = readPref(THEME_KEY);
   return THEMES.find((x) => x.id === v)?.id ?? "annn-studio";
 }
 
 /** Puts one of the app's themes to use. */
 export function applyTheme(id: ThemeId): void {
-  if (read(THEME_KEY) !== id) setPref(THEME_KEY, id);
+  if (readPref(THEME_KEY) !== id) setPref(THEME_KEY, id);
   clearColours();
   document.documentElement.dataset.theme = id;
   try {
@@ -129,11 +121,11 @@ export function applyExtensionTheme({ id, theme_vars, color_scheme, decor }: Ext
 /** Shows the theme that was in use when the app was closed. */
 export function restoreTheme(): void {
   document.documentElement.dataset.theme = loadTheme();
-  const kept = read(CUSTOM_THEME_KEY);
+  const kept = readPref(CUSTOM_THEME_KEY);
   if (!kept) return;
   try {
     const vars = JSON.parse(kept) as Record<string, string>;
-    showColours(vars, read(CUSTOM_SCHEME_KEY) === "light" ? "light" : "dark");
+    showColours(vars, readPref(CUSTOM_SCHEME_KEY) === "light" ? "light" : "dark");
     restoreDecor();
   } catch { /* ignore */ }
 }
@@ -142,8 +134,8 @@ export function restoreTheme(): void {
  * extension has it now, and goes when that does. */
 export function syncExtensionTheme(plugins: PluginInfo[]): void {
   const themes = extensionThemes(plugins);
-  const kept = read(CUSTOM_THEME_KEY);
-  let id = read(EXTENSION_THEME_KEY);
+  const kept = readPref(CUSTOM_THEME_KEY);
+  let id = readPref(EXTENSION_THEME_KEY);
   if (id === null && kept) {
     // From a version that kept only the colours, which tell whose they are.
     try {
@@ -160,10 +152,10 @@ export function syncExtensionTheme(plugins: PluginInfo[]): void {
 /** Takes the theme from the app's database when the WebView lost its storage.
  * Whether it did. */
 export async function recoverTheme(): Promise<boolean> {
-  if ([THEME_KEY, EXTENSION_THEME_KEY, CUSTOM_THEME_KEY].some((k) => read(k) !== null)) return false;
+  if ([THEME_KEY, EXTENSION_THEME_KEY, CUSTOM_THEME_KEY].some((k) => readPref(k) !== null)) return false;
   const [own, extension] = await Promise.all([getSetting(THEME_KEY), getSetting(EXTENSION_THEME_KEY)]);
   // Not if one was chosen meanwhile.
-  if ((!own && !extension) || read(THEME_KEY) !== null || read(EXTENSION_THEME_KEY) !== null) return false;
+  if ((!own && !extension) || readPref(THEME_KEY) !== null || readPref(EXTENSION_THEME_KEY) !== null) return false;
   if (own) localStorage.setItem(THEME_KEY, own);
   if (extension) localStorage.setItem(EXTENSION_THEME_KEY, extension);
   restoreTheme();

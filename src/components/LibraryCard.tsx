@@ -5,14 +5,15 @@ import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 import { CheckIcon, FilmIcon, PlaySolidIcon } from "./Icons";
 import { fmtDuration, fmtSize, thumbUrl } from "../api";
 import { cardThumbnail, fmtDate, sourceLine } from "../mediaFormat";
-import { sourceLabel } from "../media/adapter";
+import { isOnline, sourceLabel, sourceOf } from "../media/adapter";
+import { isCompressed, isWebLink } from "../paths";
 import { useI18n } from "../i18n";
 import type { VideoItem } from "../types";
 
 /** The picture of a library video: its local frame or its source's image. */
 export function Thumb({ item }: { item: VideoItem }) {
   const thumb = item.thumbnail;
-  const isRemote = !!thumb && (thumb.startsWith("http://") || thumb.startsWith("https://"));
+  const isRemote = !!thumb && isWebLink(thumb);
   // Worked out on every render, so it follows the extensions' rules once they load.
   const remoteUrl = isRemote ? cardThumbnail(thumb) ?? "" : "";
   const [localUrl, setLocalUrl] = useState<string>("");
@@ -57,7 +58,7 @@ export function Card({
 }) {
   const { t, lang } = useI18n();
   const pct = Math.round(item.progress * 100);
-  const isRemote = !!item.sourceId && item.sourceId !== "local";
+  const isRemote = isOnline(item);
   const details = isRemote ? item.details : { width: item.width, height: item.height };
   const watchedPct = pct >= 1 && !item.watched ? ` · ${t("card.watchedPct", { n: pct })}` : "";
   return (
@@ -81,7 +82,7 @@ export function Card({
             <CheckIcon size={11} /> {t("card.watched")}
           </span>
         )}
-        {item.path.toLowerCase().endsWith(".annntube.mp4") && <span className="compressed-badge">AV1</span>}
+        {isCompressed(item.path) && <span className="compressed-badge">AV1</span>}
         <ThumbBadges details={details} />
         {item.progress > 0 && !item.watched && (
           <div className="progress-track">
@@ -94,7 +95,7 @@ export function Card({
         {isRemote ? (
           <>
             <div className="card-sub">
-              {sourceLine(sourceLabel(item.sourceId!), item.uploader)}
+              {sourceLine(sourceLabel(sourceOf(item)), item.uploader)}
               <VerifiedMark details={details} />
             </div>
             <StatsLine details={details} />

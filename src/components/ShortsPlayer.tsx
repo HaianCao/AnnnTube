@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
-import { detailsForStorage, isLive } from "../mediaFormat";
+import { isLive } from "../mediaFormat";
 import {
   addHistory,
   pluginResolve,
-  remoteProxyUrl,
   streamUrl,
-  upsertMediaMeta,
 } from "../api";
 import type { UnifiedMediaItem } from "../media/adapter";
+import { rememberOnline, streamsOf, type Streams } from "../media/online";
 import { useEnhance } from "../hooks/useEnhance";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import { MUTED_KEY, setPref, storedMuted, storedVolume } from "../prefs";
@@ -76,15 +75,15 @@ export function ShortsPlayer({
   const leaveMini = mini?.leave;
   const toggleMini = mini?.toggle;
   const touchY = useRef<number | null>(null);
-  const resolvedCache = useRef<Map<string, { src: string; audioSrc?: string; ts: number }>>(
+  const resolvedCache = useRef<Map<string, Streams & { ts: number }>>(
     new Map(preloaded ? [[preloaded.key, { ...preloaded, ts: Date.now() }]] : []),
   );
-  const inflightCache = useRef<Map<string, Promise<{ src: string; audioSrc?: string }>>>(new Map());
+  const inflightCache = useRef<Map<string, Promise<Streams>>>(new Map());
 
   const current = items[safeIndex];
   const nextItem = items[safeIndex + 1];
 
-  const putCache = (key: string, val: { src: string; audioSrc?: string }) => {
+  const putCache = (key: string, val: Streams) => {
     const map = resolvedCache.current;
     map.delete(key);
     map.set(key, { ...val, ts: Date.now() });
@@ -95,7 +94,7 @@ export function ShortsPlayer({
     }
   };
 
-  const getCache = (key: string): { src: string; audioSrc?: string } | undefined => {
+  const getCache = (key: string): Streams | undefined => {
     const entry = resolvedCache.current.get(key);
     if (!entry) return undefined;
     // Expire cached remote stream URLs after 30 minutes
@@ -106,16 +105,16 @@ export function ShortsPlayer({
     return entry;
   };
 
-  const resolveMedia = useCallback(async (item: UnifiedMediaItem): Promise<{ src: string; audioSrc?: string }> => {
+  const resolveMedia = useCallback(async (item: UnifiedMediaItem): Promise<Streams> => {
     const cached = getCache(item.key);
     if (cached) return cached;
     const inflight = inflightCache.current.get(item.key);
     if (inflight) return inflight;
 
-    const task: Promise<{ src: string; audioSrc?: string }> = (async () => {
+    const task: Promise<Streams> = (async () => {
       if (item.sourceId === "local") {
         const url = await streamUrl(item.key);
-        const res: { src: string; audioSrc?: string } = { src: url };
+        const res: Streams = { src: url };
         putCache(item.key, res);
         return res;
       }
@@ -125,26 +124,11 @@ export function ShortsPlayer({
           prev[item.key] === info.title ? prev : { ...prev, [item.key]: info.title },
         );
       }
-      const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
-      const proxiedAudio = info.audio_url
-        ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent, info.stream_session)
-        : undefined;
-      void upsertMediaMeta(
-        // The key the history knows it by; the page link found may differ.
-        item.key,
-        info.plugin_id,
-        info.title || item.title,
-        info.thumbnail,
-        info.duration,
-        undefined,
-        undefined,
-        undefined,
-        detailsForStorage(info),
-        // Everything played here is a Short, even when its page link (a
-        // `watch?v=` one) no longer says so.
-        "short",
-      ).catch(() => undefined);
-      const res = { src: proxied, audioSrc: proxiedAudio };
+      const res = await streamsOf(info);
+      // Under the key the history knows it by; the page link found may differ.
+      // Everything played here is a Short, even when its page link (a
+      // `watch?v=` one) no longer says so.
+      rememberOnline(info, item.key, info.title || item.title, "short");
       putCache(item.key, res);
       return res;
     })().finally(() => {

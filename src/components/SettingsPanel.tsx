@@ -15,9 +15,10 @@ import { saveEnhance, storedEnhance, type EnhanceMode } from "../enhance";
 import { artUrl, decorIsOn, useThemeDecor } from "../decor";
 import { chooseSubtitleStyle, useSubtitleStyles } from "../subtitleStyle";
 import { SubtitlePreview } from "./SubtitlePreview";
-import { COMPRESS_PRESET_KEY, DECOR_KEY, setPref, storedVolume, VOLUME_KEY } from "../prefs";
+import { COMPRESS_PRESET_KEY, DECOR_KEY, setPref, storedPreset, storedVolume, VOLUME_KEY } from "../prefs";
 import { applyExtensionTheme, applyTheme, baseTheme, safeThemeVars, THEMES, useThemeInUse } from "../theme";
 import { useI18n } from "../i18n";
+import { isCompressed } from "../paths";
 import { useCapabilities } from "../capabilities";
 import { askConfirm } from "../dialogs";
 import type { CompressPreset, EngineStatus, PluginInfo, StorageStats, VideoItem } from "../types";
@@ -163,13 +164,7 @@ export default function SettingsPanel({
   }, []);
   const [enhance, setEnhance] = useState<EnhanceMode>(storedEnhance);
   const [volume, setVolume] = useState(storedVolume);
-  const [preset, setPreset] = useState<CompressPreset>(() => {
-    try {
-      const p = localStorage.getItem(COMPRESS_PRESET_KEY) as CompressPreset | null;
-      if (p === "light" || p === "balanced" || p === "quality") return p;
-    } catch { /* ignore */ }
-    return "balanced";
-  });
+  const [preset, setPreset] = useState<CompressPreset>(storedPreset);
   const [histCleared, setHistCleared] = useState(false);
   const [cacheMsg, setCacheMsg] = useState("");
 
@@ -453,7 +448,7 @@ export default function SettingsPanel({
                         <div className="storage-file-name" title={v.path}>{v.name}</div>
                         <div className="storage-file-meta">
                           {fmtSize(v.size)} · {v.ext.toUpperCase()}
-                          {v.path.toLowerCase().endsWith(".annntube.mp4") ? " · AV1" : ""}
+                          {isCompressed(v.path) ? " · AV1" : ""}
                         </div>
                       </div>
                       {caps.trash && (

@@ -1,7 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-// Use the plugin's `confirm` and await it: inside Tauri `window.confirm` is replaced
-// by one that returns a Promise, which is always truthy, so `if (!confirm(...))`
-// never stopped anything.
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import Player from "./components/Player";
@@ -50,25 +47,28 @@ import {
   pluginLinkKind,
   pluginRelated,
   pluginResolve,
-  remoteProxyUrl,
   resetDatabase,
   scanVideos,
   setSetting,
-  upsertMediaMeta,
   type LaterVideo,
 } from "./api";
 import {
   balancedSearchTree,
   fromLocalVideo,
   fromRemoteSearch,
+  isOnline,
   isShortLength,
   LONGEST_SHORT_SECONDS,
   setSourceNames,
+  shortOf,
   sourceLabel,
+  sourceOf,
   searchText,
   type MediaKind,
   type UnifiedMediaItem,
 } from "./media/adapter";
+import { proxied, rememberOnline, streamsOf } from "./media/online";
+import { isCompressed, isWebLink } from "./paths";
 import type {
   CollectionKind,
   DownloadEvent,
@@ -115,7 +115,7 @@ const laterOf = (r: RemoteVideoItem): LaterVideo => ({
 });
 const laterOfItem = (v: VideoItem): LaterVideo => ({
   uri: v.mediaKey ?? v.path,
-  source_id: v.sourceId ?? "local",
+  source_id: sourceOf(v),
   title: v.name,
   thumbnail: v.thumbnail,
   duration: v.duration,
@@ -443,26 +443,20 @@ export default function App() {
         openShorts({ mode: "feed", index: idx });
       } else {
         const single =
-          v.sourceId && v.sourceId !== "local"
-            ? fromRemoteSearch({
-                id: v.mediaKey ?? v.path,
-                plugin_id: v.sourceId,
-                plugin_name: sourceLabel(v.sourceId),
+          isOnline(v)
+            ? shortOf({
+                url: v.mediaKey ?? v.path,
+                sourceId: v.sourceId,
                 title: v.name,
-                webpage_url: v.mediaKey ?? v.path,
                 thumbnail: v.thumbnail,
                 duration: v.duration,
-                uploader: null,
-                media_kind: "short",
-                tags: [v.sourceId],
-                score: 1,
               })
             : fromLocalVideo(v);
         openShorts({ mode: "single", custom: [single], index: 0 });
       }
       return;
     }
-    if (v.sourceId && v.sourceId !== "local") {
+    if (isOnline(v)) {
       void playRemoteUrl(v.mediaKey ?? v.path, v.name);
     } else {
       playLocal(v);
@@ -637,69 +631,27 @@ export default function App() {
       // From the corner a short one does not take the page over either.
       if (isShort && !(forPlayer && nowRef.current.docked)) {
         // Hand the resolved streams over, so the Shorts player starts at once.
-        const src = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
-        const audioSrc = info.audio_url
-          ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent, info.stream_session)
-          : undefined;
+        const streams = await streamsOf(info);
         if (reqId !== resolveReqRef.current) return true;
-        void upsertMediaMeta(
-          info.webpage_url,
-          info.plugin_id,
-          info.title || fallbackTitle || t("shorts.one"),
-          info.thumbnail,
-          info.duration,
-          undefined,
-          undefined,
-          undefined,
-          detailsForStorage(info),
-          "short",
-        ).catch(() => undefined);
-        const single = fromRemoteSearch({
-          id: info.webpage_url,
-          plugin_id: info.plugin_id,
-          plugin_name: sourceLabel(info.plugin_id),
-          title: info.title || fallbackTitle || t("shorts.one"),
-          webpage_url: info.webpage_url,
-          thumbnail: info.thumbnail,
-          duration: info.duration,
-          uploader: info.uploader,
-          media_kind: "short",
-          tags: [info.plugin_id],
-          score: 1,
-        });
+        const title = info.title || fallbackTitle || t("shorts.one");
+        rememberOnline(info, info.webpage_url, title, "short");
+        const single = shortOf({ ...info, url: info.webpage_url, sourceId: info.plugin_id, title });
         setPlaying(null);
         setShortsFeed({
           mode: "single",
           custom: [single],
           index: 0,
-          preloaded: { key: single.key, src, audioSrc },
+          preloaded: { key: single.key, ...streams },
         });
         return true;
       }
-      const proxied = await remoteProxyUrl(info.stream_url, info.referer, info.user_agent, info.stream_session);
-      const proxiedAudio = info.audio_url
-        ? await remoteProxyUrl(info.audio_url, info.referer, info.user_agent, info.stream_session)
-        : undefined;
-      const proxiedSubs = await Promise.all(
-        (info.subtitles ?? []).map(async (s) => ({
-          ...s,
-          url: await remoteProxyUrl(s.url, info.referer, info.user_agent, info.stream_session),
-        })),
+      const streams = await streamsOf(info);
+      const subtitles = await Promise.all(
+        (info.subtitles ?? []).map(async (s) => ({ ...s, url: await proxied(info, s.url) })),
       );
       if (reqId !== resolveReqRef.current) return true;
       const finalTitle = info.title || fallbackTitle || t("app.onlineVideo");
-      void upsertMediaMeta(
-        info.webpage_url,
-        info.plugin_id,
-        finalTitle,
-        info.thumbnail,
-        info.duration,
-        undefined,
-        undefined,
-        undefined,
-        detailsForStorage(info),
-        info.media_kind,
-      ).catch(() => undefined);
+      rememberOnline(info, info.webpage_url, finalTitle, info.media_kind);
       if (!forPlayer) {
         setDocked(false);
         // A link can be pasted while Shorts are open.
@@ -708,7 +660,7 @@ export default function App() {
         playedFromRef.current = [];
       }
       setPlaying({
-        path: proxied,
+        path: streams.src,
         mediaKey: info.webpage_url,
         sourceId: info.plugin_id,
         name: finalTitle,
@@ -719,8 +671,8 @@ export default function App() {
         thumbnail: info.thumbnail,
         progress: 0,
         watched: false,
-        audioSrc: proxiedAudio,
-        subtitles: proxiedSubs,
+        audioSrc: streams.audioSrc,
+        subtitles,
         uploader: info.uploader,
         description: info.description ?? undefined,
         uploadDate: info.upload_date ?? undefined,
@@ -759,7 +711,7 @@ export default function App() {
     const q = (overrideQuery ?? query).trim();
     if (!q) return;
     setSearchFocused(false);
-    if (q.startsWith("http://") || q.startsWith("https://")) {
+    if (isWebLink(q)) {
       await playRemoteUrl(q);
       return;
     }
@@ -907,7 +859,7 @@ export default function App() {
     const list = localWithMeta.filter((v) => {
       if (!fits(searchText(v))) return false;
       if (filterBy === "unwatched" && v.watched) return false;
-      if (filterBy === "compressed" && !v.path.toLowerCase().endsWith(".annntube.mp4")) return false;
+      if (filterBy === "compressed" && !isCompressed(v.path)) return false;
       return true;
     });
     const sorted = [...list];
@@ -942,8 +894,7 @@ export default function App() {
     () => [...localShorts.map(fromLocalVideo), ...shortRecs.map(fromRemoteSearch)],
     [localShorts, shortRecs],
   );
-  const relatedKey =
-    playing && playing.sourceId && playing.sourceId !== "local" ? (playing.mediaKey ?? null) : null;
+  const relatedKey = isOnline(playing) ? (playing.mediaKey ?? null) : null;
   useEffect(() => {
     if (!relatedKey || !playing) {
       setRelated(null);
@@ -963,7 +914,7 @@ export default function App() {
   }, [relatedKey]);
 
   const nextVideo = useMemo(() => {
-    if (!playing || (playing.sourceId && playing.sourceId !== "local")) return null;
+    if (!playing || isOnline(playing)) return null;
     // From the whole library: a search or a filter only changes what is listed.
     const ordered = localWithMeta.filter((v) => !isShortLength("local", v.duration)).sort(byName);
     const idx = ordered.findIndex((v) => v.path === playing.path);
@@ -1286,7 +1237,7 @@ export default function App() {
             <Player
               path={playing.path}
               mediaKey={playing.mediaKey}
-              sourceName={sourceLabel(playing.sourceId ?? "local")}
+              sourceName={sourceLabel(sourceOf(playing))}
               uploader={playing.uploader}
               description={playing.description}
               tags={
@@ -1301,11 +1252,11 @@ export default function App() {
               viewCount={playing.viewCount}
               likeCount={playing.likeCount}
               details={
-                playing.sourceId && playing.sourceId !== "local"
+                isOnline(playing)
                   ? playing.details
                   : { width: playing.width, height: playing.height }
               }
-              videoCodec={playing.sourceId && playing.sourceId !== "local" ? null : playing.video_codec}
+              videoCodec={isOnline(playing) ? null : playing.video_codec}
               fileSize={playing.size}
               fileExt={playing.ext}
               modifiedAt={playing.modified}
@@ -1314,12 +1265,12 @@ export default function App() {
               subtitlePath={playing.subtitlePath}
               thumbnail={playing.thumbnail}
               onDownload={
-                playing.sourceId && playing.sourceId !== "local" && playing.mediaKey
+                isOnline(playing) && playing.mediaKey
                   ? () => void downloadRemote(playing.mediaKey!, playing.name)
                   : undefined
               }
               onReloadStream={
-                playing.sourceId && playing.sourceId !== "local" && playing.mediaKey
+                isOnline(playing) && playing.mediaKey
                   ? () => playRemoteUrl(playing.mediaKey!, playing.name, true)
                   : undefined
               }
@@ -1372,8 +1323,7 @@ export default function App() {
                 return { onNext: nextVideo ? () => setPlaying(nextVideo) : undefined, nextTitle: nextVideo?.name };
               })()}
               onOpenChannel={
-                playing.sourceId &&
-                playing.sourceId !== "local" &&
+                isOnline(playing) &&
                 plugins.find((p) => p.id === playing.sourceId)?.capabilities.collections
                   ? (url) => openCollection(url, "channel", playing.uploader ?? "")
                   : undefined
@@ -1652,8 +1602,7 @@ export default function App() {
             view !== "queue" &&
             query.trim() &&
             ((hasSearchPlugin && sourceFilter !== "local") ||
-              (hasAnyPlugin &&
-                (query.trim().startsWith("http://") || query.trim().startsWith("https://")))) &&
+              (hasAnyPlugin && isWebLink(query))) &&
             !remoteSearching &&
             remoteResults.length === 0 &&
             !remoteError && (
@@ -1664,7 +1613,7 @@ export default function App() {
                 >
                   <SearchIcon size={14} />
                   <span>
-                    {query.trim().startsWith("http://") || query.trim().startsWith("https://")
+                    {isWebLink(query)
                       ? t("lib.playUrlBtn")
                       : t("lib.searchOnlineBtn", { q: query.trim() })}
                   </span>
@@ -1823,7 +1772,7 @@ export default function App() {
             view,
             hasSource: sourceOptions.length > 0,
             playing: !!watching,
-            online: !!playing?.sourceId && playing.sourceId !== "local",
+            online: isOnline(playing),
             shortsOpen: !!shortsFeed,
             mini: miniWindow.on,
           }}

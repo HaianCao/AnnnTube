@@ -259,17 +259,6 @@ export function RotateCcwIcon({ size = 15, ...p }: IconProps) {
   );
 }
 
-export function SmoothIcon({ size = 15, ...p }: IconProps) {
-  return (
-    <svg {...base(size, p)}>
-      <path d="M4 8h9" />
-      <path d="M2 12h13" />
-      <path d="M6 16h11" />
-      <path d="m17 8 4 4-4 4" />
-    </svg>
-  );
-}
-
 export function ChevronDownIcon({ size = 18, ...p }: IconProps) {
   return (
     <svg {...base(size, p)}>

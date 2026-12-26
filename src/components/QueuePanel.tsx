@@ -9,7 +9,8 @@ import {
   resumeCompress,
   startCompress,
 } from "../api";
-import { COMPRESS_PRESET_KEY, setPref } from "../prefs";
+import { AUDIO_EXTS, isCompressed } from "../paths";
+import { COMPRESS_PRESET_KEY, setPref, storedPreset } from "../prefs";
 import type { CompressPreset, JobItem, VideoItem } from "../types";
 import { CheckIcon, CloseIcon, PauseSolidIcon, PlaySolidIcon, RefreshIcon } from "./Icons";
 
@@ -33,13 +34,7 @@ export default function QueuePanel({
     cancelled: t("queue.statusCancelled"),
   };
   const [jobs, setJobs] = useState<JobItem[]>([]);
-  const [preset, setPreset] = useState<CompressPreset>(() => {
-    try {
-      const p = localStorage.getItem(COMPRESS_PRESET_KEY) as CompressPreset | null;
-      if (p === "light" || p === "balanced" || p === "quality") return p;
-    } catch { /* ignore */ }
-    return "balanced";
-  });
+  const [preset, setPreset] = useState<CompressPreset>(storedPreset);
   const [busy, setBusy] = useState<string>("");
 
   const refresh = async () => {
@@ -73,13 +68,12 @@ export default function QueuePanel({
     };
   }, [onChanged]);
 
-  const audioExts = new Set(["mp3", "m4a", "opus", "ogg", "flac", "wav"]);
   const jobByPath = new Map(jobs.map((j) => [j.path, j]));
   const pending = videos.filter((v) => {
     // never offer to compress audio-only files or already-compressed outputs
-    if (audioExts.has(v.ext.toLowerCase())) return false;
+    if (AUDIO_EXTS.includes(v.ext.toLowerCase())) return false;
     const lower = v.path.toLowerCase();
-    if (lower.endsWith(".annntube.mp4")) return false;
+    if (isCompressed(lower)) return false;
     if (lower.endsWith(".ai720.mp4") || lower.endsWith(".ai1080.mp4")) return false;
     const st = jobByPath.get(v.path)?.status;
     return st !== "done";

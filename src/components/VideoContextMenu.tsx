@@ -1,5 +1,6 @@
 import { clearProgress, markWatched, revealInFolder } from "../api";
 import { useI18n } from "../i18n";
+import { isOnline } from "../media/adapter";
 import { isLive } from "../mediaFormat";
 import type { VideoItem } from "../types";
 import { ContextMenu } from "./ContextMenu";
@@ -81,7 +82,7 @@ export function VideoContextMenu({
         <BookmarkIcon size={15} filled={isLater} />
         <span>{t(isLater ? "later.remove" : "later.add")}</span>
       </button>
-      {menu.item.sourceId && menu.item.sourceId !== "local" ? (
+      {isOnline(menu.item) ? (
         !isLive(menu.item.details) && (
           <button
             role="menuitem"

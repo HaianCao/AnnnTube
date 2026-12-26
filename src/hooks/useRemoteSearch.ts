@@ -22,6 +22,11 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string, source: 
   const remoteUrlsRef = useRef<Set<string>>(new Set());
   const remoteEmptyStreak = useRef(0);
 
+  const setMore = (more: boolean) => {
+    remoteHasMoreRef.current = more;
+    setRemoteHasMore(more);
+  };
+
   const searchOnline = async (q: string, source: string | null) => {
     const reqId = ++searchReqRef.current;
     remoteQueryRef.current = q;
@@ -29,11 +34,10 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string, source: 
     remoteBusyRef.current = true;
     remoteOffsetRef.current = 0;
     remoteUrlsRef.current.clear();
-    remoteHasMoreRef.current = false;
+    setMore(false);
     remoteEmptyStreak.current = 0;
     setRemoteSearching(true);
     setRemoteLoadingMore(false);
-    setRemoteHasMore(false);
     setRemoteError("");
     setRemoteAnswered(false);
     onSearch(q, source);
@@ -44,9 +48,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string, source: 
       setRemoteResults(res);
       setRemoteAnswered(true);
       remoteOffsetRef.current = 16;
-      const more = res.length >= 4;
-      remoteHasMoreRef.current = more;
-      setRemoteHasMore(more);
+      setMore(res.length >= 4);
     } catch (e) {
       if (reqId !== searchReqRef.current) return;
       setRemoteError(String(e));
@@ -63,8 +65,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string, source: 
     const q = remoteQueryRef.current.trim();
     if (!q || !enabled || remoteBusyRef.current || !remoteHasMoreRef.current) return;
     if (remoteOffsetRef.current >= 400) {
-      remoteHasMoreRef.current = false;
-      setRemoteHasMore(false);
+      setMore(false);
       return;
     }
     const reqId = searchReqRef.current;
@@ -82,8 +83,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string, source: 
       } else {
         remoteEmptyStreak.current += 1;
         if (remoteEmptyStreak.current >= 2 || more.length === 0) {
-          remoteHasMoreRef.current = false;
-          setRemoteHasMore(false);
+          setMore(false);
         }
       }
       remoteOffsetRef.current = nextOff + 12;
@@ -91,8 +91,7 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string, source: 
       if (reqId !== searchReqRef.current) return;
       remoteEmptyStreak.current += 1;
       if (remoteEmptyStreak.current >= 2) {
-        remoteHasMoreRef.current = false;
-        setRemoteHasMore(false);
+        setMore(false);
       }
     } finally {
       if (reqId === searchReqRef.current) {
@@ -118,10 +117,9 @@ export function useRemoteSearch(enabled: boolean, onSearch: (q: string, source: 
     remoteSourceRef.current = null;
     remoteOffsetRef.current = 0;
     remoteBusyRef.current = false;
-    remoteHasMoreRef.current = false;
+    setMore(false);
     remoteUrlsRef.current.clear();
     setRemoteResults([]);
-    setRemoteHasMore(false);
     setRemoteSearching(false);
     setRemoteLoadingMore(false);
     setRemoteError("");

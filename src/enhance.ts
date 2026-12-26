@@ -7,7 +7,7 @@
 //   vivid   = the same, stronger, with vibrance
 //   anime4k = Anime4K on WebGPU (restore and upscale networks)
 
-import { ENHANCE_KEY, ENHANCE_LIMITS_KEY, setPref } from "./prefs";
+import { ENHANCE_KEY, ENHANCE_LIMITS_KEY, readPref, setPref } from "./prefs";
 import { MAX_LONG_SIDE, MAX_SHORT_SIDE } from "./webglCas";
 
 export type EnhanceLevel = "off" | "sharp" | "vivid" | "anime4k";
@@ -22,13 +22,7 @@ const isLevel = (v: unknown): v is EnhanceLevel => STEPS.includes(v as EnhanceLe
 export const parseEnhance = (raw: unknown): EnhanceMode => (isLevel(raw) ? raw : "auto");
 
 /** The mode the user last chose. */
-export function storedEnhance(): EnhanceMode {
-  try {
-    return parseEnhance(localStorage.getItem(ENHANCE_KEY));
-  } catch {
-    return "auto";
-  }
-}
+export const storedEnhance = (): EnhanceMode => parseEnhance(readPref(ENHANCE_KEY));
 
 /** Saves the chosen mode. Choosing "auto" measures the computer afresh. */
 export function saveEnhance(mode: EnhanceMode): void {

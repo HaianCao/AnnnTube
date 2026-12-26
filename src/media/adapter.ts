@@ -23,6 +23,14 @@ export interface UnifiedMediaItem {
   rawLocal?: VideoItem;
 }
 
+/** Whether a video is from an extension's source, not the library. */
+export function isOnline<T extends { sourceId?: string }>(v: T | null | undefined): v is T & { sourceId: string } {
+  return !!v?.sourceId && v.sourceId !== "local";
+}
+
+/** The source of a video; the library's have none written down. */
+export const sourceOf = (v: { sourceId?: string }): string => v.sourceId ?? "local";
+
 /** Display names of the installed sources, from their extensions. */
 let sourceNames: Record<string, string> = {};
 
@@ -93,6 +101,30 @@ export function fromRemoteSearch(r: RemoteVideoItem): UnifiedMediaItem {
     details: pickDetails(r),
     canDownload: true,
   };
+}
+
+/** A Short known by little more than its link. */
+export function shortOf(v: {
+  url: string;
+  sourceId: string;
+  title: string;
+  thumbnail: string | null;
+  duration: number;
+  uploader?: string | null;
+}): UnifiedMediaItem {
+  return fromRemoteSearch({
+    id: v.url,
+    plugin_id: v.sourceId,
+    plugin_name: sourceLabel(v.sourceId),
+    title: v.title,
+    webpage_url: v.url,
+    thumbnail: v.thumbnail,
+    duration: v.duration,
+    uploader: v.uploader ?? null,
+    media_kind: "short",
+    tags: [v.sourceId],
+    score: 1,
+  });
 }
 
 /** What a search in the library looks through. */

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { captionsAt, captionsSound, startCaptions, stopCaptions, type CaptionEvent } from "./api";
 import { Dub, pcmOf } from "./media/dub";
 import { tapSound } from "./media/soundTap";
-import { translateNow } from "./i18n";
+import { translate } from "./i18n";
 import { askConfirm } from "./dialogs";
 import { setPref } from "./prefs";
 import type { SubtitleCue } from "./subtitles";
@@ -43,7 +43,7 @@ export async function agreeToCaptions(service: PluginInfo): Promise<boolean> {
   const key = `captions_agreed.${service.id}`;
   if (localStorage.getItem(key) === "1") return true;
   const hosts = (service.hosts ?? []).join(", ");
-  if (!(await askConfirm(translateNow("captions.agree", { name: service.name, hosts })))) return false;
+  if (!(await askConfirm(translate("captions.agree", { name: service.name, hosts })))) return false;
   setPref(key, "1");
   return true;
 }
@@ -162,7 +162,7 @@ export function useMadeCaptions(wanted: Wanted): MadeCaptions {
         const m = latest.current.media();
         if (!live || !m) return;
         untap = tapSound(m, (at, pcm) => void captionsSound(n, at, pcm).catch(() => undefined));
-        if (!untap) fail(translateNow("err.captions.noSound"));
+        if (!untap) fail(translate("err.captions.noSound"));
       })
       .catch(fail);
     return () => {

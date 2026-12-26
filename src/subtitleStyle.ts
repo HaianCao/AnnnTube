@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore, type CSSProperties } from "react";
 import type { I18nKey } from "./i18n";
-import { setPref, SUBTITLE_STYLE_KEY } from "./prefs";
+import { readPref, setPref, SUBTITLE_STYLE_KEY } from "./prefs";
 import { useThemeInUse } from "./theme";
 import type { PluginInfo } from "./types";
 
@@ -83,13 +83,7 @@ const subscribe = (onChange: () => void) => {
   return () => void listeners.delete(onChange);
 };
 
-function stored(): string {
-  try {
-    return localStorage.getItem(SUBTITLE_STYLE_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
+const stored = (): string => readPref(SUBTITLE_STYLE_KEY) ?? "";
 
 export function chooseSubtitleStyle(id: SubtitleChoice): void {
   setPref(SUBTITLE_STYLE_KEY, id);

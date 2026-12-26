@@ -1531,9 +1531,6 @@ export function pickText(text: string | Record<string, string> | undefined, lang
   return text[lang] ?? text.en ?? Object.values(text)[0] ?? "";
 }
 
-/** A text in the language in use, outside of a component. */
-export const translateNow: Translate = (key, vars) => activeTranslate(key, vars);
-
 /** Whether a failure is the core's message `code` (one without
  * parameters), whether it is still coded or already shown as text. */
 export function isErrorCode(e: unknown, code: string): boolean {

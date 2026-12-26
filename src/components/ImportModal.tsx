@@ -5,7 +5,8 @@ import { importSubtitle, importVideos, upsertMediaMeta } from "../api";
 import { errorText, useI18n } from "../i18n";
 import { useCapabilities } from "../capabilities";
 import type { VideoItem } from "../types";
-import { isInsideLibrary } from "../paths";
+import { isOnline, sourceOf } from "../media/adapter";
+import { AUDIO_EXTS, isInsideLibrary } from "../paths";
 import { NO_SUBTITLE } from "../subtitles";
 import { CloseIcon, FolderIcon, PlusIcon } from "./Icons";
 
@@ -24,7 +25,7 @@ const baseName = (path: string) => path.split(/[/\\]/).pop()?.replace(/\.[^.]+$/
 
 const MEDIA_EXTS = [
   "mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "3gp",
-  "mp3", "m4a", "opus", "ogg", "flac", "wav",
+  ...AUDIO_EXTS,
 ];
 
 export function ImportModal({
@@ -100,7 +101,7 @@ export function ImportModal({
     setErr("");
     try {
       if (isEdit && editItem) {
-        const isLocal = !editItem.sourceId || editItem.sourceId === "local";
+        const isLocal = !isOnline(editItem);
         let savedSub = subPath.trim() || null;
         if (isLocal && savedSub && savedSub !== editItem.subtitlePath) {
           savedSub = await importSubtitle(savedSub, editItem.path);
@@ -108,7 +109,7 @@ export function ImportModal({
         if (isLocal && !savedSub && editItem.subtitle_path) savedSub = NO_SUBTITLE;
         await upsertMediaMeta(
           editItem.mediaKey ?? editItem.path,
-          editItem.sourceId ?? "local",
+          sourceOf(editItem),
           title.trim() || editItem.name,
           editItem.thumbnail,
           editItem.duration,

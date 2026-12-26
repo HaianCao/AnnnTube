@@ -3,7 +3,7 @@
 // the places and the motions; what is drawn comes from the theme.
 
 import { useSyncExternalStore } from "react";
-import { DECOR_KEY, onPref } from "./prefs";
+import { DECOR_KEY, onPref, prefOn } from "./prefs";
 
 /** The corners of the window, for a picture that reaches out over the desktop
  * (Windows only); numbered in this order for `set_window_corner`. */
@@ -217,13 +217,7 @@ export function restoreDecor(): void {
   } catch { /* ignore */ }
 }
 
-export function decorIsOn(): boolean {
-  try {
-    return localStorage.getItem(DECOR_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
+export const decorIsOn = (): boolean => prefOn(DECOR_KEY);
 
 function subscribe(onChange: () => void) {
   listeners.add(onChange);

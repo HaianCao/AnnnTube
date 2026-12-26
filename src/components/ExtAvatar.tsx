@@ -60,7 +60,7 @@ export function ExtAvatar({
     .join("")
     .slice(0, 2)
     .toUpperCase();
-  const bg = id === "local" ? "var(--accent)" : badgeColor(id);
+  const bg = badgeColor(id);
   return (
     <div
       className={large ? "ext-avatar lg" : "ext-avatar"}
