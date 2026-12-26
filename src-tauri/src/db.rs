@@ -107,19 +107,14 @@ fn migrate(conn: &Connection) -> Result<(), String> {
     if version < 2 {
         // Indexes for what is read most: the history by video and by time,
         // and the newest online videos and library files for recommendations.
-        conn.execute_batch(
-            "BEGIN;
-             CREATE INDEX IF NOT EXISTS history_path_watched ON history(path, watched_at);
+        upgrade(
+            conn,
+            2,
+            "CREATE INDEX IF NOT EXISTS history_path_watched ON history(path, watched_at);
              CREATE INDEX IF NOT EXISTS history_watched ON history(watched_at);
              CREATE INDEX IF NOT EXISTS media_meta_updated ON media_meta(updated_at);
-             CREATE INDEX IF NOT EXISTS probe_cache_modified ON probe_cache(modified);
-             PRAGMA user_version = 2;
-             COMMIT;",
-        )
-        .map_err(|e| {
-            let _ = conn.execute_batch("ROLLBACK;");
-            err!("db.upgrade", e = e)
-        })?;
+             CREATE INDEX IF NOT EXISTS probe_cache_modified ON probe_cache(modified);",
+        )?;
     }
     if version < 3 {
         // How many times each video was watched, whether it was watched as a
@@ -127,9 +122,10 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         // video by its link, or a channel by its lowercase name within a source.
         // `rec_arm` and `rec_shown` are what the feed learns from what it
         // showed and what of it was watched (see `plugins::bandit`).
-        conn.execute_batch(
-            "BEGIN;
-             ALTER TABLE history ADD COLUMN plays INTEGER NOT NULL DEFAULT 1;
+        upgrade(
+            conn,
+            3,
+            "ALTER TABLE history ADD COLUMN plays INTEGER NOT NULL DEFAULT 1;
              ALTER TABLE history ADD COLUMN short INTEGER NOT NULL DEFAULT 0;
              CREATE TABLE IF NOT EXISTS rec_hidden (
                 kind TEXT NOT NULL,
@@ -149,37 +145,23 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 link TEXT PRIMARY KEY,
                 arms TEXT NOT NULL,
                 at INTEGER NOT NULL
-             );
-             PRAGMA user_version = 3;
-             COMMIT;",
-        )
-        .map_err(|e| {
-            let _ = conn.execute_batch("ROLLBACK;");
-            err!("db.upgrade", e = e)
-        })?;
+             );",
+        )?;
     }
     if version < 4 {
         // What a recommended video was credited for once opened, which grows
         // as it is watched; null until then.
-        conn.execute_batch(
-            "BEGIN;
-             ALTER TABLE rec_shown ADD COLUMN credited REAL;
-             PRAGMA user_version = 4;
-             COMMIT;",
-        )
-        .map_err(|e| {
-            let _ = conn.execute_batch("ROLLBACK;");
-            err!("db.upgrade", e = e)
-        })?;
+        upgrade(conn, 4, "ALTER TABLE rec_shown ADD COLUMN credited REAL;")?;
     }
     if version < 5 {
         // What the user set aside to watch later (see `later`), and what they
         // follow with the videos found there (see `plugins::follows`). `link`
         // is an address as it is compared; `old`: it was there before the
         // list was followed.
-        conn.execute_batch(
-            "BEGIN;
-             CREATE TABLE IF NOT EXISTS watch_later (
+        upgrade(
+            conn,
+            5,
+            "CREATE TABLE IF NOT EXISTS watch_later (
                 link TEXT PRIMARY KEY,
                 uri TEXT NOT NULL,
                 source_id TEXT NOT NULL,
@@ -212,36 +194,37 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 listed_at INTEGER NOT NULL,
                 PRIMARY KEY (follow, link)
              );
-             CREATE INDEX IF NOT EXISTS follow_items_at ON follow_items(at);
-             PRAGMA user_version = 5;
-             COMMIT;",
-        )
-        .map_err(|e| {
-            let _ = conn.execute_batch("ROLLBACK;");
-            err!("db.upgrade", e = e)
-        })?;
+             CREATE INDEX IF NOT EXISTS follow_items_at ON follow_items(at);",
+        )?;
     }
     if version < 6 {
         // Captions made from the sound of a video (see `captions`), as JSON.
-        conn.execute_batch(
-            "BEGIN;
-             CREATE TABLE IF NOT EXISTS captions (
+        upgrade(
+            conn,
+            6,
+            "CREATE TABLE IF NOT EXISTS captions (
                 uri TEXT NOT NULL,
                 service TEXT NOT NULL,
                 lang TEXT NOT NULL,
                 made TEXT NOT NULL,
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (uri, service, lang)
-             );
-             PRAGMA user_version = 6;
-             COMMIT;",
-        )
-        .map_err(|e| {
-            let _ = conn.execute_batch("ROLLBACK;");
-            err!("db.upgrade", e = e)
-        })?;
+             );",
+        )?;
     }
     Ok(())
+}
+
+/// Runs one step of `migrate`, which leaves the database at version `to`, or
+/// as it was when any of it fails.
+fn upgrade(conn: &Connection, to: i64, sql: &str) -> Result<(), String> {
+    let step = || {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", to)?;
+        tx.commit()
+    };
+    step().map_err(|e| err!("db.upgrade", e = e))
 }
 
 fn set_schema_version(conn: &Connection, v: i64) -> Result<(), String> {
