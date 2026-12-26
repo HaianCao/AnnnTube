@@ -327,7 +327,8 @@ pub fn all_link_keys(app: &AppHandle) -> hidden::LinkKeys {
 }
 
 /// Follows a list the app can open.
-#[tauri::command]
+// Off the UI thread, as those below: reads the sources' files.
+#[tauri::command(async)]
 pub fn follow_collection(
     app: AppHandle,
     db: State<'_, DbState>,
@@ -378,7 +379,7 @@ pub fn follow_collection(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unfollow_collection(
     app: AppHandle,
     db: State<'_, DbState>,

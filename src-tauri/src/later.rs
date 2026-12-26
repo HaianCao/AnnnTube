@@ -127,7 +127,9 @@ fn remove(conn: &Connection, keys: &LinkKeys, uris: &[String]) -> Result<(), Str
     tx.commit().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+// Off the UI thread, as those below: the rules of links are read from the
+// sources' files.
+#[tauri::command(async)]
 pub fn add_watch_later(
     app: AppHandle,
     db: State<'_, DbState>,
@@ -148,7 +150,7 @@ pub fn list_watch_later(
     list(&conn, &keys)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_watch_later(
     app: AppHandle,
     db: State<'_, DbState>,

@@ -39,7 +39,8 @@ pub fn mark_collections(info: &PluginInfo, items: &mut [RemoteVideoItem]) {
 
 /// "channel", "playlist" or "series" when `url` is such a page of an enabled source, so
 /// the app opens it as a list; null otherwise.
-#[tauri::command]
+// Off the UI thread: reads the sources' files.
+#[tauri::command(async)]
 pub fn plugin_link_kind(app: AppHandle, db: State<'_, DbState>, url: String) -> Option<String> {
     let adapter = find_enabled_adapter(&app, &db, &url)?;
     let info = adapter.info();
