@@ -486,7 +486,12 @@ pub fn manifest_info(m: &PluginManifest) -> PluginInfo {
         locale_name: m.locale_name.clone(),
         locale_dict: m.locale_dict.clone(),
         enabled: true,
-        runtime: if m.kind == "source" { "ytdlp" } else { "none" }.into(),
+        runtime: match m.kind.as_str() {
+            "source" => "ytdlp",
+            "captions" => "js",
+            _ => "none",
+        }
+        .into(),
         needs_engine: m.kind == "source",
         permissions: m.permissions.clone(),
         hosts: m.hosts.clone(),
@@ -977,8 +982,17 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     {
         return Err("Invalid description_i18n (1–200 characters for each language)".into());
     }
-    if !matches!(m.kind.as_str(), "source" | "theme" | "language") {
-        return Err("Invalid kind (source, theme or language)".into());
+    if !matches!(
+        m.kind.as_str(),
+        "source" | "theme" | "language" | "captions"
+    ) {
+        return Err("Invalid kind (source, theme, language or captions)".into());
+    }
+    // Links belong to sources; where it connects goes in `hosts`.
+    if m.kind == "captions" && (!m.is_js() || !m.domains.is_empty() || m.hosts.is_empty()) {
+        return Err(
+            "A captions extension needs a script (main_url) and hosts, and has no domains".into(),
+        );
     }
     if m.kind == "source" && (m.domains.is_empty() || m.domains.len() > 10) {
         return Err("A source must list 1–10 valid domains".into());
@@ -1434,8 +1448,8 @@ fn validate_js_fields(m: &PluginManifest) -> Result<(), String> {
         }
         return Ok(());
     };
-    if m.kind != "source" {
-        return Err("Only sources may run JS".into());
+    if !matches!(m.kind.as_str(), "source" | "captions") {
+        return Err("Only sources and captions may run JS".into());
     }
     let u = url.trim();
     if u.len() > 500 || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -1506,18 +1520,24 @@ pub fn save_js_plugin_to(dir: &Path, m: &PluginManifest, source: &str) -> Result
     save_manifest_to(dir, m)
 }
 
+/// The script of an installed extension, with the settings the user saved.
+pub fn load_script(dir: &Path, m: &PluginManifest) -> Option<super::js::JsScript> {
+    let source = std::fs::read_to_string(script_path(dir, &m.id)).ok()?;
+    let mut script = super::js::JsScript::from_manifest(m, source, storage_path(dir, &m.id));
+    script.settings = Some((
+        std::sync::Arc::new(m.settings.clone()),
+        super::settings::settings_path(dir, &m.id),
+    ));
+    Some(script)
+}
+
 /// Builds the adapter for an installed source manifest (None if unusable here).
 pub fn load_adapter(dir: &Path, m: PluginManifest) -> Option<Box<dyn SourcePlugin>> {
     if !m.supports_current_platform() {
         return None;
     }
-    if m.is_js() {
-        let source = std::fs::read_to_string(script_path(dir, &m.id)).ok()?;
-        let mut script = super::js::JsScript::from_manifest(&m, source, storage_path(dir, &m.id));
-        script.settings = Some((
-            std::sync::Arc::new(m.settings.clone()),
-            super::settings::settings_path(dir, &m.id),
-        ));
+    if m.is_js() && m.kind == "source" {
+        let script = load_script(dir, &m)?;
         return Some(Box::new(super::js::JsSourcePlugin {
             manifest: m,
             script,
@@ -2414,5 +2434,42 @@ mod tests {
     fn registry_needs_https_off_this_machine() {
         let err = registry::fetch_remote_registry("http://example.com/registry.json").unwrap_err();
         assert!(err.contains("https"), "{err}");
+    }
+
+    #[test]
+    fn captions_need_a_script_and_hosts_and_open_no_links() {
+        let make = |change: serde_json::Value| {
+            let mut m = serde_json::json!({
+                "id": "cc", "name": "CC", "version": "0.1.0", "author": "t", "description": "d",
+                "kind": "captions", "domains": [], "hosts": ["api.example.com"], "search_prefix": null,
+                "main_url": "https://example.com/main.js", "main_sha256": "a".repeat(64),
+                "permissions": ["network"],
+            });
+            for (k, v) in change.as_object().unwrap() {
+                m[k] = v.clone();
+            }
+            serde_json::from_value::<PluginManifest>(m).unwrap()
+        };
+        let good = make(serde_json::json!({}));
+        assert_eq!(validate_manifest(&good), Ok(()));
+        assert_eq!(manifest_info(&good).runtime, "js");
+        for change in [
+            serde_json::json!({ "main_url": null, "main_sha256": null, "permissions": [], "hosts": [] }),
+            serde_json::json!({ "hosts": [] }),
+            serde_json::json!({ "domains": ["example.com"] }),
+        ] {
+            assert!(validate_manifest(&make(change)).is_err());
+        }
+        let dir = std::env::temp_dir().join(format!("annntube-captions-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(script_path(&dir, "cc"), "function captions() {}").unwrap();
+        assert!(load_script(&dir, &good).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+        // Half of what it must do, or the work of a source, is not enough.
+        for script in ["function captions() {}", "function search() {}"] {
+            assert!(crate::plugins::js::verify_script(&good, script.as_bytes(), None).is_err());
+        }
+        let whole = b"function captions() {} function captionsRead() {}";
+        assert!(crate::plugins::js::verify_script(&good, whole, None).is_ok());
     }
 }

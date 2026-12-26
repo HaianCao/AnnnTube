@@ -155,6 +155,7 @@ const EXPORTS: &str = r#"JSON.stringify({
   collection: typeof globalThis.collection === "function",
   searchCollections: typeof globalThis.searchCollections === "function",
   feed: typeof globalThis.feed === "function",
+  captions: typeof globalThis.captions === "function" && typeof globalThis.captionsRead === "function",
 })"#;
 
 /// Which hooks a script implements, found by evaluating it once.
@@ -171,6 +172,8 @@ pub struct JsExports {
     pub search_collections: bool,
     #[serde(default)]
     pub feed: bool,
+    #[serde(default)]
+    pub captions: bool,
 }
 
 impl JsExports {
@@ -1500,7 +1503,12 @@ pub fn verify_script(
         String::from_utf8(bytes.to_vec()).map_err(|_| "The plugin script must be UTF-8")?;
     let script = JsScript::from_manifest(m, source.clone(), std::env::temp_dir());
     let ex = script.exports()?;
-    if !ex.any() {
+    let useful = if m.kind == "captions" {
+        ex.captions
+    } else {
+        ex.any()
+    };
+    if !useful {
         return Err("The plugin defines none of the functions the app calls".into());
     }
     Ok(source)
@@ -1652,6 +1660,7 @@ mod tests {
                 collection: false,
                 search_collections: false,
                 feed: false,
+                captions: false,
             }
         );
         let out = s

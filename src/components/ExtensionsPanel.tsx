@@ -269,14 +269,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const statusOf = (p: PluginInfo): I18nKey | null => {
     if (p.id === "local") return "ext.alwaysOn";
     if (!p.enabled) return "ext.disabledBadge";
-    if ((p.kind ?? "source") === "source") return "ext.enabledBadge";
+    if (["source", "captions"].includes(p.kind ?? "source")) return "ext.enabledBadge";
     const inUse =
       p.kind === "theme" ? ("extension" in themeInUse && themeInUse.extension === p.id) || subtitlesOf(p.id) : p.locale_code === lang;
     return inUse ? "ext.inUse" : null;
   };
 
   const kindLabel = (k: ExtensionKind) =>
-    k === "theme" ? t("ext.kindTheme") : k === "language" ? t("ext.kindLanguage") : t("ext.kindSource");
+    k === "theme" ? t("ext.kindTheme") : k === "language" ? t("ext.kindLanguage") : k === "captions" ? t("ext.kindCaptions") : t("ext.kindSource");
 
   return (
     <div className="ext-vscode-shell">
@@ -311,6 +311,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                 ["source", t("ext.filterSource")],
                 ["theme", t("ext.filterTheme")],
                 ["language", t("ext.filterLanguage")],
+                ["captions", t("ext.filterCaptions")],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -533,7 +534,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                           </button>
                         ) : (
                           // Themes and languages are applied, not switched on.
-                          (kind === "source" || !selected.plugin.enabled) && (
+                          (kind === "source" || kind === "captions" || !selected.plugin.enabled) && (
                             <button
                               className={`btn ${selected.plugin.enabled ? "" : "accent"}`}
                               onClick={() => void togglePlugin(id, !selected.plugin.enabled)}
@@ -664,7 +665,7 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
                     {t("ext.tabSettings")}
                   </button>
                 )}
-                {isInst && kind === "source" && id !== "local" && (
+                {isInst && (kind === "source" || kind === "captions") && id !== "local" && (
                   <button
                     className={detailTab === "logs" ? "active" : ""}
                     onClick={() => setDetailTab("logs")}

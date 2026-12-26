@@ -130,7 +130,7 @@ export interface PluginCapabilities {
   own_related?: boolean;
 }
 
-export type ExtensionKind = "source" | "theme" | "language";
+export type ExtensionKind = "source" | "theme" | "language" | "captions";
 
 export interface PluginInfo {
   schema_version?: number;
