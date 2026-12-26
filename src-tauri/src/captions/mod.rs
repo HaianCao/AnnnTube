@@ -6,8 +6,10 @@
 mod cues;
 mod live;
 mod service;
+mod session;
 mod sound;
 mod speech;
+mod stretch;
 mod voice;
 
 /// Some sound of a live stream, and where the player was.
