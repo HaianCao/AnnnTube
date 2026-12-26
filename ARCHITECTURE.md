@@ -81,6 +81,7 @@ small window and the full page are the same element in another place.
 | `hooks/` | Search, recommendations, lists, enhancement, the small window |
 | `media/adapter.ts` | One shape for local and online videos, and merging search results |
 | `webglCas.ts`, `webgpuAnime4k.ts`, `enhance.ts` | Sharpening, upscaling, and choosing between them |
+| `captions.ts`, `shownLine.ts`, `media/dub.ts`, `media/soundTap.ts` | Subtitles made while a video plays: having them made, which line to show, the voice, the sound of a live stream |
 | `prefs.ts`, `theme.ts`, `i18n.ts` | Preferences, colours, texts |
 | `__tests__/` | Logic, and whole screens over a pretend core (`ui/harness.tsx`) |
 
@@ -94,6 +95,7 @@ small window and the full page are the same element in another place.
 | `scanner.rs` | Reading the library folder, thumbnails, adding and deleting files |
 | `server.rs`, `hls.rs` | The local server; encrypted streams the web view cannot open |
 | `compress/` | Choosing an AV1 encoder, progress, pausing and going on |
+| `captions/` | Subtitles a service makes while a video plays: `sound` takes it out, `service` talks to it through the script of an extension, `session` decides what to make next and `stretch` makes it, `cues` turns words into lines, `voice` places the spoken translation, `live` and `live_session` find the player in a live stream |
 | `plugins/` | Everything about sources, see below |
 | `platform/` | What each operating system does its own way |
 | `updater.rs` | Reading a signed announcement, checking and running the installer |

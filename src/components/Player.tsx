@@ -15,13 +15,15 @@ import {
   thumbUrl,
 } from "../api";
 import { ENHANCE_MODES, type EnhanceMode } from "../enhance";
-import { useLiveSound } from "../hooks/useLiveSound";
+import { isPlaylist, useLiveSound } from "../hooks/useLiveSound";
 import { useEnhance } from "../hooks/useEnhance";
 import { MUTED_KEY, onPref, parseVolume, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
-import type { MediaDetails, RemoteSubtitle } from "../types";
+import type { MediaDetails, PluginInfo, RemoteSubtitle } from "../types";
 import { fmtCount, fmtDate, fmtUploadDate, isLive, qualityLabel } from "../mediaFormat";
 import { chooseSubtitleStyle, subtitleCss, useSubtitleStyles } from "../subtitleStyle";
+import { agreeToCaptions, captionChoice, readCaptionChoice, useCaptionServices, useMadeCaptions } from "../captions";
+import { nextLine, type ShownLine } from "../shownLine";
 import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
 import { VerifiedMark } from "./MediaBadges";
 import {
@@ -103,6 +105,12 @@ interface OsdState {
 /** A time for the controls, where the start reads "0:00". */
 const clock = (sec: number) => fmtDuration(sec) || "0:00";
 
+/** The loudness of a video while a voice reads its translation over it. */
+const UNDER_VOICE = 0.2;
+
+/** Seconds a live stream is played later for its captions. */
+const LATER = 10;
+
 /** How long `m` is; 0 while unknown and for a live stream, which has no end. */
 const lengthOf = (m: HTMLMediaElement) => (Number.isFinite(m.duration) ? m.duration : 0);
 
@@ -124,7 +132,7 @@ export default function Player({
   fileSize,
   fileExt,
   modifiedAt,
-  audioSrc,
+  audioSrc: audioLink,
   subtitles,
   subtitlePath,
   thumbnail,
@@ -189,6 +197,9 @@ export default function Player({
   // can play, so picture and sound start together after a seek.
   const holdingForAudio = useRef(false);
   const holdTimer = useRef<number | null>(null);
+  // Until then it is paused for the captions of a live stream instead.
+  const heldBackUntil = useRef(0);
+  const holdBack = useRef<(secs: number) => void>(() => undefined);
   // When the stream was last reloaded on its own after breaking off.
   const autoReloadAt = useRef(0);
   const subInputRef = useRef<HTMLInputElement>(null);
@@ -242,6 +253,11 @@ export default function Player({
     enhancer.mode === "auto"
       ? t("player.enhanceAutoNow", { level: enhanceLabels[enhancer.level] })
       : enhanceLabels[enhancer.mode];
+  // A live stream with captions made for it plays a little later than it could:
+  // they take a few seconds. It stays so when they are turned off.
+  const [laterKey, setLaterKey] = useState("");
+  const playedLater = (url: string) => (laterKey === storageKey && isPlaylist(url) ? `${url}&b=${LATER}` : url);
+  const audioSrc = audioLink && playedLater(audioLink);
   const audioIsMaster = audioOnlyMode && !!audioSrc;
   const getActiveMedia = useCallback(
     (): HTMLMediaElement | null => (audioIsMaster ? audioRef.current : videoRef.current),
@@ -299,7 +315,7 @@ export default function Player({
   }, [subtitles, storageKey]);
 
   useEffect(() => {
-    if (activeSub === "off") {
+    if (activeSub === "off" || readCaptionChoice(activeSub)) {
       setSubCues([]);
       return;
     }
@@ -360,17 +376,78 @@ export default function Player({
 
   const isRemote = path.startsWith("http://") || path.startsWith("https://");
   const live = isRemote && isLive(details);
-  const liveSound = useLiveSound(videoRef, src, live && !audioSrc);
+  const liveSound = useLiveSound(videoRef, playedLater(src), live && !audioSrc);
+  // Captions made from the sound, and a voice reading the translation.
+  const captionServices = useCaptionServices();
+  const madeChoice = readCaptionChoice(activeSub);
+  const [voiceBy, setVoiceBy] = useState<string | null>(null);
+  const madeService = captionServices.find((s) => s.id === (voiceBy ?? madeChoice?.service));
+  const speaking = voiceBy !== null && madeService !== undefined;
+  if (live && madeService && laterKey !== storageKey) setLaterKey(storageKey);
+  const [captionError, setCaptionError] = useState("");
+  const made = useMadeCaptions({
+    service: madeService?.id ?? null,
+    // While the next video loads, the old one still plays.
+    input: playingKey.current !== storageKey ? "" : audioLink || src,
+    uri: storageKey,
+    lang,
+    live,
+    voice: speaking,
+    volume: muted ? 0 : volume,
+    media: getActiveMedia,
+    lengthOf,
+    // Paused, an HLS stream would go on from its newest place.
+    onHold: (secs) => {
+      if (!isPlaylist(audioLink || src)) holdBack.current(secs);
+    },
+    onFail: (error) => {
+      setCaptionError(error);
+      setVoiceBy(null);
+      if (madeChoice) setActiveSub("off");
+    },
+  });
+  /** How loud the video is next to the voice over it. */
+  const under = made.speaking ? UNDER_VOICE : 1;
+  const underRef = useRef(under);
+  underRef.current = under;
+  const captionsStarting = made.startingAt !== null && cur >= made.startingAt - 1;
+  const shownCues = madeChoice ? made[madeChoice.track] : subCues;
+  const lineRef = useRef<ShownLine | null>(null);
+  lineRef.current = madeChoice ? nextLine(lineRef.current, shownCues, cur) : null;
+  const madeLine = lineRef.current;
+  useEffect(() => {
+    setCaptionError("");
+    setVoiceBy(null);
+    // The next one is not held back for the last one's captions.
+    if (heldBackUntil.current > 0) {
+      holdingForAudio.current = false;
+      heldBackUntil.current = 0;
+      if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
+      holdTimer.current = null;
+    }
+  }, [storageKey]);
+  const chooseCaptions = async (service: PluginInfo, choose: () => void) => {
+    setSettingsOpen(false);
+    setCaptionError("");
+    if (await agreeToCaptions(service)) choose();
+  };
+  const captionLabel = (service: PluginInfo, track: "text" | "source") =>
+    t(track === "text" ? "captions.translated" : "captions.spoken", { name: service.name });
   const uploadedText = fmtUploadDate(uploadDate, lang);
   const quality = qualityLabel(details?.width, details?.height);
 
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
-    a.volume = volume;
+    a.volume = volume * underRef.current;
     a.muted = muted;
     a.playbackRate = rate;
   }, [volume, muted, rate, audioSrc]);
+  useEffect(() => {
+    for (const m of [videoRef.current, audioRef.current]) if (m) m.volume = volume * under;
+    // The volume itself is set where it changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [under]);
 
   const persist = useCallback(() => {
     const m = getActiveMedia();
@@ -407,6 +484,7 @@ export default function Player({
     if (holdingForAudio.current) {
       // Paused by us for the audio; the user wants it paused for real.
       holdingForAudio.current = false;
+      heldBackUntil.current = 0;
       if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
       holdTimer.current = null;
       setPlaying(false);
@@ -441,7 +519,7 @@ export default function Player({
       setMuted(next === 0);
       const m = getActiveMedia();
       if (m) {
-        m.volume = next;
+        m.volume = next * underRef.current;
         m.muted = next === 0;
       }
       setPref(VOLUME_KEY, String(next));
@@ -457,7 +535,7 @@ export default function Player({
         const next = parseVolume(value);
         setVolume(next);
         const m = getActiveMedia();
-        if (m) m.volume = next;
+        if (m) m.volume = next * underRef.current;
       }),
     [getActiveMedia],
   );
@@ -499,7 +577,7 @@ export default function Player({
       if (audioSrc && a) {
         v?.pause();
         a.currentTime = time;
-        a.volume = volume;
+        a.volume = volume * underRef.current;
         a.muted = muted;
         a.playbackRate = rate;
         if (wasPlaying) void a.play().catch(() => undefined);
@@ -549,6 +627,7 @@ export default function Player({
   useEffect(() => {
     // A new track starts unheld, with a fresh reload budget.
     holdingForAudio.current = false;
+    heldBackUntil.current = 0;
     audioReloads.current = [];
     return () => {
       if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
@@ -789,11 +868,24 @@ export default function Player({
 
   /** Resumes a video held for its audio track. */
   const releaseAudioHold = () => {
-    if (!holdingForAudio.current) return;
+    if (!holdingForAudio.current || performance.now() < heldBackUntil.current) return;
     holdingForAudio.current = false;
     clearHoldTimer();
-    const v = videoRef.current;
+    const v = getActiveMedia();
     if (v && v.paused) void v.play().catch(() => undefined);
+  };
+
+  holdBack.current = (secs) => {
+    const m = getActiveMedia();
+    if (!m || m.paused || holdingForAudio.current) return;
+    holdingForAudio.current = true;
+    heldBackUntil.current = performance.now() + secs * 1000;
+    m.pause();
+    audioRef.current?.pause();
+    holdTimer.current = window.setTimeout(() => {
+      heldBackUntil.current = 0;
+      releaseAudioHold();
+    }, secs * 1000);
   };
 
   /** Pauses a playing video while its audio track is still loading. A track
@@ -863,7 +955,7 @@ export default function Player({
     mini?.fit(v);
     setDur(lengthOf(v));
     setIsAudioOnly(v.videoWidth === 0 || v.videoHeight === 0);
-    v.volume = volume;
+    v.volume = volume * underRef.current;
     v.muted = muted;
     v.playbackRate = rate;
     const pending = pendingSeekRef.current;
@@ -1012,7 +1104,7 @@ export default function Player({
             onCanPlay={onAudioReady}
             onSeeked={onAudioReady}
             onPause={() => {
-              if (audioIsMaster) {
+              if (audioIsMaster && !holdingForAudio.current) {
                 setPlaying(false);
                 persist();
               }
@@ -1110,9 +1202,10 @@ export default function Player({
           </div>
         )}
         {enhancer.layer}
-        {((activeSub !== "off" && subCues.length > 0) || styleOpen) && (() => {
+        {((activeSub !== "off" && shownCues.length > 0) || styleOpen || captionsStarting) && (() => {
           const activeLines: string[] = [];
-          for (const c of activeSub === "off" ? [] : subCues) {
+          if (madeLine) activeLines.push(madeLine.text);
+          for (const c of activeSub === "off" || madeChoice ? [] : shownCues) {
             if (cur >= c.start && cur <= c.end) {
               for (const line of c.text.split("\n")) {
                 if (line && !activeLines.includes(line)) activeLines.push(line);
@@ -1121,13 +1214,20 @@ export default function Player({
           }
           // Something to see the style on while it is being chosen.
           if (activeLines.length === 0 && styleOpen) activeLines.push(t("subs.sample"));
+          if (activeLines.length === 0 && captionsStarting) activeLines.push(t("captions.starting"));
           if (activeLines.length === 0) return null;
           return (
             <div className={`player-sub-overlay${controlsVisible || settingsOpen ? " lifted" : ""}${styleOpen ? " beside" : ""}`}>
-              <span className="player-sub-text" style={subtitleCss(subStyles.chosen.style)}>{activeLines.join("\n")}</span>
+              <span className={`player-sub-text${madeLine?.flowing ? " flowing" : ""}`} style={subtitleCss(subStyles.chosen.style)}>{activeLines.join("\n")}</span>
             </div>
           );
         })()}
+        {captionError && !mediaErr && (
+          <div className="resume-banner" role="alert">
+            <span>{captionError}</span>
+            <button onClick={() => setCaptionError("")}>{t("captions.close")}</button>
+          </div>
+        )}
         {mediaErr && (
           <div className="resume-banner">
             <span>{t(isRemote ? "player.streamErr" : "player.fileErr")}</span>
@@ -1303,7 +1403,9 @@ export default function Player({
                         <span className="psm-val">
                           {activeSub === "off"
                             ? t("player.ccOff").replace(/^CC:\s*/i, "")
-                            : (allSubs.find((s) => s.url === activeSub)?.label ?? t("player.on"))} ›
+                            : madeChoice && madeService
+                              ? captionLabel(madeService, madeChoice.track)
+                              : (allSubs.find((s) => s.url === activeSub)?.label ?? t("player.on"))} ›
                         </span>
                       </button>
                       <button className="psm-row" onClick={() => setSettingsTab("ccStyle")}>
@@ -1361,6 +1463,31 @@ export default function Player({
                         >
                           <span>{s.label}</span>
                           {activeSub === s.url && <CheckIcon size={14} />}
+                        </button>
+                      ))}
+                      {captionServices.flatMap((s) =>
+                        (["text", "source"] as const).map((track) => {
+                          const choice = captionChoice(s.id, track);
+                          return (
+                            <button
+                              key={choice}
+                              className={`psm-row${activeSub === choice ? " active" : ""}`}
+                              onClick={() => void chooseCaptions(s, () => setActiveSub(choice))}
+                            >
+                              <span>{captionLabel(s, track)}</span>
+                              {activeSub === choice && <CheckIcon size={14} />}
+                            </button>
+                          );
+                        }),
+                      )}
+                      {captionServices.map((s) => (
+                        <button
+                          key={`voice:${s.id}`}
+                          className={`psm-row${voiceBy === s.id ? " active" : ""}`}
+                          onClick={() => void chooseCaptions(s, () => setVoiceBy(voiceBy === s.id ? null : s.id))}
+                        >
+                          <span>{t("captions.voice", { name: s.name })}</span>
+                          {voiceBy === s.id && <CheckIcon size={14} />}
                         </button>
                       ))}
                       <button

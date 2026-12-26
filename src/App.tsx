@@ -23,6 +23,7 @@ import { extensionThemes, recoverTheme, restoreTheme, syncExtensionTheme } from 
 import { ONBOARDED_KEY, restorePrefs } from "./prefs";
 import { NO_SUBTITLE } from "./subtitles";
 import { syncSubtitleStyles } from "./subtitleStyle";
+import { syncCaptionServices } from "./captions";
 import { isErrorCode, LANG_KEY, useI18n } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
@@ -285,6 +286,7 @@ export default function App() {
         setPlugins(list);
         syncExtensionTheme(list);
         syncSubtitleStyles(list);
+        syncCaptionServices(list);
         syncLocales(list);
       })
       .catch(() => undefined);

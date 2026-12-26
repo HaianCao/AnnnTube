@@ -1,5 +1,6 @@
-import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
+import { Channel, invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { errorText } from "./i18n";
+import type { SubtitleCue } from "./subtitles";
 import type {
   AppPaths,
   Capabilities,
@@ -28,6 +29,30 @@ function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
     throw errorText(e);
   });
 }
+
+export type CaptionEvent =
+  | { type: "all"; text: SubtitleCue[]; source: SubtitleCue[] }
+  | { type: "lines"; from: number; to: number; text: SubtitleCue[]; source: SubtitleCue[] }
+  | { type: "voice"; at: number; rate: number; pcm: string }
+  | { type: "working"; from: number | null; to?: number | null }
+  /** To stay behind a live stream, the player should pause this long. */
+  | { type: "hold"; secs: number }
+  | { type: "failed"; error: string };
+
+/** Has an extension make captions for what plays; the id is for those below. */
+export function startCaptions(
+  wanted: { service: string; input: string; uri: string; at: number; lang: string; live: boolean; voice: boolean },
+  onEvent: (e: CaptionEvent) => void,
+): Promise<number> {
+  const channel = new Channel<CaptionEvent>();
+  channel.onmessage = (e) => onEvent(e.type === "failed" ? { ...e, error: errorText(e.error) } : e);
+  return invoke<number>("start_captions", { wanted, onEvent: channel });
+}
+export const captionsAt = (id: number, at: number, length: number) =>
+  invoke("captions_at", { id, at, length: Number.isFinite(length) ? length : null });
+/** What the player plays of a live stream, to find its place there. */
+export const captionsSound = (id: number, at: number, pcm: string) => invoke("captions_sound", { id, at, pcm });
+export const stopCaptions = (id: number) => invoke("stop_captions", { id });
 
 export const listJobs = () => invoke<JobItem[]>("list_jobs");
 export const resetDatabase = () => invoke("reset_database");

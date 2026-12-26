@@ -1890,6 +1890,13 @@ select option {
   font-size: clamp(14px, 1.8vw, 22px);
   line-height: 1.4;
   white-space: pre-line;
+  text-wrap: balance;
+}
+/* Words are added at its end: the ones before must not move. */
+.player-sub-text.flowing {
+  width: min(90%, 24em);
+  text-align: left;
+  text-wrap: wrap;
 }
 
 /* ---------- Window Screen Mode & Player Settings Popover ---------- */

@@ -5,7 +5,7 @@ const AHEAD = 60;
 const BEHIND = 120;
 
 const isMp3 = (type: string) => /^audio\/(x-)?(mpeg|mp3)\b/i.test(type);
-const isPlaylist = (url: string) => /\.m3u8$/i.test(url.split(/[?#]/)[0]);
+export const isPlaylist = (url: string) => /\.m3u8$/i.test(url.split(/[?#]/)[0]);
 
 function change(buffer: SourceBuffer, act: () => void) {
   return new Promise<void>((done, fail) => {
