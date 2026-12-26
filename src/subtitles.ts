@@ -5,6 +5,8 @@ export interface SubtitleCue {
   start: number;
   end: number;
   text: string;
+  /** More words may come, in a line made while the video plays. */
+  open?: boolean;
 }
 
 function parseTimestampSec(raw: string): number {
