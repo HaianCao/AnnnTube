@@ -21,6 +21,7 @@ import { MarkdownView } from "./MarkdownView";
 import { SubtitlePreview } from "./SubtitlePreview";
 import { ExtensionLogs } from "./ExtensionLogs";
 import { ExtensionSettings } from "./ExtensionSettings";
+import { matcher } from "../textMatch";
 import { sharedDomains } from "../extensionDomains";
 import type { ExtensionKind, MarketplaceItem, PluginInfo } from "../types";
 import {
@@ -199,15 +200,14 @@ export function ExtensionsPanel({ onPluginsChanged, onOpenSettings }: Props) {
   const marketById = useMemo(() => new Map(market.map((m) => [m.id, m])), [market]);
   const installedIds = useMemo(() => new Set(plugins.map((p) => p.id)), [plugins]);
 
+  const fits = useMemo(() => matcher(query), [query]);
   const matchQuery = useCallback(
     (e: PluginInfo | MarketplaceItem, name: string, desc: string) => {
       if (kindFilter !== "all" && (e.kind ?? "source") !== kindFilter) return false;
       if (kindFilter === "theme" && themePart !== "all" && !(themePart === "app" ? e.theme_vars : e.subtitle_style)) return false;
-      const q = query.trim().toLowerCase();
-      if (!q) return true;
-      return `${name} ${desc} ${e.author} ${e.domains.join(" ")} ${(e.tags ?? []).join(" ")}`.toLowerCase().includes(q);
+      return fits(`${name} ${desc} ${e.author} ${e.domains.join(" ")} ${(e.tags ?? []).join(" ")}`);
     },
-    [query, kindFilter, themePart],
+    [fits, kindFilter, themePart],
   );
 
   // In the user's language where the extension has it; one installed before it

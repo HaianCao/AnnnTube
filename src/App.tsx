@@ -373,8 +373,7 @@ export default function App() {
     () => plugins.filter((p) => p.id !== "local" && p.enabled && p.kind === "source"),
     [plugins],
   );
-  const matchesSource = (id: string | undefined) =>
-    sourceFilter === "all" || (id ?? "local") === sourceFilter;
+  const matchesSource = useCallback((id: string) => sourceFilter === "all" || id === sourceFilter, [sourceFilter]);
   // The user's own videos have no feed: the one there was stays for later.
   const recSource = sourceFilter === "all" || sourceFilter === "local" ? null : sourceFilter;
   const showLocal = sourceFilter === "all" || sourceFilter === "local";
@@ -839,11 +838,11 @@ export default function App() {
   }, [videos, remoteMedia]);
 
   const treeResults = useMemo(() => {
-    const merged = balancedSearchTree(query, localWithMeta, remoteResults).filter(
-      (m) => sourceFilter === "all" || m.sourceId === sourceFilter,
+    const merged = balancedSearchTree(query, localWithMeta, remoteResults).filter((m) =>
+      matchesSource(m.sourceId),
     );
     return kindFilter === "all" ? merged : merged.filter((m) => m.mediaKind === kindFilter);
-  }, [query, localWithMeta, remoteResults, kindFilter, sourceFilter]);
+  }, [query, localWithMeta, remoteResults, kindFilter, matchesSource]);
 
   const treeVideos = useMemo(
     () => treeResults.filter((m) => m.mediaKind !== "short"),
@@ -886,9 +885,9 @@ export default function App() {
     // a shelf opens this list at the index of the card that was clicked.
     () =>
       recs
-        .filter((r) => r.media_kind === "short" && (sourceFilter === "all" || r.plugin_id === sourceFilter))
+        .filter((r) => r.media_kind === "short" && matchesSource(r.plugin_id))
         .map(fromRemoteSearch),
-    [recs, sourceFilter],
+    [recs, matchesSource],
   );
   const allShortsFeed = useMemo<UnifiedMediaItem[]>(
     () => [...localShorts.map(fromLocalVideo), ...shortRecs.map(fromRemoteSearch)],
@@ -930,8 +929,8 @@ export default function App() {
   );
 
   const suggestedVideos = useMemo(
-    () => [...localWithMeta, ...remoteAsVideos].filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter),
-    [localWithMeta, remoteAsVideos, sourceFilter],
+    () => [...localWithMeta, ...remoteAsVideos].filter((v) => matchesSource(sourceOf(v))),
+    [localWithMeta, remoteAsVideos, matchesSource],
   );
   const suggesting = plugins.some(
     (p) => p.enabled && p.capabilities.suggest && (recSource === null || p.id === recSource),
@@ -950,9 +949,9 @@ export default function App() {
     // Watched last first; a library video's `modified` is when its file was made.
     const at = (v: VideoItem) => v.watched_at ?? v.modified;
     return [...localCont, ...remoteCont]
-      .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter)
+      .filter((v) => matchesSource(sourceOf(v)))
       .sort((a, b) => at(b) - at(a));
-  }, [filtered, remoteAsVideos, query, sourceFilter]);
+  }, [filtered, remoteAsVideos, query, matchesSource]);
 
   // Home shows one row of Continue Watching, paged left and right.
   const continueRow = (
@@ -970,25 +969,24 @@ export default function App() {
     />
   );
 
+  // A pasted link is there to be opened, not to look for in these lists.
+  const listQuery = isWebLink(query) ? "" : query.trim();
   const historyList = useMemo(() => {
     const byPath = new Map(localWithMeta.map((v) => [v.path, v]));
     const byRemote = new Map(remoteAsVideos.map((v) => [v.path, v]));
-    const q = query.trim().toLowerCase();
+    const fits = matcher(listQuery);
     return history
       .map((h) => byPath.get(h.path) ?? byRemote.get(h.path))
-      .filter((v): v is VideoItem => !!v && (!q || v.name.toLowerCase().includes(q)))
-      .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter);
-  }, [history, localWithMeta, remoteAsVideos, query, sourceFilter]);
+      .filter((v): v is VideoItem => !!v && fits(v.name) && matchesSource(sourceOf(v)));
+  }, [history, localWithMeta, remoteAsVideos, listQuery, matchesSource]);
 
-  // A pasted link is there to be opened, not to look for in these lists.
-  const listQuery = /^https?:\/\//i.test(query.trim()) ? "" : query.trim().toLowerCase();
   const laterList = useMemo(() => {
     const byPath = new Map(localWithMeta.map((v) => [v.path, v]));
+    const fits = matcher(listQuery);
     return watchLater.videos
       .map((m) => (m.source_id === "local" ? byPath.get(m.uri) : savedAsVideo(m)))
-      .filter((v): v is VideoItem => !!v && (!listQuery || v.name.toLowerCase().includes(listQuery)))
-      .filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter);
-  }, [watchLater.videos, localWithMeta, listQuery, sourceFilter]);
+      .filter((v): v is VideoItem => !!v && fits(v.name) && matchesSource(sourceOf(v)));
+  }, [watchLater.videos, localWithMeta, listQuery, matchesSource]);
 
   // Home with sources: online videos fill it, not the library.
   const onlineHome = view === "home" && !query.trim() && hasSearchPlugin;

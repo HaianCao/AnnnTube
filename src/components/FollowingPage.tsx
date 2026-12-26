@@ -2,12 +2,13 @@ import { useState } from "react";
 import { useI18n } from "../i18n";
 import type { Follows } from "../hooks/useFollows";
 import { sourceLabel } from "../media/adapter";
-import { sourceLine } from "../mediaFormat";
+import { matcher } from "../textMatch";
 import type { Follow, RemoteVideoItem } from "../types";
 import { collectionKindLabel } from "./CollectionCard";
 import { ContextMenu } from "./ContextMenu";
 import { BellIcon, GridIcon, RefreshIcon, TrashIcon } from "./Icons";
-import { RemoteCard, type CardMenuItem } from "./RemoteCard";
+import { OnlineCard } from "./OnlineCard";
+import type { CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
 
 /** The channels, playlists and series the user follows, and their videos, the
@@ -25,7 +26,7 @@ export function FollowingPage({
   follows: Follows;
   /** Only this source, or "all". */
   source: string;
-  /** Lower case; empty for all of them. */
+  /** Empty for all of them. */
   query: string;
   cols: number;
   resolvingUrl: string;
@@ -37,9 +38,8 @@ export function FollowingPage({
   const [menu, setMenu] = useState<{ x: number; y: number; of: Follow } | null>(null);
   const { feed, fresh, progress } = follows;
   const from = (id: string) => source === "all" || source === id;
-  const items = feed.items.filter(
-    (i) => from(i.plugin_id) && (!query || `${i.title} ${i.uploader ?? ""}`.toLowerCase().includes(query)),
-  );
+  const fits = matcher(query);
+  const items = feed.items.filter((i) => from(i.plugin_id) && fits(`${i.title} ${i.uploader ?? ""}`));
   const list = feed.follows.filter((f) => from(f.source_id));
 
   if (feed.follows.length === 0) {
@@ -98,18 +98,13 @@ export function FollowingPage({
           cols={cols}
           items={items}
           render={(r) => (
-            <RemoteCard
+            <OnlineCard
               key={r.webpage_url}
-              title={r.title}
-              subtitle={sourceLine(r.plugin_name, r.uploader)}
-              thumbnail={r.thumbnail}
-              duration={r.duration}
-              isShort={r.media_kind === "short"}
+              item={r}
               isNew={fresh.has(r.webpage_url)}
-              details={r}
-              resolving={resolvingUrl === r.webpage_url}
+              resolvingUrl={resolvingUrl}
               onPlay={() => onPlay(r)}
-              menu={menuFor(r)}
+              menuFor={menuFor}
             />
           )}
         />
