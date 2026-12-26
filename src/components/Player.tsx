@@ -20,6 +20,7 @@ import { useEnhance } from "../hooks/useEnhance";
 import { MUTED_KEY, onPref, parseVolume, setPref, storedMuted, storedVolume, VOLUME_KEY } from "../prefs";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import type { MediaDetails, PluginInfo, RemoteSubtitle } from "../types";
+import { isWebLink } from "../paths";
 import { fmtCount, fmtDate, fmtUploadDate, isLive, qualityLabel } from "../mediaFormat";
 import { chooseSubtitleStyle, subtitleCss, useSubtitleStyles } from "../subtitleStyle";
 import { agreeToCaptions, captionChoice, readCaptionChoice, useCaptionServices, useMadeCaptions } from "../captions";
@@ -199,6 +200,15 @@ export default function Player({
   const holdTimer = useRef<number | null>(null);
   // Until then it is paused for the captions of a live stream instead.
   const heldBackUntil = useRef(0);
+  const stopHolding = useCallback(() => {
+    holdingForAudio.current = false;
+    heldBackUntil.current = 0;
+    if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  }, []);
+  // The seek bar being dragged; the player may close meanwhile.
+  const seekDrag = useRef<AbortController | null>(null);
+  useEffect(() => () => seekDrag.current?.abort(), []);
   const holdBack = useRef<(secs: number) => void>(() => undefined);
   // When the stream was last reloaded on its own after breaking off.
   const autoReloadAt = useRef(0);
@@ -340,7 +350,7 @@ export default function Player({
       setCoverUrl("");
       return;
     }
-    if (thumbnail.startsWith("http://") || thumbnail.startsWith("https://")) {
+    if (isWebLink(thumbnail)) {
       setCoverUrl(thumbnail);
     } else {
       void thumbUrl(thumbnail)
@@ -374,7 +384,7 @@ export default function Player({
     osdTimer.current = window.setTimeout(() => setOsd(null), 750);
   }, []);
 
-  const isRemote = path.startsWith("http://") || path.startsWith("https://");
+  const isRemote = isWebLink(path);
   const live = isRemote && isLive(details);
   const liveSound = useLiveSound(videoRef, playedLater(src), live && !audioSrc);
   // Captions made from the sound, and a voice reading the translation.
@@ -419,13 +429,8 @@ export default function Player({
     setCaptionError("");
     setVoiceBy(null);
     // The next one is not held back for the last one's captions.
-    if (heldBackUntil.current > 0) {
-      holdingForAudio.current = false;
-      heldBackUntil.current = 0;
-      if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
-      holdTimer.current = null;
-    }
-  }, [storageKey]);
+    if (heldBackUntil.current > 0) stopHolding();
+  }, [storageKey, stopHolding]);
   const chooseCaptions = async (service: PluginInfo, choose: () => void) => {
     setSettingsOpen(false);
     setCaptionError("");
@@ -483,10 +488,7 @@ export default function Player({
     if (!m) return;
     if (holdingForAudio.current) {
       // Paused by us for the audio; the user wants it paused for real.
-      holdingForAudio.current = false;
-      heldBackUntil.current = 0;
-      if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
-      holdTimer.current = null;
+      stopHolding();
       setPlaying(false);
       persist();
       flashOsd("pause", t("shorts.pause"));
@@ -500,7 +502,7 @@ export default function Player({
       persist();
       flashOsd("pause", t("shorts.pause"));
     }
-  }, [getActiveMedia, persist, flashOsd, t]);
+  }, [getActiveMedia, persist, flashOsd, stopHolding, t]);
 
   /** Moves `sec` seconds on or, below zero, back. */
   const skip = useCallback(
@@ -626,14 +628,10 @@ export default function Player({
 
   useEffect(() => {
     // A new track starts unheld, with a fresh reload budget.
-    holdingForAudio.current = false;
-    heldBackUntil.current = 0;
+    stopHolding();
     audioReloads.current = [];
-    return () => {
-      if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
-      holdTimer.current = null;
-    };
-  }, [audioSrc, audioOnlyMode]);
+    return stopHolding;
+  }, [audioSrc, audioOnlyMode, stopHolding]);
 
   useEffect(() => {
     return () => {
@@ -861,16 +859,10 @@ export default function Player({
     return true;
   };
 
-  const clearHoldTimer = () => {
-    if (holdTimer.current != null) window.clearTimeout(holdTimer.current);
-    holdTimer.current = null;
-  };
-
   /** Resumes a video held for its audio track. */
   const releaseAudioHold = () => {
     if (!holdingForAudio.current || performance.now() < heldBackUntil.current) return;
-    holdingForAudio.current = false;
-    clearHoldTimer();
+    stopHolding();
     const v = getActiveMedia();
     if (v && v.paused) void v.play().catch(() => undefined);
   };
@@ -1312,14 +1304,17 @@ export default function Player({
             aria-valuenow={Math.round(cur)}
             aria-valuetext={dur > 0 ? `${clock(cur)} / ${clock(dur)}` : clock(cur)}
             onMouseDown={() => {
-              const move = (ev: MouseEvent) => seekTo(ev.clientX);
-              const up = () => {
-                window.removeEventListener("mousemove", move);
-                window.removeEventListener("mouseup", up);
-                persist();
-              };
-              window.addEventListener("mousemove", move);
-              window.addEventListener("mouseup", up);
+              const drag = new AbortController();
+              seekDrag.current = drag;
+              window.addEventListener("mousemove", (ev) => seekTo(ev.clientX), { signal: drag.signal });
+              window.addEventListener(
+                "mouseup",
+                () => {
+                  drag.abort();
+                  persist();
+                },
+                { signal: drag.signal },
+              );
             }}
           >
             <div className="seekbar-fill" style={{ width: `${pct}%` }} />
@@ -1712,7 +1707,7 @@ export default function Player({
                 <span>{t("card.download")}</span>
               </button>
             )}
-            {mediaKey && (mediaKey.startsWith("https://") || mediaKey.startsWith("http://")) && (
+            {mediaKey && isWebLink(mediaKey) && (
               <button className="ghost-btn" onClick={() => void openExternalUrl(mediaKey).catch(() => undefined)}>
                 <GlobeIcon size={14} />
                 <span>{t("player.openOrigin")}</span>

@@ -151,6 +151,9 @@ const savedAsVideo = (m: RemoteMediaMeta): VideoItem => {
 type SortBy = "recent" | "name" | "duration";
 type FilterBy = "all" | "unwatched" | "compressed";
 
+/** The pages with no videos of their own to look through. */
+const isToolPage = (view: View) => view === "extensions" || view === "settings" || view === "queue";
+
 /** Names in the system's order, "Ep 2" before "Ep 10". */
 const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const byName = (a: { name: string }, b: { name: string }) => nameOrder.compare(a.name, b.name);
@@ -203,6 +206,8 @@ export default function App() {
   /** The player is small in the corner while the user looks around the app. */
   const [docked, setDocked] = useState(false);
   const watching = !!playing && !docked;
+  /** Nothing covers the page. */
+  const onPage = !watching && !shortsFeed;
   /** What plays right now, for work that outlasts the render it began in. */
   const nowRef = useRef({ playing, docked });
   nowRef.current = { playing, docked };
@@ -719,7 +724,7 @@ export default function App() {
     // without them, go Home.
     leaveMedia();
     setCollStack([]);
-    if (view === "extensions" || view === "settings" || view === "queue") setView("home");
+    if (isToolPage(view)) setView("home");
     // The user's own videos are found as the query is typed.
     if (sourceFilter === "local") clearRemoteSearch();
     else if (hasSearchPlugin) await searchOnline(q, recSource);
@@ -1010,8 +1015,7 @@ export default function App() {
 
   checkAutoLoadRef.current = () => {
     const el = mainRef.current;
-    if (!el || watching || shortsFeed) return;
-    if (view === "extensions" || view === "settings" || view === "queue") return;
+    if (!el || !onPage || isToolPage(view)) return;
     const distToBottom = el.scrollHeight - (el.scrollTop + el.clientHeight);
     if (distToBottom > 1100) return;
 
@@ -1163,9 +1167,66 @@ export default function App() {
     }
   };
 
+  const listsPlaying = (list: RemoteVideoItem[]) =>
+    !!playing?.mediaKey && list.some((i) => i.webpage_url === playing.mediaKey);
+  /** The open list, when what plays is in it. */
+  const openList = collection && listsPlaying(collection.items) ? collection : null;
+  const openItems = openList?.items;
+  useEffect(() => {
+    if (openItems) playedFromRef.current = openItems;
+    // Choosing another video, of the same list too, forgets the one before.
+  }, [openItems, playing]);
+
+  /** What the player goes on to after `now`: the next saved to watch later when
+   * it was opened from there; inside a playlist or series its next entry (the
+   * next episode); else an online video like it, or the library's next. */
+  const nextUp = (now: VideoItem): { onNext?: () => void; nextTitle?: string } => {
+    const key = now.mediaKey ?? now.path;
+    const saved = laterFromRef.current;
+    const place = saved.findIndex((v) => (v.mediaKey ?? v.path) === key);
+    const nextSaved = place >= 0 ? saved[place + 1] : undefined;
+    if (nextSaved) {
+      const { mediaKey, path, name } = nextSaved;
+      return {
+        onNext: () => (isOnline(nextSaved) ? void playRemoteUrl(mediaKey ?? path, name, true) : setPlaying(nextSaved)),
+        nextTitle: name,
+      };
+    }
+    const list = openItems ?? playedFromRef.current;
+    const at = list.findIndex((i) => i.webpage_url === now.mediaKey);
+    const next =
+      at >= 0
+        ? list.slice(at + 1).find((i) => i.media_kind !== "collection")
+        : isOnline(now) && related?.key === now.mediaKey
+          ? related?.items.find((i) => i.media_kind === "video")
+          : undefined;
+    if (next) {
+      return {
+        onNext: () => void playRemoteUrl(next.webpage_url, next.title, true),
+        nextTitle: next.episode ? `${t("coll.episode", { n: next.episode })} · ${next.title}` : next.title,
+      };
+    }
+    // The last entry loaded of a list that goes on: its next page.
+    if (openList?.hasMore && !openList.loading) {
+      const { url, kind } = openList;
+      const loaded = new Set(list.map((i) => i.webpage_url));
+      return {
+        onNext: () =>
+          void loadCollection(url, kind, "append").then((page) => {
+            // Closed, or another one chosen, while the page loaded.
+            if (nowRef.current.playing?.mediaKey !== now.mediaKey) return;
+            const n = page.find((i) => i.media_kind !== "collection" && !loaded.has(i.webpage_url));
+            if (n) void playRemoteUrl(n.webpage_url, n.title, true);
+          }),
+        nextTitle: t("coll.nextOnNextPage"),
+      };
+    }
+    return { onNext: nextVideo ? () => setPlaying(nextVideo) : undefined, nextTitle: nextVideo?.name };
+  };
+
   return (
     <div className={`app${maximized ? " is-max" : ""}`}>
-      <ThemeDecor paused={watching || !!shortsFeed} />
+      <ThemeDecor paused={!onPage} />
       <TopBar
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((o) => !o)}
@@ -1273,53 +1334,7 @@ export default function App() {
                   : undefined
               }
               title={playing.name}
-              {...(() => {
-                // Inside a playlist or series: its next entry (the next episode).
-                // Otherwise online videos go on with their source's related videos.
-                const key = playing.mediaKey ?? playing.path;
-                const saved = laterFromRef.current;
-                const place = saved.findIndex((v) => (v.mediaKey ?? v.path) === key);
-                const nextSaved = place >= 0 ? saved[place + 1] : undefined;
-                if (nextSaved) {
-                  const { sourceId, mediaKey, path, name } = nextSaved;
-                  const online = !!sourceId && sourceId !== "local";
-                  return {
-                    onNext: () => (online ? void playRemoteUrl(mediaKey ?? path, name, true) : setPlaying(nextSaved)),
-                    nextTitle: name,
-                  };
-                }
-                const isPlaying = (i: RemoteVideoItem) => i.webpage_url === playing.mediaKey;
-                const open = collection?.items.some(isPlaying) ? collection : null;
-                if (open) playedFromRef.current = open.items;
-                const inList = playedFromRef.current;
-                const at = inList.findIndex(isPlaying);
-                const next =
-                  at >= 0
-                    ? inList.slice(at + 1).find((i) => i.media_kind !== "collection")
-                    : playing.sourceId && playing.sourceId !== "local" && related?.key === playing.mediaKey
-                      ? related?.items.find((i) => i.media_kind === "video")
-                      : undefined;
-                if (next) {
-                  const label = next.episode ? `${t("coll.episode", { n: next.episode })} · ${next.title}` : next.title;
-                  return { onNext: () => void playRemoteUrl(next.webpage_url, next.title, true), nextTitle: label };
-                }
-                // The last entry loaded of a list that goes on: its next page.
-                if (open?.hasMore && !open.loading) {
-                  const { url, kind } = open;
-                  const loaded = new Set(inList.map((i) => i.webpage_url));
-                  return {
-                    onNext: () =>
-                      void loadCollection(url, kind, "append").then((page) => {
-                        // Closed, or another one chosen, while the page loaded.
-                        if (nowRef.current.playing?.mediaKey !== playing.mediaKey) return;
-                        const n = page.find((i) => i.media_kind !== "collection" && !loaded.has(i.webpage_url));
-                        if (n) void playRemoteUrl(n.webpage_url, n.title, true);
-                      }),
-                    nextTitle: t("coll.nextOnNextPage"),
-                  };
-                }
-                return { onNext: nextVideo ? () => setPlaying(nextVideo) : undefined, nextTitle: nextVideo?.name };
-              })()}
+              {...nextUp(playing)}
               onOpenChannel={
                 isOnline(playing) &&
                 plugins.find((p) => p.id === playing.sourceId)?.capabilities.collections
@@ -1588,11 +1603,8 @@ export default function App() {
               />
             </>
           )}
-          {!watching &&
-            !shortsFeed &&
-            view !== "extensions" &&
-            view !== "settings" &&
-            view !== "queue" &&
+          {onPage &&
+            !isToolPage(view) &&
             query.trim() &&
             ((hasSearchPlugin && sourceFilter !== "local") ||
               (hasAnyPlugin && isWebLink(query))) &&
@@ -1613,11 +1625,8 @@ export default function App() {
                 </button>
               </div>
             )}
-          {!watching &&
-            !shortsFeed &&
-            view !== "extensions" &&
-            view !== "settings" &&
-            view !== "queue" &&
+          {onPage &&
+            !isToolPage(view) &&
             (remoteSearching || remoteError || remoteAnswered) && (
               <SearchResults
                 kindFilter={kindFilter}
@@ -1658,8 +1667,7 @@ export default function App() {
                 ]}
               />
             )}
-          {!watching &&
-            !shortsFeed &&
+          {onPage &&
             view === "home" &&
             !query.trim() &&
             !hasSearchPlugin && (
@@ -1680,8 +1688,7 @@ export default function App() {
                 </div>
               </section>
             )}
-          {!watching &&
-            !shortsFeed &&
+          {onPage &&
             view === "home" &&
             !query.trim() &&
             hasSearchPlugin &&
