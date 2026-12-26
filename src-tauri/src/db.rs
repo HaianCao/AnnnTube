@@ -70,7 +70,7 @@ pub fn init_db_at(path: &Path) -> Result<Connection, String> {
 }
 
 /// The schema version this build writes, kept in SQLite's `user_version`.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// Brings an older database up to `SCHEMA_VERSION`, one step at a time, each
 /// step in a transaction with the version it reaches. A database from a newer
@@ -214,6 +214,26 @@ fn migrate(conn: &Connection) -> Result<(), String> {
              );
              CREATE INDEX IF NOT EXISTS follow_items_at ON follow_items(at);
              PRAGMA user_version = 5;
+             COMMIT;",
+        )
+        .map_err(|e| {
+            let _ = conn.execute_batch("ROLLBACK;");
+            err!("db.upgrade", e = e)
+        })?;
+    }
+    if version < 6 {
+        // Captions made from the sound of a video (see `captions`), as JSON.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS captions (
+                uri TEXT NOT NULL,
+                service TEXT NOT NULL,
+                lang TEXT NOT NULL,
+                made TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (uri, service, lang)
+             );
+             PRAGMA user_version = 6;
              COMMIT;",
         )
         .map_err(|e| {
@@ -630,6 +650,7 @@ pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), Stri
             "watch_later",
             "follows",
             "follow_items",
+            "captions",
         ] {
             tx.execute(&format!("DELETE FROM {t}"), [])
                 .map_err(|e| e.to_string())?;

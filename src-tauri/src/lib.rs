@@ -1,7 +1,5 @@
 #[macro_use]
 mod errors;
-// Nothing starts it yet.
-#[allow(dead_code)]
 mod captions;
 mod compress;
 mod db;
@@ -117,6 +115,10 @@ pub fn run() {
             compress::pause_compress,
             compress::resume_compress,
             compress::cancel_compress,
+            captions::start_captions,
+            captions::captions_at,
+            captions::stop_captions,
+            captions::captions_sound,
             plugins::list_plugins,
             plugins::set_plugin_enabled,
             plugins::fetch_marketplace_extensions,

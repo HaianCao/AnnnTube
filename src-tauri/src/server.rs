@@ -75,6 +75,17 @@ pub fn remote_proxy_url(
     out
 }
 
+/// Whether `url` is an address this server gave out for something to play.
+pub fn is_own_url(url: &str) -> bool {
+    let port = PORT.load(Ordering::SeqCst);
+    url.strip_prefix(&format!("http://127.0.0.1:{port}/"))
+        .and_then(|rest| rest.split_once('?'))
+        .is_some_and(|(path, query)| {
+            (path == "file" || path.starts_with("remote"))
+                && query_param(query, "t").is_some_and(|t| tokens_match(&t, auth_token()))
+        })
+}
+
 /// The picture and the sound to download from an HLS address of this proxy,
 /// also addresses of this proxy. ffmpeg given a master playlist opens every
 /// size, sound and subtitle in it before it starts, which takes minutes with

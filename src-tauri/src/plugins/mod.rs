@@ -712,6 +712,17 @@ fn all_adapters(app: &AppHandle) -> Vec<Box<dyn SourcePlugin>> {
     list
 }
 
+/// The script of an installed captions extension that is turned on.
+pub fn caption_script(app: &AppHandle, db: &DbState, id: &str) -> Result<js::JsScript, String> {
+    let dir = registry::plugins_dir(app);
+    registry::load_installed_manifests_from(&dir)
+        .into_iter()
+        .find(|m| m.kind == "captions" && m.id == id && m.supports_current_platform())
+        .filter(|m| get_plugin_enabled(db, &m.id, true))
+        .and_then(|m| registry::load_script(&dir, &m))
+        .ok_or_else(|| err!("ext.notInstalled"))
+}
+
 // Off the UI thread: touches the disk or spawns a process.
 #[tauri::command(async)]
 pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
