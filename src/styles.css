@@ -1013,9 +1013,21 @@ select option {
   cursor: pointer;
 }
 
-.search-suggest-item:hover {
-  background: var(--panel-2);
+.search-suggest-item:hover, .search-suggest-item.chosen { background: var(--panel-2); }
+.search-suggest-item > svg { flex: none; color: var(--muted); }
+.search-suggest-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-suggest-from { flex: none; color: var(--muted); font-size: 11.5px; }
+.search-suggest-forget {
+  flex: none; width: 20px; height: 20px; margin: -2px -2px -2px 0; border: none; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--muted);
 }
+.search-suggest-forget:hover { background: var(--border); color: var(--text); }
+.search-suggest-clear {
+  display: block; margin: 2px 0 2px auto; padding: 5px 10px; border: none; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 12px;
+}
+.search-suggest-clear:hover { background: var(--panel-2); color: var(--text); }
 
 .rec-sub-title {
   margin: 4px 0 12px;

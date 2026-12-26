@@ -218,6 +218,10 @@ export const installAppUpdate = () => invoke<void>("install_app_update");
 /** Videos found for `query` by one source, or by all of them when it is null. */
 export const pluginSearch = (query: string, limit = 18, offset = 0, source: string | null = null) =>
   invoke<RemoteVideoItem[]>("plugin_search", { query, limit, offset, source });
+/** Words to search for that go on from `query`, from one source, or from
+ * those the user watches most when it is null. */
+export const searchSuggestions = (query: string, source: string | null) =>
+  invoke<string[]>("search_suggestions", { query, source });
 /** Updates installed extensions that have a newer version; returns their names. */
 export const autoUpdateExtensions = () => invoke<string[]>("auto_update_extensions");
 export const pluginRecommendations = (

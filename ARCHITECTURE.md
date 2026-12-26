@@ -81,6 +81,7 @@ small window and the full page are the same element in another place.
 | `hooks/` | Search, recommendations, lists, enhancement, the small window |
 | `media/adapter.ts` | One shape for local and online videos, and merging search results |
 | `webglCas.ts`, `webgpuAnime4k.ts`, `enhance.ts` | Sharpening, upscaling, and choosing between them |
+| `suggestions.ts`, `recentSearches.ts`, `textMatch.ts` | What the search box suggests, and matching without accents |
 | `captions.ts`, `shownLine.ts`, `media/dub.ts`, `media/soundTap.ts` | Subtitles made while a video plays: having them made, which line to show, the voice, the sound of a live stream |
 | `prefs.ts`, `theme.ts`, `i18n.ts` | Preferences, colours, texts |
 | `__tests__/` | Logic, and whole screens over a pretend core (`ui/harness.tsx`) |

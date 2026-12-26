@@ -23,6 +23,7 @@ import { askConfirm } from "../dialogs";
 import type { CompressPreset, EngineStatus, PluginInfo, StorageStats, VideoItem } from "../types";
 import { BrowserCookies } from "./BrowserCookies";
 import { HiddenRecsCard } from "./HiddenRecsCard";
+import { SearchSettingsCard } from "./SearchSettingsCard";
 import { SourceList } from "./SourceList";
 import {
   CheckIcon,
@@ -669,6 +670,7 @@ export default function SettingsPanel({
         )}
       </section>
 
+      <SearchSettingsCard />
       <HiddenRecsCard />
 
       {/* 6. App data */}

@@ -18,6 +18,11 @@ export const EXTENSION_THEME_KEY = "annntube_theme_extension";
 export const DECOR_KEY = "annntube_theme_decor";
 /** How subtitles look; see `SubtitleChoice`. */
 export const SUBTITLE_STYLE_KEY = "annntube_subtitle_style";
+/** "off" when what the user searches for is not to be kept. */
+export const KEEP_SEARCHES_KEY = "annntube_keep_searches";
+export const RECENT_SEARCHES_KEY = "annntube_recent_searches";
+/** "off" when sources are not to be asked while the user types. */
+export const ONLINE_SUGGESTIONS_KEY = "annntube_online_suggestions";
 
 /** A saved volume (0–1) read back, or 0.8 when none was saved or it is not
  * one (`Number(null)` is 0: a missing value must not mean silence). */
@@ -45,6 +50,15 @@ export function storedMuted(): boolean {
   }
 }
 
+/** Whether a preference that is on until turned "off" is on. */
+export function prefOn(key: string): boolean {
+  try {
+    return localStorage.getItem(key) !== "off";
+  } catch {
+    return true;
+  }
+}
+
 const watchers = new Map<string, Set<(value: string) => void>>();
 
 /** Runs `onChange` when a preference is set anywhere in the app: Settings may
@@ -65,7 +79,10 @@ export function setPref(key: string, value: string): void {
 
 /** Puts back the preferences of a WebView whose storage was cleared. */
 export function restorePrefs(): void {
-  for (const key of [ENHANCE_KEY, VOLUME_KEY, MUTED_KEY, COMPRESS_PRESET_KEY, DECOR_KEY, SUBTITLE_STYLE_KEY]) {
+  for (const key of [
+    ENHANCE_KEY, VOLUME_KEY, MUTED_KEY, COMPRESS_PRESET_KEY, DECOR_KEY, SUBTITLE_STYLE_KEY,
+    KEEP_SEARCHES_KEY, RECENT_SEARCHES_KEY, ONLINE_SUGGESTIONS_KEY,
+  ]) {
     void getSetting(key)
       .then((v) => {
         if (v && !localStorage.getItem(key)) localStorage.setItem(key, v);

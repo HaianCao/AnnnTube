@@ -66,7 +66,6 @@ import {
   setSourceNames,
   sourceLabel,
   searchText,
-  suggestQueries,
   type MediaKind,
   type UnifiedMediaItem,
 } from "./media/adapter";
@@ -93,6 +92,8 @@ import { useCollections } from "./hooks/useCollections";
 import { useGridCols } from "./hooks/useGridCols";
 import { useRecommendations, useShortRecommendations } from "./hooks/useRecommendations";
 import { useRemoteSearch } from "./hooks/useRemoteSearch";
+import { useSuggestions } from "./hooks/useSuggestions";
+import { forgetSearches, rememberSearch } from "./recentSearches";
 import { matcher } from "./textMatch";
 import { useToast } from "./hooks/useToast";
 import { useMiniWindow } from "./hooks/useMiniWindow";
@@ -762,6 +763,7 @@ export default function App() {
       await playRemoteUrl(q);
       return;
     }
+    rememberSearch(q);
     // Results show on the page behind what plays or is open; from a page
     // without them, go Home.
     leaveMedia();
@@ -884,11 +886,6 @@ export default function App() {
     });
   }, [videos, remoteMedia]);
 
-  const suggestions = useMemo(
-    () => suggestQueries(query, localWithMeta, remoteMedia, 6),
-    [query, localWithMeta, remoteMedia],
-  );
-
   const treeResults = useMemo(() => {
     const merged = balancedSearchTree(query, localWithMeta, remoteResults).filter(
       (m) => sourceFilter === "all" || m.sourceId === sourceFilter,
@@ -979,6 +976,20 @@ export default function App() {
         .filter((m) => m.source_id !== "local")
         .map(savedAsVideo),
     [remoteMedia],
+  );
+
+  const suggestedVideos = useMemo(
+    () => [...localWithMeta, ...remoteAsVideos].filter((v) => sourceFilter === "all" || (v.sourceId ?? "local") === sourceFilter),
+    [localWithMeta, remoteAsVideos, sourceFilter],
+  );
+  const suggesting = plugins.some(
+    (p) => p.enabled && p.capabilities.suggest && (recSource === null || p.id === recSource),
+  );
+  const suggestions = useSuggestions(
+    searchFocused,
+    query,
+    suggesting && sourceFilter !== "local" ? recSource : undefined,
+    suggestedVideos,
   );
 
   const continueList = useMemo(() => {
@@ -1196,6 +1207,7 @@ export default function App() {
       cancelResolve();
       if (nowRef.current.playing) await closePlayer();
       await resetDatabase();
+      forgetSearches();
       setRefreshKey((k) => k + 1);
     } catch (e) {
       showError(t("app.resetFailed", { err: String(e) }));
@@ -1209,15 +1221,18 @@ export default function App() {
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((o) => !o)}
         onHome={() => navigate("home")}
-        query={query}
-        onQueryChange={setQuery}
-        onClearResults={clearRemoteSearch}
-        onSearch={(q) => void handleSearchEnter(q)}
-        searchFocused={searchFocused}
-        onSearchFocus={setSearchFocused}
-        suggestions={suggestions}
-        inputRef={searchInputRef}
-        searchesOnline={hasAnyPlugin}
+        search={{
+          query,
+          onQueryChange: setQuery,
+          onClearResults: clearRemoteSearch,
+          onSearch: (q) => void handleSearchEnter(q),
+          onOpenVideo: openVideoItem,
+          open: searchFocused,
+          onOpen: setSearchFocused,
+          suggestions,
+          inputRef: searchInputRef,
+          searchesOnline: hasAnyPlugin,
+        }}
         windowControls={caps.window_controls}
         maximized={maximized}
       />

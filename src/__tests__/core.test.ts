@@ -6,7 +6,6 @@ import {
   fromLocalVideo,
   rankMediaItems,
   sourceLabel,
-  suggestQueries,
   isShortLength,
   setSourceNames,
 } from "../media/adapter";
@@ -20,7 +19,7 @@ import { isInsideLibrary } from "../paths";
 import { fmtCount, sourceLine } from "../mediaFormat";
 import { menuOffset } from "../components/ContextMenu";
 import { outputSize } from "../webglCas";
-import type { RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
+import type { RemoteVideoItem, VideoItem } from "../types";
 
 describe("i18n dictionary integrity", () => {
   const viKeys = Object.keys(DICTS.vi) as I18nKey[];
@@ -97,24 +96,6 @@ describe("media adapter & balanced search tree", () => {
     expect(balancedSearchTree("đà lạt", locals, [])).toHaveLength(1);
     expect(balancedSearchTree("vlog", locals, [])).toHaveLength(1);
     expect(balancedSearchTree("cooking", locals, [])).toHaveLength(0);
-  });
-
-  it("suggests deduplicated titles and strips .annntube suffix", () => {
-    const locals = [mkLocal("Naruto Ep 1.annntube", 1200), mkLocal("Naruto Ep 1", 1200)];
-    const metas: RemoteMediaMeta[] = [
-      {
-        uri: "https://youtu.be/x",
-        source_id: "youtube",
-        title: "Naruto OST",
-        thumbnail: null,
-        duration: 240,
-        progress: 0,
-        watched: false,
-        updated_at: 1,
-      },
-    ];
-    expect(suggestQueries("naruto", locals, metas)).toEqual(["Naruto Ep 1", "Naruto OST"]);
-    expect(suggestQueries("n", locals, metas)).toEqual([]);
   });
 
   it("names sources after their installed extension and capitalizes unknown ones", async () => {

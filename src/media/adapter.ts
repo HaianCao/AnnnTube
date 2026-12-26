@@ -1,7 +1,7 @@
 import { translate } from "../i18n";
 import { pickDetails } from "../mediaFormat";
 import { fold, matcher } from "../textMatch";
-import type { MediaDetails, RemoteMediaMeta, RemoteVideoItem, VideoItem } from "../types";
+import type { MediaDetails, RemoteVideoItem, VideoItem } from "../types";
 
 export type MediaKind = "video" | "short";
 
@@ -137,27 +137,6 @@ export function balancedSearchTree(
   return out;
 }
 
-/** Auto-suggest matching titles from local library + watched remote media while typing. */
-export function suggestQueries(
-  query: string,
-  localVideos: VideoItem[],
-  remoteMeta: RemoteMediaMeta[],
-  limit = 6,
-): string[] {
-  const q = query.trim().toLowerCase();
-  if (q.length < 2) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const title of [...localVideos.map((v) => v.name), ...remoteMeta.map((m) => m.title)]) {
-    const clean = title.replace(/\.annntube$/i, "").trim();
-    if (!clean.toLowerCase().includes(q)) continue;
-    if (seen.has(clean.toLowerCase())) continue;
-    seen.add(clean.toLowerCase());
-    out.push(clean);
-    if (out.length >= limit) break;
-  }
-  return out;
-}
 export function rankMediaItems(items: UnifiedMediaItem[], query: string): UnifiedMediaItem[] {
   const q = fold(query.trim());
   if (!q) return items;
