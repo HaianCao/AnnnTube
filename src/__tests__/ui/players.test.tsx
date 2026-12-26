@@ -179,6 +179,31 @@ describe("ShortsPlayer", () => {
     expect(at).toBe(15);
   });
 
+  it("slides to the next Short, which waits beside it, and lets the last one go", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    const backend = fakeBackend({
+      add_history: () => null,
+      upsert_media_meta: () => null,
+      plugin_resolve: (a) => ({ webpage_url: a.url, plugin_id: "demo", title: String(a.url).slice(-1), stream_url: "https://cdn/x", duration: 20 }),
+      remote_proxy_url: () => "http://127.0.0.1/remote",
+    });
+    const { container } = renderApp(<ShortsPlayer items={["a", "b", "c", "d"].map(short)} initialIndex={0} onClose={vi.fn()} />);
+    const titles = () => [...container.querySelectorAll(".shorts-title")].map((e) => e.textContent);
+    const watched = () => container.querySelector(".shorts-slide:not([inert]) .shorts-title")?.textContent;
+    await waitFor(() => expect(container.querySelectorAll("video")).toHaveLength(2));
+    expect([titles(), watched()]).toEqual([["a", "b"], "a"]);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(backend.of("add_history").map((c) => c.path)).toEqual(["https://example.com/a"]);
+
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    // Both are in the column while it moves.
+    expect([titles(), watched()]).toEqual([["a", "b", "c"], "b"]);
+    expect(container.querySelector<HTMLElement>(".shorts-track")!.style.transform).toBe("translateY(-100%)");
+    expect(play).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(titles()).toEqual(["b", "c"]));
+    expect(backend.of("add_history").map((c) => c.path)).toEqual(["https://example.com/a", "https://example.com/b"]);
+  });
+
   it("does not start a Short over when more are loaded behind it", async () => {
     const backend = fakeBackend({
       add_history: () => null,

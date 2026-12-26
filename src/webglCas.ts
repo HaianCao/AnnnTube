@@ -465,5 +465,8 @@ export class WebGLCasRenderer {
     gl.deleteBuffer(this.buf);
     gl.deleteProgram(this.progEnhance);
     gl.deleteProgram(this.progFxaa);
+    // A browser keeps only so many at once. One whose canvas stays may still
+    // be drawn on again.
+    if (!(gl.canvas as HTMLCanvasElement).isConnected) gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }

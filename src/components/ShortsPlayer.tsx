@@ -1,15 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useI18n } from "../i18n";
 import { isLive } from "../mediaFormat";
-import {
-  addHistory,
-  pluginResolve,
-  streamUrl,
-} from "../api";
+import { pluginResolve, streamUrl } from "../api";
 import type { UnifiedMediaItem } from "../media/adapter";
 import { rememberOnline, streamsOf, type Streams } from "../media/online";
-import { useEnhance } from "../hooks/useEnhance";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import { MUTED_KEY, setPref, storedMuted, storedVolume } from "../prefs";
 import {
@@ -22,10 +17,14 @@ import {
   VolumeIcon,
   WinCloseIcon,
 } from "./Icons";
-import { ShortsSeekBar } from "./ShortsSeekBar";
+import { ShortSlide, type ShortStreams } from "./ShortSlide";
 
 /** How far one press of the left or right arrow goes, in seconds. */
 const SKIP_SECONDS = 5;
+/** How long one Short takes to slide in after another; the same in styles.css. */
+const SLIDE_MS = 380;
+/** The most Shorts kept in the column while it moves past several. */
+const MAX_PASSED = 3;
 
 interface Props {
   items: UnifiedMediaItem[];
@@ -53,23 +52,18 @@ export function ShortsPlayer({
     Math.min(Math.max(0, initialIndex), Math.max(0, items.length - 1)),
   );
   const safeIndex = Math.min(index, Math.max(0, items.length - 1));
-  const [src, setSrc] = useState("");
-  const [audioSrc, setAudioSrc] = useState<string | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState("");
+  // Where the column last came to rest: what it moves away from stays in it
+  // until it is there.
+  const [restedAt, setRestedAt] = useState(safeIndex);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(storedMuted);
   // The volume last chosen; there is no slider here. Silence is for `muted`.
   const [volume] = useState(() => storedVolume() || 0.5);
-  // Counts the tries at a Short that failed, to look it up again.
-  const [attempt, setAttempt] = useState(0);
   // Titles learned when a Short is resolved: some sources list Shorts without
   // one (the list shows a stand-in such as "lofi - Shorts").
   const [resolvedTitles, setResolvedTitles] = useState<Record<string, string>>({});
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const enhancer = useEnhance(videoRef, src, !loading && !err && !!src);
   const wheelLock = useRef(0);
   const isMini = !!mini?.on;
   const leaveMini = mini?.leave;
@@ -81,62 +75,60 @@ export function ShortsPlayer({
   const inflightCache = useRef<Map<string, Promise<Streams>>>(new Map());
 
   const current = items[safeIndex];
-  const nextItem = items[safeIndex + 1];
 
-  const putCache = (key: string, val: Streams) => {
-    const map = resolvedCache.current;
-    map.delete(key);
-    map.set(key, { ...val, ts: Date.now() });
-    while (map.size > 30) {
-      const oldest = map.keys().next().value;
-      if (oldest === undefined) break;
-      map.delete(oldest);
-    }
-  };
-
-  const getCache = (key: string): Streams | undefined => {
-    const entry = resolvedCache.current.get(key);
-    if (!entry) return undefined;
-    // Expire cached remote stream URLs after 30 minutes
-    if (Date.now() - entry.ts > 30 * 60 * 1000) {
-      resolvedCache.current.delete(key);
-      return undefined;
-    }
-    return entry;
-  };
-
-  const resolveMedia = useCallback(async (item: UnifiedMediaItem): Promise<Streams> => {
-    const cached = getCache(item.key);
-    if (cached) return cached;
-    const inflight = inflightCache.current.get(item.key);
-    if (inflight) return inflight;
-
-    const task: Promise<Streams> = (async () => {
-      if (item.sourceId === "local") {
-        const url = await streamUrl(item.key);
-        const res: Streams = { src: url };
-        putCache(item.key, res);
-        return res;
+  const streams = useMemo<ShortStreams>(() => {
+    const kept = resolvedCache.current;
+    const inflight = inflightCache.current;
+    const keep = (key: string, val: Streams) => {
+      kept.delete(key);
+      kept.set(key, { ...val, ts: Date.now() });
+      while (kept.size > 30) {
+        const oldest = kept.keys().next().value;
+        if (oldest === undefined) break;
+        kept.delete(oldest);
       }
+    };
+    const peek = (key: string) => {
+      const entry = kept.get(key);
+      if (!entry) return undefined;
+      // Expire cached remote stream URLs after 30 minutes
+      if (Date.now() - entry.ts > 30 * 60 * 1000) {
+        kept.delete(key);
+        return undefined;
+      }
+      return entry;
+    };
+    const lookUp = async (item: UnifiedMediaItem): Promise<Streams> => {
+      if (item.sourceId === "local") return { src: await streamUrl(item.key) };
       const info = await pluginResolve(item.key);
       if (info.title) {
         setResolvedTitles((prev) =>
           prev[item.key] === info.title ? prev : { ...prev, [item.key]: info.title },
         );
       }
-      const res = await streamsOf(info);
+      const found = await streamsOf(info);
       // Under the key the history knows it by; the page link found may differ.
       // Everything played here is a Short, even when its page link (a
       // `watch?v=` one) no longer says so.
       rememberOnline(info, item.key, info.title || item.title, "short");
-      putCache(item.key, res);
-      return res;
-    })().finally(() => {
-      inflightCache.current.delete(item.key);
-    });
-
-    inflightCache.current.set(item.key, task);
-    return task;
+      return found;
+    };
+    const find = (item: UnifiedMediaItem): Promise<Streams> => {
+      const known = peek(item.key);
+      if (known) return Promise.resolve(known);
+      let task = inflight.get(item.key);
+      if (!task) {
+        task = lookUp(item)
+          .then((found) => {
+            keep(item.key, found);
+            return peek(item.key) ?? found;
+          })
+          .finally(() => inflight.delete(item.key));
+        inflight.set(item.key, task);
+      }
+      return task;
+    };
+    return { peek, find, forget: (key) => void kept.delete(key) };
   }, []);
 
   const go = useCallback(
@@ -148,48 +140,10 @@ export function ShortsPlayer({
     [items.length, safeIndex, onReachEnd],
   );
 
-  // More Shorts loading behind makes new lists; only another Short starts over.
-  const currentRef = useRef(current);
-  currentRef.current = current;
-  const currentKey = current?.key;
   useEffect(() => {
-    const item = currentRef.current;
-    if (!item) return;
-    let alive = true;
-    const cached = getCache(item.key);
-    setErr("");
-    setPaused(false);
-    setSrc(cached?.src ?? "");
-    setAudioSrc(cached?.audioSrc);
-    setLoading(!cached);
-    if (cached) {
-      void addHistory(item.key, true).catch(() => undefined);
-    } else {
-      void resolveMedia(item)
-        .then((res) => {
-          if (!alive) return;
-          setSrc(res.src);
-          setAudioSrc(res.audioSrc);
-          void addHistory(item.key, true).catch(() => undefined);
-        })
-        .catch((e) => {
-          if (alive) setErr(String(e));
-        })
-        .finally(() => {
-          if (alive) setLoading(false);
-        });
-    }
-    return () => {
-      alive = false;
-    };
-  }, [currentKey, resolveMedia, attempt]);
-
-  /** A link that no longer plays: the next try asks for another. */
-  const onBroken = () => {
-    if (!src || !current) return;
-    resolvedCache.current.delete(current.key);
-    setErr(t(current.sourceId === "local" ? "player.fileErr" : "player.streamErr"));
-  };
+    const id = window.setTimeout(() => setRestedAt(safeIndex), SLIDE_MS);
+    return () => window.clearTimeout(id);
+  }, [safeIndex]);
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -197,21 +151,6 @@ export function ShortsPlayer({
     if (v.paused) void v.play().catch(() => undefined);
     else v.pause();
   }, []);
-
-  /** Moves the separate audio to the video's time. Never one still seeking: a
-   *  seek on top of another starts its load again, and it may never play. */
-  const matchAudio = () => {
-    const a = audioRef.current;
-    const v = videoRef.current;
-    if (!a || !v || a.seeking) return;
-    if (Math.abs(a.currentTime - v.currentTime) > 0.25) a.currentTime = v.currentTime;
-  };
-
-  /** Plays it along with the video. */
-  const playAudio = () => {
-    const a = audioRef.current;
-    if (a?.paused && !videoRef.current?.paused) void a.play().catch(() => undefined);
-  };
 
   const skip = useCallback((by: number) => {
     const v = videoRef.current;
@@ -223,25 +162,12 @@ export function ShortsPlayer({
     setPref(MUTED_KEY, muted ? "0" : "1");
   }, [muted]);
 
-  // The next Short is looked up ahead, so swiping to it is instant.
-  useEffect(() => {
-    if (nextItem) void resolveMedia(nextItem).catch(() => undefined);
-  }, [nextItem, resolveMedia]);
-
   // Opened near the end of the list: ask for more at once.
   useEffect(() => {
     if (safeIndex >= items.length - 2) onReachEnd?.();
     // Once per place and length; `onReachEnd` is new at every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [safeIndex, items.length]);
-
-  useEffect(() => {
-    for (const m of [audioRef.current, videoRef.current]) {
-      if (!m) continue;
-      m.muted = muted;
-      m.volume = volume;
-    }
-  }, [muted, volume, audioSrc, src, loading, err]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -284,13 +210,19 @@ export function ShortsPlayer({
 
   const handleWheel = (e: React.WheelEvent) => {
     const now = Date.now();
-    if (now - wheelLock.current < 320) return;
+    if (now - wheelLock.current < SLIDE_MS) return;
     if (Math.abs(e.deltaY) < 20) return;
     wheelLock.current = now;
     go(e.deltaY > 0 ? 1 : -1);
   };
 
   if (!current) return null;
+
+  // The one watched, the next, which loads ahead, and those the column is
+  // still moving past.
+  const first = Math.max(Math.min(restedAt, safeIndex), safeIndex - MAX_PASSED);
+  const last = Math.min(Math.max(restedAt, safeIndex + 1), safeIndex + MAX_PASSED, items.length - 1);
+  const titleOf = (item: UnifiedMediaItem) => resolvedTitles[item.key] ?? item.title;
 
   return (
     <div
@@ -334,69 +266,25 @@ export function ShortsPlayer({
 
       <div className="shorts-stage">
         <div className="shorts-frame">
-          {audioSrc && (
-            <audio ref={audioRef} src={audioSrc} loop muted={muted} preload="auto" style={{ display: "none" }} />
-          )}
-          {loading ? (
-            <div className="shorts-status">{t("shorts.loading")}</div>
-          ) : err ? (
-            <div className="shorts-status error">
-              <span>{err}</span>
-              <button className="btn" onClick={() => setAttempt((n) => n + 1)}>
-                {t("player.reloadStream")}
-              </button>
-            </div>
-          ) : (
-            <video
-              ref={videoRef}
-              src={src}
-              autoPlay
-              loop
-              playsInline
-              muted={muted}
-              crossOrigin="anonymous"
-              style={enhancer.videoStyle}
-              onClick={togglePlay}
-              onError={onBroken}
-              onLoadedMetadata={(e) => mini?.fit(e.currentTarget)}
-              onPlay={() => {
-                setPaused(false);
-                matchAudio();
-                playAudio();
-              }}
-              onPause={() => {
-                setPaused(true);
-                audioRef.current?.pause();
-              }}
-              onSeeked={matchAudio}
-              onWaiting={() => {
-                audioRef.current?.pause();
-              }}
-              onPlaying={() => {
-                matchAudio();
-                playAudio();
-              }}
-              onTimeUpdate={() => {
-                // One still loading has not caught up yet: moving it again
-                // would start its load over.
-                if ((audioRef.current?.readyState ?? 0) >= 3) matchAudio();
-                playAudio();
-              }}
-            />
-          )}
-
-          {enhancer.layer}
-
-          {paused && !loading && !err && (
-            <div className="shorts-paused-badge">
-              <PlaySolidIcon size={28} />
-            </div>
-          )}
-
-          <div className="shorts-overlay-info">
-            <div className="shorts-source-pill">{current.sourceName}</div>
-            <div className="shorts-title">{resolvedTitles[current.key] ?? current.title}</div>
-            {!loading && !err && src && <ShortsSeekBar key={src} videoRef={videoRef} />}
+          <div className="shorts-track" style={{ transform: `translateY(${-safeIndex * 100}%)` }}>
+            {items.slice(first, last + 1).map((item, i) => (
+              <ShortSlide
+                key={`${first + i} ${item.key}`}
+                item={item}
+                title={titleOf(item)}
+                at={first + i}
+                active={first + i === safeIndex}
+                settled={restedAt === safeIndex}
+                near={Math.abs(first + i - safeIndex) <= 1}
+                streams={streams}
+                muted={muted}
+                volume={volume}
+                playing={videoRef}
+                paused={paused}
+                onPaused={setPaused}
+                onSize={mini?.fit}
+              />
+            ))}
           </div>
         </div>
 
@@ -435,7 +323,7 @@ export function ShortsPlayer({
           {current.canDownload && onDownload && !isLive(current.details) && (
             <button
               className="shorts-nav-btn"
-              onClick={() => onDownload(current.key, resolvedTitles[current.key] ?? current.title)}
+              onClick={() => onDownload(current.key, titleOf(current))}
               title={t("shorts.save")}
             >
               <DownloadIcon size={16} />
