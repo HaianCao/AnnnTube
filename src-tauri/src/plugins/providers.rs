@@ -5,6 +5,7 @@ use super::{
     ShortMarkers, SourcePlugin,
 };
 use crate::utils::{is_web_link, run_output_with_timeout};
+use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -71,6 +72,8 @@ pub struct ListSource<'a> {
     pub opts: &'a YtdlpOptions,
     pub channel_rules: &'a [ChannelRule],
     pub markers: ShortMarkers,
+    /// Read a page as one, for what it says of itself besides its entries.
+    pub whole: bool,
 }
 
 /// Whether a source's `locale_extractor_args` value made a listing fail
@@ -109,6 +112,45 @@ fn page_name(raw: &str) -> String {
         .into_owned()
 }
 
+/// The entries in what yt-dlp printed, a line each or inside the page they are
+/// of, and that page (null for a line each).
+fn entries_in(printed: &str) -> (Vec<Value>, Value) {
+    let mut entries = Vec::new();
+    let mut page = Value::Null;
+    for line in printed.lines() {
+        let Ok(mut v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(Value::Array(inside)) = v.get_mut("entries").map(Value::take) else {
+            if v.is_object() {
+                entries.push(v);
+            }
+            continue;
+        };
+        for mut entry in inside.into_iter().filter(Value::is_object) {
+            // As on a line of its own.
+            entry["playlist_title"] = v["title"].clone();
+            entry["playlist_channel"] = v["channel"].clone();
+            entries.push(entry);
+        }
+        page = v;
+    }
+    (entries, page)
+}
+
+/// The picture of a page: a square one, as a channel's own is, before a
+/// banner or a video's.
+fn page_picture(page: &Value) -> Option<String> {
+    let pictures = page["thumbnails"].as_array()?;
+    let square = |t: &&Value| t["width"].is_u64() && t["width"] == t["height"];
+    pictures
+        .iter()
+        .find(square)
+        .or(pictures.last())
+        .and_then(|t| t["url"].as_str())
+        .map(String::from)
+}
+
 /// What yt-dlp listed.
 pub struct Listing {
     pub items: Vec<RemoteVideoItem>,
@@ -116,6 +158,11 @@ pub struct Listing {
     pub title: Option<String>,
     /// The channel the page belongs to, when it tells.
     pub channel: Option<String>,
+    /// The link of the channel it is of or by, what it says of itself and its
+    /// picture; only from a `whole` page.
+    pub channel_url: Option<String>,
+    pub description: Option<String>,
+    pub picture: Option<String>,
     /// How many entries it had, those left out of `items` too.
     pub listed: usize,
 }
@@ -139,13 +186,18 @@ pub fn ytdlp_list(
         opts,
         channel_rules,
         markers,
+        whole,
     } = source;
     let start = offset.saturating_add(1);
     let end = offset.saturating_add(limit);
     let run = |locale_args: Option<&str>| {
         let (mut cmd, _temp) = engine_cmd(&ctx.ytdlp_bin);
         cmd.args([
-            "--dump-json",
+            if *whole {
+                "--dump-single-json"
+            } else {
+                "--dump-json"
+            },
             "--flat-playlist",
             "--ignore-errors",
             "--playlist-start",
@@ -208,10 +260,8 @@ pub fn ytdlp_list(
     let mut page_title: Option<String> = None;
     let mut page_channel: Option<String> = None;
     let mut listed = 0;
-    for (idx, line) in String::from_utf8_lossy(&out.stdout).lines().enumerate() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
+    let (entries, page) = entries_in(&String::from_utf8_lossy(&out.stdout));
+    for (idx, v) in entries.into_iter().enumerate() {
         listed += 1;
         if page_channel.is_none() {
             page_channel = v["playlist_channel"].as_str().map(String::from);
@@ -325,6 +375,12 @@ pub fn ytdlp_list(
         items: results,
         title: page_title,
         channel: page_channel,
+        channel_url: details::from_ytdlp(&page, 0, channel_rules).channel_url,
+        description: page["description"]
+            .as_str()
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty()),
+        picture: page_picture(&page),
         listed,
     })
 }
@@ -413,6 +469,29 @@ mod tests {
         let said = "WARNING: old\nERROR: no\n";
         assert_eq!(errors_in(said), "ERROR: no");
         assert_eq!(errors_in(" odd \n"), "odd");
+    }
+
+    #[test]
+    fn entries_are_read_from_lines_or_from_the_page_they_are_in() {
+        let (lines, page) = entries_in("{\"id\":\"a\"}\nnot json\nnull\n{\"id\":\"b\"}\n");
+        assert_eq!((lines.len(), page), (2, Value::Null));
+
+        let whole = serde_json::json!({
+            "title": "Me - Videos", "channel": "Me", "description": "About",
+            "entries": [{ "id": "a" }, null, { "id": "b" }],
+            "thumbnails": [
+                { "url": "https://a.test/banner", "width": 1060, "height": 175 },
+                { "url": "https://a.test/me", "width": 900, "height": 900 },
+                { "url": "https://a.test/full" },
+            ],
+        });
+        let (entries, page) = entries_in(&whole.to_string());
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1]["playlist_title"], "Me - Videos");
+        assert_eq!(entries[1]["playlist_channel"], "Me");
+        assert_eq!(page["description"], "About");
+        assert_eq!(page_picture(&page).as_deref(), Some("https://a.test/me"));
+        assert_eq!(page_picture(&Value::Null), None);
     }
 
     #[test]

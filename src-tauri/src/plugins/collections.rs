@@ -62,6 +62,36 @@ fn more_after(listed: usize, item_count: Option<u32>, limit: u32, offset: u32) -
         && (listed + 1 >= limit.max(2) as usize || item_count.is_some_and(|n| n > next))
 }
 
+/// A page of a list of `adapter`'s. A channel's videos are by that channel,
+/// which its own page rarely says of each.
+pub(super) fn list_collection(
+    adapter: &dyn SourcePlugin,
+    ctx: &PluginContext<'_>,
+    url: &str,
+    kind: CollectionKind,
+    limit: u32,
+    offset: u32,
+) -> Result<RemoteCollection, String> {
+    let mut c = adapter.collection(ctx, url, kind, limit, offset)?;
+    if kind == CollectionKind::Channel {
+        let link = c.channel_url.as_deref().unwrap_or(url);
+        by_channel(&mut c.items, c.title.trim(), link);
+    }
+    Ok(c)
+}
+
+fn by_channel(items: &mut [RemoteVideoItem], name: &str, url: &str) {
+    for it in items {
+        if it.uploader.is_none() && !name.is_empty() {
+            it.uploader = Some(name.to_string());
+        }
+        // One the channel shows of somebody else keeps no link to it.
+        if it.details.channel_url.is_none() && it.uploader.as_deref() == Some(name) {
+            it.details.channel_url = Some(url.to_string());
+        }
+    }
+}
+
 /// One page of a channel's or playlist's videos. `kind` is "channel" when the
 /// link came from a video's channel; otherwise it is read from the link.
 #[tauri::command]
@@ -91,7 +121,7 @@ pub async fn plugin_collection(
     let offset = offset.unwrap_or(0).min(MAX_OFFSET);
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = PluginContext::new(&app, ytdlp_path(&app), cookies);
-        let mut c = adapter.collection(&ctx, &url, kind, limit, offset)?;
+        let mut c = list_collection(adapter.as_ref(), &ctx, &url, kind, limit, offset)?;
         c.has_more = more_after(c.listed, c.item_count, limit, offset);
         c.items = without_page(&url, std::mem::take(&mut c.items));
         c.items.truncate(limit as usize);
@@ -252,6 +282,22 @@ async fn collections_found(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_channels_videos_are_known_as_its_own() {
+        let by = |name: Option<&str>| RemoteVideoItem {
+            uploader: name.map(String::from),
+            ..Default::default()
+        };
+        let mut items = [by(None), by(Some("Me")), by(Some("Somebody else"))];
+        by_channel(&mut items, "Me", "https://a.test/me");
+        let links = items.each_ref().map(|i| i.details.channel_url.as_deref());
+        assert_eq!(
+            links,
+            [Some("https://a.test/me"), Some("https://a.test/me"), None]
+        );
+        assert_eq!(items[0].uploader.as_deref(), Some("Me"));
+    }
 
     #[test]
     fn a_list_goes_on_after_a_page_with_entries_left_out() {

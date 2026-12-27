@@ -1278,7 +1278,7 @@ impl JsSourcePlugin {
     }
 
     /// Reads what `collection()` returned: `{ title?, description?,
-    /// thumbnail?, itemCount?, items }` or just the items.
+    /// thumbnail?, itemCount?, channelUrl?, items }` or just the items.
     fn to_collection(
         &self,
         out: serde_json::Value,
@@ -1298,6 +1298,7 @@ impl JsSourcePlugin {
                 title: text(&o, "title").unwrap_or_default(),
                 description: text(&o, "description"),
                 thumbnail: opt_http(text(&o, "thumbnail")),
+                channel_url: opt_http(text(&o, "channelUrl")),
                 item_count: o
                     .get("itemCount")
                     .and_then(|n| n.as_u64())
@@ -2233,7 +2234,7 @@ mod tests {
           function related(u, o) { return [{ title: 'next ' + o.title, url: 'https://example.com/v/2' }]; }
           function collection(u, o) {
             const items = [{ title: o.kind, url: 'https://example.com/v/' + o.offset }, { title: 'x', url: 'https://evil.com/v' }];
-            return o.kind === 'channel' ? { title: 'My channel', items } : items;
+            return o.kind === 'channel' ? { title: 'My channel', channelUrl: 'https://example.com/id/1', items } : items;
           }";
         let m = manifest(&[]);
         let plugin = JsSourcePlugin {
@@ -2263,6 +2264,7 @@ mod tests {
         };
         let ch = plugin.to_collection(call("channel"), 10).unwrap();
         assert_eq!(ch.title, "My channel");
+        assert_eq!(ch.channel_url.as_deref(), Some("https://example.com/id/1"));
         assert_eq!(ch.items.len(), 1, "links of other sites are dropped");
         assert_eq!(ch.listed, 2, "but count as entries of the page");
         assert_eq!(ch.items[0].webpage_url, "https://example.com/v/20");

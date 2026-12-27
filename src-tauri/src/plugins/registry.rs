@@ -522,6 +522,12 @@ fn is_tab_of(title: &str, channel: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(" - "))
 }
 
+/// The last part of a channel's link, often its name there.
+fn link_name(url: &str) -> Option<&str> {
+    let path = url.split(['?', '#']).next()?;
+    path.trim_end_matches('/').rsplit('/').next()
+}
+
 /// `s` without `tail` at its end, whatever the case of its ASCII letters.
 fn without_tail(mut s: String, tail: &str) -> String {
     let start = s.len().saturating_sub(tail.len());
@@ -684,6 +690,7 @@ impl DynamicYtdlpAdapter {
             opts,
             channel_rules: &self.manifest.channel_url_rules,
             markers: short_markers(&self.manifest),
+            whole: false,
         }
     }
 
@@ -881,18 +888,22 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             _ => url.to_string(),
         };
         let short_only = super::only_shorts(&self.manifest.media_types);
+        let source = super::providers::ListSource {
+            whole: true,
+            ..self.listed(&opts)
+        };
         let page = super::providers::ytdlp_list(
             ctx,
-            &self.listed(&opts),
+            &source,
             &[target.as_str()],
             limit,
             offset,
             short_only,
         )?;
-        let mut items = page.items;
         let mut title = page.title.unwrap_or_default();
         if kind == super::CollectionKind::Channel {
-            // yt-dlp names the page "<channel> - <tab>"; the tab is the suffix's.
+            // yt-dlp names the page "<channel> - <tab>" or "<channel> (<tab>)"; the tab is
+            // the suffix's.
             if let Some(tab) = opts
                 .channel_url_suffix
                 .as_deref()
@@ -900,21 +911,27 @@ impl SourcePlugin for DynamicYtdlpAdapter {
                 .filter(|tab| !tab.is_empty())
             {
                 title = without_tail(title, &format!(" - {tab}"));
+                title = without_tail(title, &format!(" ({tab})"));
             }
-            // The tab's name may be in the user's language.
-            if let Some(name) = page.channel.filter(|c| is_tab_of(&title, c)) {
+            // The tab's name may be in the user's language, or be the site's own.
+            let in_link = link_name(url).map(String::from);
+            if let Some(name) = page
+                .channel
+                .into_iter()
+                .chain(in_link)
+                .find(|c| is_tab_of(&title, c))
+            {
                 title = name;
-            }
-            // A channel's page leaves out who uploaded each video: the channel did.
-            if !title.is_empty() {
-                for it in items.iter_mut().filter(|i| i.uploader.is_none()) {
-                    it.uploader = Some(title.clone());
-                }
             }
         }
         Ok(super::RemoteCollection {
             title,
-            items,
+            description: page.description,
+            thumbnail: page.picture,
+            channel_url: page
+                .channel_url
+                .filter(|_| kind == super::CollectionKind::Channel),
+            items: page.items,
             listed: page.listed,
             ..Default::default()
         })
@@ -1968,6 +1985,7 @@ mod tests {
         assert!(is_tab_of("Kênh - Video", "Kênh"));
         assert!(!is_tab_of("Kênh", "Kênh") && !is_tab_of("Kênh Hai - Video", "Kênh"));
         assert!(!is_tab_of(" - Video", ""));
+        assert_eq!(link_name("https://a.test/me/?x=/y"), Some("me"));
     }
 
     #[test]

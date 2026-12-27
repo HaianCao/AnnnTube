@@ -297,14 +297,14 @@ fn look(
     kind: CollectionKind,
 ) -> Result<Page, String> {
     search_apart(ctx, |ctx| {
-        let adapter = &source.adapter;
-        let c = adapter.collection(ctx, url, kind, PAGE, 0)?;
+        let adapter = source.adapter.as_ref();
+        let c = list_collection(adapter, ctx, url, kind, PAGE, 0)?;
         let mut items = c.items;
         let count = c.item_count.unwrap_or(0);
         let mut to_end = c.listed < PAGE as usize && count <= PAGE;
         // Entries may be added at the end of a list that is not a channel.
         if kind != CollectionKind::Channel && count > PAGE {
-            let last = adapter.collection(ctx, url, kind, PAGE, (count - PAGE).max(PAGE))?;
+            let last = list_collection(adapter, ctx, url, kind, PAGE, (count - PAGE).max(PAGE))?;
             items.extend(last.items);
             to_end = true;
         }

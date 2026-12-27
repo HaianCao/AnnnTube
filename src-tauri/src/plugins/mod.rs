@@ -151,6 +151,9 @@ pub struct RemoteCollection {
     /// "channel", "playlist" or "series".
     pub kind: String,
     pub url: String,
+    /// A channel's link as its videos give it, when `url` is another to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel_url: Option<String>,
     /// Its name; empty when the source gives none.
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
