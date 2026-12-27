@@ -51,7 +51,7 @@ import {
   resetDatabase,
   scanVideos,
   setSetting,
-  type LaterVideo,
+  type SavedVideo,
 } from "./api";
 import {
   balancedSearchTree,
@@ -106,7 +106,7 @@ import { FollowingPage } from "./components/FollowingPage";
 import { PagedRow } from "./components/PagedRow";
 
 /** A video as Watch later keeps it. */
-const laterOf = (r: RemoteVideoItem): LaterVideo => ({
+const laterOf = (r: RemoteVideoItem): SavedVideo => ({
   uri: r.webpage_url,
   source_id: r.plugin_id,
   title: r.title,
@@ -115,7 +115,7 @@ const laterOf = (r: RemoteVideoItem): LaterVideo => ({
   media_kind: r.media_kind,
   details: detailsForStorage(r),
 });
-const laterOfItem = (v: VideoItem): LaterVideo => ({
+const laterOfItem = (v: VideoItem): SavedVideo => ({
   uri: v.mediaKey ?? v.path,
   source_id: sourceOf(v),
   title: v.name,
@@ -536,7 +536,7 @@ export default function App() {
 
   const watchLater = useWatchLater(refreshKey, showToast, showError);
   const follows = useFollows(view === "following", sourceKey, showToast, showError);
-  const laterMenu = (v: LaterVideo): CardMenuItem => {
+  const laterMenu = (v: SavedVideo): CardMenuItem => {
     const on = watchLater.has(v.uri);
     return {
       label: t(on ? "later.remove" : "later.add"),

@@ -70,7 +70,7 @@ pub fn init_db_at(path: &Path) -> Result<Connection, String> {
 }
 
 /// The schema version this build writes, kept in SQLite's `user_version`.
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 8;
 
 /// Brings an older database up to `SCHEMA_VERSION`, one step at a time, each
 /// step in a transaction with the version it reaches. A database from a newer
@@ -154,10 +154,10 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         upgrade(conn, 4, "ALTER TABLE rec_shown ADD COLUMN credited REAL;")?;
     }
     if version < 5 {
-        // What the user set aside to watch later (see `later`), and what they
-        // follow with the videos found there (see `plugins::follows`). `link`
-        // is an address as it is compared; `old`: it was there before the
-        // list was followed.
+        // What the user set aside to watch later (since version 7 one of the
+        // `playlists`), and what they follow with the videos found there (see
+        // `plugins::follows`). `link` is an address as it is compared;
+        // `old`: it was there before the list was followed.
         upgrade(
             conn,
             5,
@@ -210,6 +210,48 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (uri, service, lang)
              );",
+        )?;
+    }
+    if version < 7 {
+        // The user's lists of videos (see `playlists`). Watch later is one,
+        // the latest added first; its old table stays for an older build.
+        upgrade(
+            conn,
+            7,
+            "CREATE TABLE IF NOT EXISTS playlists (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS playlist_items (
+                playlist TEXT NOT NULL,
+                link TEXT NOT NULL,
+                uri TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                thumbnail TEXT,
+                duration REAL NOT NULL DEFAULT 0,
+                media_kind TEXT NOT NULL,
+                details TEXT,
+                added_at INTEGER NOT NULL,
+                place INTEGER NOT NULL,
+                PRIMARY KEY (playlist, link)
+             );
+             INSERT INTO playlist_items
+                SELECT 'later', link, uri, source_id, title, thumbnail, duration, media_kind,
+                       details, added_at, ROW_NUMBER() OVER (ORDER BY added_at DESC, rowid DESC)
+                FROM watch_later;
+             DELETE FROM watch_later;",
+        )?;
+    }
+    if version < 8 {
+        // The user's lists stand in the order the user puts them.
+        upgrade(
+            conn,
+            8,
+            "ALTER TABLE playlists ADD COLUMN place INTEGER NOT NULL DEFAULT 0;
+             UPDATE playlists SET place = rowid;",
         )?;
     }
     Ok(())
@@ -640,7 +682,10 @@ pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), Stri
             "rec_hidden",
             "rec_arm",
             "rec_shown",
+            // An older build may have filled it since.
             "watch_later",
+            "playlists",
+            "playlist_items",
             "follows",
             "follow_items",
             "captions",
@@ -904,6 +949,29 @@ mod tests {
         // Opening again changes nothing.
         let c = init_db_at(&p).unwrap();
         assert_eq!(user_version(&c), SCHEMA_VERSION);
+        remove_db(c, &p);
+    }
+
+    #[test]
+    fn watch_later_becomes_a_list_in_the_same_order() {
+        let p = temp_db("later");
+        let c = init_db_at(&p).unwrap();
+        c.execute_batch(
+            "DROP TABLE playlists; DROP TABLE playlist_items; PRAGMA user_version = 6;
+             INSERT INTO watch_later(link,uri,source_id,title,media_kind,added_at)
+             VALUES('a','a','s','A','video',1), ('b','b','s','B','video',3), ('c','c','s','C','video',2);",
+        )
+        .unwrap();
+        drop(c);
+        let c = init_db_at(&p).expect("migrates");
+        let links: Vec<String> = c
+            .prepare("SELECT link FROM playlist_items WHERE playlist='later' ORDER BY place")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(links, ["b", "c", "a"]);
         remove_db(c, &p);
     }
 

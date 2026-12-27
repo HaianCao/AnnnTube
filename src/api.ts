@@ -13,6 +13,7 @@ import type {
   JobItem,
   MarketplaceItem,
   PluginInfo,
+  Playlist,
   RemoteMediaMeta,
   RemoteStreamInfo,
   RemoteVideoItem,
@@ -112,8 +113,8 @@ export const hideRecommendation = (kind: "video" | "channel", sourceId: string, 
 export const unhideRecommendation = (kind: string, sourceId: string, value: string) =>
   invoke("unhide_recommendation", { kind, sourceId, value });
 export const listHiddenRecommendations = () => invoke<HiddenRecommendation[]>("list_hidden_recommendations");
-/** A video to set aside: what a card shows of it, and where it is. */
-export interface LaterVideo {
+/** A video to put in a list: what a card shows of it, and where it is. */
+export interface SavedVideo {
   /** A library file's path, or a video's link. */
   uri: string;
   source_id: string;
@@ -124,9 +125,20 @@ export interface LaterVideo {
   /** JSON, as for `upsertMediaMeta`. */
   details?: string;
 }
-export const addWatchLater = (video: LaterVideo) => invoke<void>("add_watch_later", { video });
-export const listWatchLater = () => invoke<RemoteMediaMeta[]>("list_watch_later");
-export const removeWatchLater = (uris: string[]) => invoke<void>("remove_watch_later", { uris });
+export const listPlaylists = () => invoke<Playlist[]>("list_playlists");
+export const createPlaylist = (name: string, video: SavedVideo | null) =>
+  invoke<string>("create_playlist", { name, video });
+export const renamePlaylist = (id: string, name: string) => invoke<void>("rename_playlist", { id, name });
+export const deletePlaylist = (id: string) => invoke<void>("delete_playlist", { id });
+export const addToPlaylist = (id: string, video: SavedVideo) => invoke<void>("add_to_playlist", { id, video });
+/** Out of one list, or out of all of them (null). */
+export const removeFromPlaylist = (id: string | null, uris: string[]) =>
+  invoke<void>("remove_from_playlist", { id, uris });
+/** Puts one of the user's own lists before another, or last (null). */
+export const movePlaylist = (id: string, before: string | null) => invoke<void>("move_playlist", { id, before });
+/** Puts a video before another of the list, or last (null). */
+export const moveInPlaylist = (id: string, uri: string, before: string | null) =>
+  invoke<void>("move_in_playlist", { id, uri, before });
 export const importVideos = (paths: string[], root: string) =>
   invoke<ImportReport>("import_videos", { paths, root });
 export const importSubtitle = (subPath: string, videoPath: string) =>

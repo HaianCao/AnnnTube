@@ -60,6 +60,15 @@ export interface RemoteSubtitle {
   url: string;
 }
 
+/** One of the user's lists of videos, in the order they play. */
+export interface Playlist {
+  id: string;
+  /** Empty for Watch Later, which the interface names. */
+  name: string;
+  /** `updated_at` is when it was added. */
+  videos: RemoteMediaMeta[];
+}
+
 export interface RemoteMediaMeta {
   uri: string;
   source_id: string;

@@ -601,14 +601,14 @@ fn compress_file(app: &AppHandle, src: &Path, preset: &str) -> Result<Compressed
 }
 
 /// Moves what the app remembers about the original (place reached, details,
-/// history, captions, watch later) to the compressed copy that takes its place.
+/// history, captions, the lists it is in) to the compressed copy that takes its place.
 fn move_records(conn: &rusqlite::Connection, from: &str, to: &str) {
     for sql in [
         "UPDATE OR IGNORE media_meta SET uri=?2 WHERE uri=?1",
         "UPDATE OR IGNORE progress SET path=?2 WHERE path=?1",
         "UPDATE history SET path=?2 WHERE path=?1",
         "UPDATE OR IGNORE captions SET uri=?2 WHERE uri=?1",
-        "UPDATE OR IGNORE watch_later SET link=?2, uri=?2 WHERE uri=?1",
+        "UPDATE OR IGNORE playlist_items SET link=?2, uri=?2 WHERE uri=?1",
     ] {
         let _ = conn.execute(sql, params![from, to]);
     }
@@ -819,8 +819,8 @@ mod tests {
              INSERT INTO progress(path,pos,dur,updated_at) VALUES('a.mkv', 5, 9, 1);
              INSERT INTO history(path,watched_at) VALUES('a.mkv', 1);
              INSERT INTO captions(uri,service,lang,made,updated_at) VALUES('a.mkv', 'c', 'vi', '{}', 1);
-             INSERT INTO watch_later(link,uri,source_id,title,media_kind,added_at)
-               VALUES('a.mkv', 'a.mkv', 'local', 'A', 'video', 1);",
+             INSERT INTO playlist_items(playlist,link,uri,source_id,title,media_kind,added_at,place)
+               VALUES('x', 'a.mkv', 'a.mkv', 'local', 'A', 'video', 1, 1);",
         )
         .unwrap();
         move_records(&conn, "a.mkv", "a.annntube.mp4");
@@ -829,8 +829,8 @@ mod tests {
             "progress.path",
             "history.path",
             "captions.uri",
-            "watch_later.uri",
-            "watch_later.link",
+            "playlist_items.uri",
+            "playlist_items.link",
         ] {
             let (table, column) = place.split_once('.').unwrap();
             let now: String = conn

@@ -5,8 +5,8 @@ mod cleanup;
 mod compress;
 mod db;
 mod hls;
-mod later;
 mod platform;
+mod playlists;
 mod plugins;
 mod scanner;
 mod server;
@@ -106,9 +106,14 @@ pub fn run() {
             db::set_setting,
             db::reset_database,
             db::app_paths,
-            later::add_watch_later,
-            later::list_watch_later,
-            later::remove_watch_later,
+            playlists::list_playlists,
+            playlists::create_playlist,
+            playlists::rename_playlist,
+            playlists::delete_playlist,
+            playlists::add_to_playlist,
+            playlists::remove_from_playlist,
+            playlists::move_playlist,
+            playlists::move_in_playlist,
             server::stream_url,
             server::thumb_url,
             server::remote_proxy_url,

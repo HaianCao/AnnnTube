@@ -6,7 +6,7 @@ import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import App from "../../App";
-import type { LaterVideo } from "../../api";
+import type { SavedVideo } from "../../api";
 import type { VideoItem } from "../../types";
 import { fakeBackend, renderApp } from "./harness";
 
@@ -35,7 +35,7 @@ beforeEach(() => {
 
 /** A core that keeps Watch later and one followed channel. */
 function core() {
-  let later: (LaterVideo & { progress: number })[] = [];
+  let later: (SavedVideo & { progress: number })[] = [];
   let follows: { url: string; title: string }[] = [];
   const news = new Set<string>();
   const backend = fakeBackend({
@@ -49,12 +49,14 @@ function core() {
     plugin_recommendations: () => [online("one"), online("two")],
     plugin_link_kind: () => null,
     plugin_related: () => [],
-    add_watch_later: ({ video }) => void (later = [{ ...(video as LaterVideo), progress: 0 }, ...later]),
-    remove_watch_later: ({ uris }) => void (later = later.filter((v) => !(uris as string[]).includes(v.uri))),
-    list_watch_later: () =>
-      later.map((v) => ({
+    add_to_playlist: ({ video }) => void (later = [{ ...(video as SavedVideo), progress: 0 }, ...later]),
+    remove_from_playlist: ({ uris }) => void (later = later.filter((v) => !(uris as string[]).includes(v.uri))),
+    list_playlists: () => {
+      const videos = later.map((v) => ({
         ...v, details: v.details ? JSON.parse(v.details) : null, updated_at: 1, watched: v.progress > 0.95,
-      })),
+      }));
+      return [{ id: "later", name: "", videos }];
+    },
     plugin_resolve: ({ url }) => ({
       ...online(String(url).split("/").pop()!), stream_url: `${url}/stream`, channel_url: CHANNEL,
     }),

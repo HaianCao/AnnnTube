@@ -69,7 +69,7 @@ fn known_source(db: &DbState, url: &str) -> Option<String> {
         let conn = db.0.lock().ok()?;
         conn.query_row(
             "SELECT source_id FROM media_meta WHERE uri=?1
-             UNION ALL SELECT source_id FROM watch_later WHERE uri=?1
+             UNION ALL SELECT source_id FROM playlist_items WHERE uri=?1
              UNION ALL SELECT source_id FROM follows WHERE url=?1 LIMIT 1",
             rusqlite::params![url],
             |r| r.get::<_, String>(0),
@@ -254,6 +254,20 @@ mod tests {
         // Its source was turned off or no longer claims the link.
         assert_eq!(pick_source(&both, Some("gone")), Some(0));
         assert_eq!(pick_source(&[], Some("b-tube")), None);
+    }
+
+    #[test]
+    fn a_saved_link_is_known_by_the_source_it_was_saved_with() {
+        let conn = crate::db::init_db_at(std::path::Path::new(":memory:")).unwrap();
+        conn.execute(
+            "INSERT INTO playlist_items(playlist,link,uri,source_id,title,media_kind,added_at,place)
+             VALUES('x','tube.test/saved','https://tube.test/saved','b-tube','t','video',1,1)",
+            [],
+        )
+        .unwrap();
+        let db = DbState(std::sync::Mutex::new(conn));
+        let source = known_source(&db, "https://tube.test/saved");
+        assert_eq!(source.as_deref(), Some("b-tube"));
     }
 
     #[test]

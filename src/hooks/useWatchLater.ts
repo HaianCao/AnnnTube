@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { addWatchLater, listWatchLater, removeWatchLater, type LaterVideo } from "../api";
+import { addToPlaylist, listPlaylists, removeFromPlaylist, type SavedVideo } from "../api";
 import { useI18n } from "../i18n";
 import { sameLinkKey } from "../mediaFormat";
 import type { RemoteMediaMeta } from "../types";
+
+/** The list that is always there. */
+const LATER = "later";
 
 export interface WatchLater {
   /** The latest added first; `updated_at` is when it was. */
   videos: RemoteMediaMeta[];
   has: (uri: string) => boolean;
-  toggle: (video: LaterVideo) => void;
+  toggle: (video: SavedVideo) => void;
   remove: (uris: string[]) => Promise<void>;
 }
 
@@ -23,8 +26,8 @@ export function useWatchLater(
   const [videos, setVideos] = useState<RemoteMediaMeta[]>([]);
   const reload = useCallback(
     () =>
-      listWatchLater()
-        .then(setVideos)
+      listPlaylists()
+        .then((lists) => setVideos(lists.find((l) => l.id === LATER)?.videos ?? []))
         .catch(() => undefined),
     [],
   );
@@ -45,8 +48,8 @@ export function useWatchLater(
     has,
     toggle: (video) =>
       void (has(video.uri)
-        ? change(removeWatchLater([video.uri]), t("later.removed"))
-        : change(addWatchLater(video), t("later.added"))),
-    remove: (uris) => change(removeWatchLater(uris)),
+        ? change(removeFromPlaylist(LATER, [video.uri]), t("later.removed"))
+        : change(addToPlaylist(LATER, video), t("later.added"))),
+    remove: (uris) => change(removeFromPlaylist(LATER, uris)),
   };
 }
