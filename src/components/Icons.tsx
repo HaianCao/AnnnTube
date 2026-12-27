@@ -501,3 +501,37 @@ export function ShortsIcon({ size = 18, ...p }: IconProps) {
     </svg>
   );
 }
+
+export function PlaylistIcon({ size = 18, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <path d="M3 6h13M3 11h13M3 16h7" />
+      <path d="M14 14.5v6l5-3-5-3z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function EditIcon({ size = 16, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19 4 20z" />
+    </svg>
+  );
+}
+
+export function GripIcon({ size = 16, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <path d="M5 9h14M5 15h14" />
+    </svg>
+  );
+}
+
+export function ShuffleIcon({ size = 16, ...p }: IconProps) {
+  return (
+    <svg {...base(size, p)}>
+      <path d="M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.6 0 2.9-1.3 4-3M13.5 10c1.1-1.7 2.4-3 4-3H21" />
+      <path d="M18 4l3 3-3 3M18 14l3 3-3 3" />
+    </svg>
+  );
+}
