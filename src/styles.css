@@ -2402,3 +2402,73 @@ select option {
   font-size: 12px; font-weight: 600; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
 }
 .follow-chip-btn:hover { border-color: var(--border-hover); }
+
+/* ---------- The user's playlists ---------- */
+.playlist-dialog { max-width: 400px; }
+.playlist-video { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.playlist-choices { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; margin: 0 -8px; }
+.playlist-choice {
+  display: flex; align-items: center; gap: 11px; padding: 9px 8px; border-radius: 9px; cursor: pointer; font-size: 13.5px;
+}
+.playlist-choice:hover { background: var(--panel-2); }
+.playlist-choice input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
+.playlist-choice-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.playlist-dialog .field-row .btn { flex: none; }
+.playlist-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 14px 18px; margin: 14px 0 14px; padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.playlist-head .collection-title { flex: 1 1 200px; }
+.playlist-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.playlist-rows .vgrid { gap: 2px; }
+.playlist-line { display: grid; }
+.playlist-row {
+  position: relative; display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 12px; cursor: pointer;
+}
+.playlist-row:hover { background: var(--panel); }
+.playlist-row.playing .playlist-title { color: var(--accent); }
+.playlist-row[aria-busy="true"] { opacity: .6; }
+.playlist-row .thumb-wrap { width: 128px; flex: none; }
+.playlist-row .dur-badge { right: 5px; bottom: 6px; font-size: 11px; padding: 1px 5px; }
+.playlist-grip {
+  display: grid; place-items: center; width: 26px; height: 40px; flex: none; margin-right: -6px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--subtle); cursor: grab; touch-action: none;
+}
+.playlist-grip:hover { color: var(--text); background: var(--panel-2); }
+.playlist-number {
+  min-width: 20px; flex: none; text-align: center; font-size: 12.5px; color: var(--subtle); font-variant-numeric: tabular-nums;
+}
+.playlist-text { flex: 1; min-width: 0; }
+.playlist-title {
+  font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.playlist-text .card-sub { margin-top: 2px; }
+.playlist-more { flex: none; border-color: transparent; background: none; }
+.playlist-rows.dragging { cursor: grabbing; user-select: none; }
+.playlist-rows.dragging .playlist-row { cursor: grabbing; }
+.playlist-rows.dragging .playlist-row:hover { background: none; }
+.playlist-row.dragged { opacity: .4; }
+.playlist-row.drop-before::before, .playlist-row.drop-after::after {
+  content: ""; position: absolute; left: 6px; right: 6px; height: 3px; border-radius: 3px; background: var(--accent);
+}
+.playlist-row.drop-before::before { top: -3px; }
+.playlist-row.drop-after::after { bottom: -3px; }
+/* The line that shows the new place is drawn between two cards. */
+.playlist-cards .card { position: relative; content-visibility: visible; }
+.playlist-cards .card-meta { display: flex; align-items: center; gap: 6px; }
+.playlist-cards .card-title { flex: 1; min-width: 0; }
+.playlist-cards .playlist-grip { width: 30px; height: 26px; margin: -3px 0; }
+.playlist-cards.dragging { cursor: grabbing; user-select: none; }
+.playlist-cards.dragging .card { cursor: grabbing; transform: none; }
+.playlist-cards .dragged { opacity: .4; }
+.playlist-cards .drop-before::before, .playlist-cards .drop-after::after {
+  content: ""; position: absolute; top: 4px; bottom: 4px; width: 3px; border-radius: 3px; background: var(--accent);
+}
+.playlist-cards .drop-before::before { left: -11px; }
+.playlist-cards .drop-after::after { right: -11px; }
+@media (max-width: 720px) {
+  .playlist-row { gap: 9px; padding: 6px 2px; }
+  .playlist-row .thumb-wrap { width: 104px; }
+  .playlist-number { display: none; }
+}
