@@ -265,7 +265,7 @@ pub struct EngineStatus {
 }
 
 /// Unified media item returned by any source adapter (ready for UI & future AI ranking).
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct RemoteVideoItem {
     pub id: String,
     pub plugin_id: String,
@@ -301,6 +301,8 @@ pub struct RemoteVideoItem {
 pub enum RecOrigin {
     /// The source's own recommendations.
     Feed,
+    /// New from a channel or list the user follows in the app.
+    Followed,
     /// The source's videos like one the user watched, at this link.
     Follow(String),
     /// A search for one of the user's topics.

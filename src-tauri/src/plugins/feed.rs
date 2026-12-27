@@ -1,6 +1,7 @@
 //! Search, the recommended feed and related videos, gathered from every source turned on.
 
 use super::*;
+use std::collections::HashSet;
 
 /// An enabled online source and what the search and recommendation commands
 /// need to know about it.
@@ -449,8 +450,8 @@ async fn recommendations_found(
     let page = start_offset / RECS_PAGE_STEP;
     let page_idx = seeded_page(page, seed);
     let mut enabled_adapters = enabled_sources(&app, &db, |c| c.recommend || c.feed);
-    if let Some(id) = source {
-        enabled_adapters.retain(|a| a.adapter.info().id == id);
+    if let Some(id) = &source {
+        enabled_adapters.retain(|a| a.adapter.info().id == *id);
     }
     if target_kind == "short" {
         // The Shorts feed asks only sources that have Shorts.
@@ -463,10 +464,21 @@ async fn recommendations_found(
     let now = now_ms();
     let keys = hidden::LinkKeys::of(&infos);
     bandit::remember_link_keys(&keys);
-    let (watched, hidden, arms) =
+    // On the first page only: the next ones would have the same again.
+    let followed_on: HashSet<String> = if start_offset == 0 {
+        enabled_sources(&app, &db, |c| c.collections)
+            .iter()
+            .map(|s| s.adapter.info().id)
+            .filter(|id| source.as_ref().is_none_or(|one| one == id))
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let (followed, watched, hidden, arms) =
         db.0.lock()
             .map(|conn| {
                 (
+                    follows::news(&conn, &followed_on, now),
                     watched_videos(&conn, now),
                     Hidden::read(&conn, keys),
                     bandit::Arms::read(&conn, now),
@@ -601,6 +613,7 @@ async fn recommendations_found(
                 }
             });
         }
+        answers.push(followed);
         let found: Vec<(RemoteVideoItem, usize)> = answers
             .into_iter()
             .flat_map(with_ranks)

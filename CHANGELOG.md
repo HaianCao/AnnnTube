@@ -9,9 +9,11 @@ What users notice in each version. Versions follow
 
 - Extensions can make subtitles while a video plays, translated or as spoken, for videos that have none. The first one uses Google's Gemini with the user's own key. The app asks before the sound of a video is sent anywhere, and keeps what was made. It can also have the translation read aloud over the video, and works with live streams, which then play a little later so that the lines come in time. Lines are whole sentences; one that is not complete within three seconds is shown word by word.
 - The search box suggests as you type: what you searched for before, words the sources offer (YouTube, Bilibili and Niconico for now) and videos you have or watched, which open right away. Clicking the empty box shows your last searches. Up, Down, Enter and Escape work in the list. Settings can turn off keeping searches and asking the sources.
+- Home also shows what is new from the channels you follow.
 
 ### Changed
 
+- Newer videos come first on Home among those that suit you equally, also on YouTube, whose lists now tell when a video came out.
 - Searching your library finds titles without their accents and with the words in any order: "son tung" finds "Sơn Tùng".
 - The guide for new users shows how to follow a channel and to set a video aside in Watch Later.
 

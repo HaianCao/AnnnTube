@@ -6,14 +6,16 @@
 //! The score adds up, each part from 0 to 1 times its weight:
 //! - interest: how well the video fits the user's topics and channels;
 //! - origin: how it was found and how high it came there. A source's own
-//!   recommendations come first, being made from far more than this app
-//!   knows; then videos like one the user really watched, then topic
+//!   recommendations and what is new from a channel the user follows come
+//!   first; then videos like one the user really watched, then topic
 //!   searches, explore topics last;
 //! - learned: what the bandit draws for its arms (see `bandit`), from what
 //!   the user opened of what the feed showed before;
 //! - source: how much the user watches on its source, for what the video is
 //!   about when that is one of their topics (see `source_taste`);
-//! - freshness and popularity, a little, where the source tells them.
+//! - freshness, and popularity a little, where the source tells them. What is
+//!   new counts for more, but an old song that fits still comes before a new
+//!   one that does not.
 
 use super::source_taste::SourceTaste;
 use super::titles::{topic_words, TitleKey};
@@ -25,8 +27,10 @@ const W_INTEREST: f64 = 0.35;
 const W_ORIGIN: f64 = 0.25;
 const W_LEARNED: f64 = 0.25;
 const W_SOURCE: f64 = 0.20;
-const W_FRESH: f64 = 0.10;
+const W_FRESH: f64 = 0.15;
 const W_POPULAR: f64 = 0.05;
+/// How well a video of what the user follows fits them at least: they said so.
+const FOLLOWED_INTEREST: f64 = 0.6;
 /// How much placing a video weighs its score against its likeness to the
 /// videos already placed: 1 would be by score alone.
 const MMR_LAMBDA: f64 = 0.7;
@@ -128,7 +132,7 @@ impl Profile {
     fn origin(&self, origin: Option<&RecOrigin>, rank: usize) -> f64 {
         let down = |k: f64| 1.0 / (1.0 + rank as f64 / k);
         match origin {
-            Some(RecOrigin::Feed) => down(12.0),
+            Some(RecOrigin::Feed | RecOrigin::Followed) => down(12.0),
             Some(RecOrigin::Follow(url)) => {
                 (0.5 + 0.5 * self.follow.get(url).copied().unwrap_or(0.0)) * down(4.0)
             }
@@ -167,6 +171,7 @@ pub(super) struct Scored {
 pub(super) fn arms_of(item: &RemoteVideoItem) -> Vec<String> {
     let way = match &item.origin {
         Some(RecOrigin::Feed) => "feed",
+        Some(RecOrigin::Followed) => "followed",
         Some(RecOrigin::Follow(_)) => "follow",
         Some(RecOrigin::Topic(_)) => "topic",
         Some(RecOrigin::Explore(_)) => "explore",
@@ -212,12 +217,16 @@ fn upload_day(date: &str) -> Option<i64> {
     Some(days_from_civil(y, m, d))
 }
 
-/// How new a video is: 1 today, towards 0.3 for an old one, half way after
-/// half a year; 0.5 when not known.
+/// How new a video is: 1 today, about 0.7 after two weeks, towards 0.2 for an
+/// old one; 0.4, as after some months, when not known.
 fn freshness(details: &details::MediaDetails, today: i64) -> f64 {
     match details.upload_date.as_deref().and_then(upload_day) {
-        Some(day) => 0.3 + 0.7 * 0.5f64.powf((today - day).max(0) as f64 / 180.0),
-        None => 0.5,
+        Some(day) => {
+            let days = (today - day).max(0) as f64;
+            let half_after = |n: f64| 0.5f64.powf(days / n);
+            0.2 + 0.4 * half_after(10.0) + 0.4 * half_after(180.0)
+        }
+        None => 0.4,
     }
 }
 
@@ -248,7 +257,10 @@ pub(super) fn score(
             }
             let arms = arms_of(&item);
             let learned = arms.iter().map(|a| draw(a)).sum::<f64>() / arms.len() as f64;
-            let (interest, topic) = profile.interest(&words, item.uploader.as_deref());
+            let (mut interest, topic) = profile.interest(&words, item.uploader.as_deref());
+            if item.origin == Some(RecOrigin::Followed) {
+                interest = interest.max(FOLLOWED_INTEREST);
+            }
             let score = W_INTEREST * interest
                 + W_ORIGIN * profile.origin(item.origin.as_ref(), rank)
                 + W_LEARNED * learned
@@ -515,6 +527,28 @@ mod tests {
     }
 
     #[test]
+    fn new_videos_and_followed_ones_come_before_others_as_good() {
+        let today = days_from_civil(2026, 12, 27);
+        let dated = |id: &str, date: &str, origin: RecOrigin| {
+            let mut it = item(id, id, id, Some(origin));
+            it.details.upload_date = Some(date.into());
+            (it, 0)
+        };
+        let topic = || RecOrigin::Topic("x".into());
+        let found = vec![
+            dated("old", "2019-01-01", topic()),
+            dated("lastmonth", "2026-11-27", topic()),
+            dated("today", "2026-12-27", topic()),
+            dated("followed", "2026-12-26", RecOrigin::Followed),
+        ];
+        let profile = Profile::default();
+        let scored = score(found, &profile, &mut |_| 0.5, today);
+        assert_eq!(ids(&scored), ["followed", "today", "lastmonth", "old"]);
+        // Fitting the user still counts for more than being new.
+        const { assert!(W_FRESH < W_INTEREST / 2.0) };
+    }
+
+    #[test]
     fn what_users_opened_before_lifts_its_arms() {
         let profile = Profile::default();
         let found = vec![
@@ -543,7 +577,7 @@ mod tests {
             ..Default::default()
         };
         assert!((freshness(&new, today) - 1.0).abs() < 1e-9);
-        assert_eq!(freshness(&Default::default(), today), 0.5);
+        assert_eq!(freshness(&Default::default(), today), 0.4);
     }
 
     fn scored(id: &str, title: &str, uploader: &str, score: f64, explore: bool) -> Scored {

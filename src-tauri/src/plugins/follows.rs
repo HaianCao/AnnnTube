@@ -271,6 +271,47 @@ fn read_feed(conn: &Connection, available: &HashSet<String>) -> Result<FollowFee
     })
 }
 
+/// For how long a video of what is followed is news on Home, how many each list
+/// may have there and how many all of them.
+const NEWS: i64 = 14 * DAY;
+const NEWS_OF_EACH: usize = 2;
+const NEWS_OF_ALL: usize = 12;
+
+/// The newest videos of what is followed on `sources`, for Home. Those whose
+/// source tells no date count once they turn up after the first look: what was
+/// there already may be of any age.
+pub(super) fn news(conn: &Connection, sources: &HashSet<String>, now: i64) -> Vec<RemoteVideoItem> {
+    let rows: Vec<(String, String, bool)> = conn
+        .prepare(
+            "SELECT i.follow, i.item, i.old FROM follow_items i JOIN follows f ON f.link=i.follow
+             WHERE i.at>=?1 ORDER BY i.at DESC",
+        )
+        .and_then(|mut s| {
+            s.query_map([now - NEWS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default();
+    let mut of_each: HashMap<String, usize> = HashMap::new();
+    let mut news = Vec::new();
+    for (follow, json, old) in rows {
+        let Ok(mut item) = serde_json::from_str::<RemoteVideoItem>(&json) else {
+            continue;
+        };
+        let undated = item.details.upload_date.is_none();
+        let had = of_each.entry(follow).or_default();
+        if (old && undated) || *had == NEWS_OF_EACH || !sources.contains(&item.plugin_id) {
+            continue;
+        }
+        *had += 1;
+        item.origin = Some(RecOrigin::Followed);
+        news.push(item);
+        if news.len() == NEWS_OF_ALL {
+            break;
+        }
+    }
+    news
+}
+
 /// The followed lists to look at now: (link, url, source, kind).
 fn due(conn: &Connection, by_hand: bool, now: i64) -> Vec<(String, String, String, String)> {
     let wait = if by_hand { BY_HAND } else { EVERY };
@@ -647,6 +688,38 @@ mod tests {
             read_feed(&conn, &HashSet::new()).unwrap().items.is_empty(),
             "nothing of a source that is off"
         );
+    }
+
+    #[test]
+    fn home_gets_the_newest_of_what_is_followed() {
+        let conn = db();
+        let now = 1_797_984_000_000; // 2026-12-23
+        let mut dated = page(&["a", "b", "c", "last year"]);
+        for (item, date) in dated.items.iter_mut().zip(["22", "21", "20"]) {
+            item.details.upload_date = Some(format!("2026-12-{date}"));
+        }
+        dated.items[3].details.upload_date = Some("2025-12-22".into());
+        for item in &mut dated.items {
+            item.plugin_id = "s".into();
+        }
+        store_page(&conn, &Default::default(), "c", &dated, now).unwrap();
+        // Nothing tells how old what this one had at first is.
+        let mut undated = page(&["x"]);
+        undated.items[0].plugin_id = "s".into();
+        store_page(&conn, &Default::default(), "p", &undated, now).unwrap();
+        let on = |id: &str| HashSet::from([id.to_string()]);
+        let found = |on: &HashSet<String>, now: i64| -> Vec<String> {
+            let news = news(&conn, on, now);
+            assert!(news.iter().all(|i| i.origin == Some(RecOrigin::Followed)));
+            news.into_iter().map(|i| i.title).collect()
+        };
+        assert_eq!(found(&on("s"), now), ["a", "b"], "two of each at most");
+        assert!(found(&on("other"), now).is_empty(), "its source is off");
+        assert!(found(&on("s"), now + 30 * DAY).is_empty());
+        let mut later = page(&["new", "x"]);
+        later.items[0].plugin_id = "s".into();
+        store_page(&conn, &Default::default(), "p", &later, now + DAY).unwrap();
+        assert_eq!(found(&on("s"), now + DAY)[0], "new");
     }
 
     #[test]
