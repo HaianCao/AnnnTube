@@ -16,6 +16,8 @@ What users notice in each version. Versions follow
 ### Changed
 
 - Newer videos come first on Home among those that suit you equally, also on YouTube, whose lists now tell when a video came out.
+- Shorts slide from one to the next, by wheel, keys or finger.
+- The app cleans up after itself: leftovers of interrupted downloads and conversions, old engine versions and logs go by themselves, and the browser cache is kept small.
 - Searching your library finds titles without their accents and with the words in any order: "son tung" finds "Sơn Tùng".
 - The guide for new users shows how to follow a channel and to set a video aside in Watch Later.
 
