@@ -368,6 +368,8 @@ export interface RemoteCollection {
   plugin_name: string;
   kind: CollectionKind;
   url: string;
+  /** A channel's link as its videos give it, when `url` is another to it. */
+  channel_url?: string;
   title: string;
   description?: string;
   thumbnail?: string;

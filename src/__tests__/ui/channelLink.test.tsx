@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ChannelOpenerContext } from "../../components/ChannelLink";
+import { CollectionPage, isPageOf, type CollectionView } from "../../components/CollectionPage";
 import { OnlineCard } from "../../components/OnlineCard";
 import { listsChannel } from "../../media/adapter";
 import type { PluginInfo, RemoteVideoItem } from "../../types";
@@ -49,6 +50,35 @@ it.each([
   renderApp(card(item, listed));
   expect(screen.queryByRole("link")).toBeNull();
   expect(screen.getByText("Ann")).toBeTruthy();
+});
+
+it("a channel's page names it once, and only others on their videos", async () => {
+  fakeBackend();
+  const guest = video({ title: "Two", webpage_url: "https://tube.test/two", uploader: "Bob", channel_url: "https://tube.test/@bob" });
+  const view: CollectionView = {
+    url: CHANNEL, kind: "channel", title: "Ann", pluginName: "Tube", itemCount: 12345, items: [video(), guest], hasMore: false, loading: false,
+  };
+  const { container } = renderApp(
+    <ChannelOpenerContext value={() => openChannel}>
+      <CollectionPage
+        view={view} trail={[]} cols={2} resolvingUrl="" following={false} menuFor={() => []}
+        onBack={vi.fn()} onLoadMore={vi.fn()} onPlay={vi.fn()} onOpen={vi.fn()} onFollow={vi.fn()}
+      />
+    </ChannelOpenerContext>,
+  );
+  expect(screen.getByRole("heading", { name: "Ann" })).toBeTruthy();
+  expect(container.querySelector(".collection-kind")!.textContent).toBe("Channel · Tube · 12,345 items");
+  expect(container.querySelector(".collection-letter")!.textContent).toBe("A");
+  expect([...container.querySelectorAll(".card-sub")].map((s) => s.textContent)).toEqual(["Tube · Bob"]);
+});
+
+it("a channel is the same by the link it was opened with and by the one its videos give", () => {
+  const view: CollectionView = {
+    url: CHANNEL, channelUrl: "https://tube.test/channel/1", kind: "channel", title: "Ann", pluginName: "Tube", items: [], hasMore: false, loading: false,
+  };
+  expect(isPageOf(view, CHANNEL)).toBe(true);
+  expect(isPageOf(view, "https://tube.test/channel/1")).toBe(true);
+  expect(isPageOf(view, "https://tube.test/channel/2")).toBe(false);
 });
 
 it("a source lists the channels its extension says it does", () => {

@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { pressable } from "../a11y";
 import { useI18n } from "../i18n";
-import { sourceLine } from "../mediaFormat";
+import { sameLinkKey } from "../mediaFormat";
 import type { CollectionKind, RemoteVideoItem } from "../types";
+import { SourceLine } from "./ChannelLink";
+import { CardSkeletons } from "./CardSkeletons";
 import { CollectionCard, collectionKindLabel } from "./CollectionCard";
 import { ArrowLeftIcon, BellIcon, RefreshIcon } from "./Icons";
+import { LoadingMore } from "./LoadingMore";
 import { OnlineCard } from "./OnlineCard";
 import type { CardMenuItem } from "./RemoteCard";
 import { VirtualGrid } from "./VirtualGrid";
@@ -12,6 +15,8 @@ import { VirtualGrid } from "./VirtualGrid";
 /** A channel's, playlist's or series' entries, as its source's extension lists them. */
 export interface CollectionView {
   url: string;
+  /** A channel's link as its videos give it, when it was opened by another. */
+  channelUrl?: string;
   kind: CollectionKind;
   title: string;
   pluginName: string;
@@ -24,6 +29,10 @@ export interface CollectionView {
   loading: boolean;
   error?: string;
 }
+
+/** Whether `view` is the page of the channel at `url`, by either of its links. */
+export const isPageOf = (view: CollectionView, url: string): boolean =>
+  [view.url, view.channelUrl].some((u) => !!u && sameLinkKey(u) === sameLinkKey(url));
 
 interface Props {
   view: CollectionView;
@@ -42,25 +51,36 @@ interface Props {
 }
 
 export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoadMore, onPlay, onOpen, following, onFollow, menuFor }: Props) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [descOpen, setDescOpen] = useState(false);
   const kindLabel = t(collectionKindLabel(view.kind));
-  const meta = [view.pluginName ? `${kindLabel} · ${view.pluginName}` : kindLabel];
-  if (view.itemCount) meta.push(t("coll.count", { n: view.itemCount }));
+  const meta = [kindLabel, view.pluginName, view.itemCount ? t("coll.count", { n: view.itemCount.toLocaleString(lang) }) : ""].filter(Boolean);
+  const isChannel = view.kind === "channel";
+  /** Whether a video is by the channel this page is of. */
+  const ownVideo = (r: RemoteVideoItem) =>
+    isChannel && (!r.uploader || r.uploader === view.title || (!!r.channel_url && isPageOf(view, r.channel_url)));
   return (
     <section className="collection-page">
-      <div className="library-toolbar collection-head">
+      <div className="collection-back">
         <button className="ghost-btn" onClick={onBack}>
           <ArrowLeftIcon size={14} />
           <span>{t("player.back")}</span>
         </button>
-        {view.thumbnail && <img className="collection-cover" src={view.thumbnail} alt="" referrerPolicy="no-referrer" />}
+        {trail.length > 0 && <span className="collection-trail">{trail.join(" › ")}</span>}
+      </div>
+      <header className={`collection-head${isChannel ? " is-channel" : ""}`}>
+        {view.thumbnail ? (
+          <img className="collection-cover" src={view.thumbnail} alt="" referrerPolicy="no-referrer" />
+        ) : (
+          isChannel && (
+            <span className="collection-cover collection-letter" aria-hidden="true">
+              {[...view.title.trim()][0]?.toUpperCase()}
+            </span>
+          )
+        )}
         <div className="collection-title">
-          <span className="collection-kind">
-            {trail.length > 0 && <span className="collection-trail">{trail.join(" › ")} › </span>}
-            {meta.join(" · ")}
-          </span>
-          <h3 className="section-title">{view.title || (view.loading ? "…" : kindLabel)}</h3>
+          <h2>{view.title || (view.loading ? "…" : kindLabel)}</h2>
+          <span className="collection-kind">{meta.join(" · ")}</span>
           {view.description && (
             <p
               className={`collection-desc${descOpen ? " open" : ""}`}
@@ -73,12 +93,13 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
         </div>
         {/* A list of lists (a series' seasons) has no videos of its own to look for. */}
         {(following || view.items.some((i) => i.media_kind !== "collection")) && (
-          <button className="ghost-btn follow-btn" aria-pressed={following} onClick={onFollow}>
+          <button className={`follow-btn ${following ? "ghost-btn" : "btn accent"}`} aria-pressed={following} onClick={onFollow}>
             <BellIcon size={14} filled={following} />
             <span>{t(following ? "follow.following" : "follow.follow")}</span>
           </button>
         )}
-      </div>
+      </header>
+      {view.loading && view.items.length === 0 && <CardSkeletons cols={cols} />}
       {view.items.length > 0 && (
         <VirtualGrid
           className="grid"
@@ -91,7 +112,16 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
               <OnlineCard
                 key={r.webpage_url}
                 item={r}
-                subtitle={sourceLine(r.episode ? t("coll.episode", { n: r.episode }) : r.plugin_name, r.uploader)}
+                subtitle={
+                  ownVideo(r) ? null : (
+                    <SourceLine
+                      source={r.episode ? t("coll.episode", { n: r.episode }) : r.plugin_name}
+                      sourceId={r.plugin_id}
+                      by={r.uploader}
+                      url={r.channel_url}
+                    />
+                  )
+                }
                 resolvingUrl={resolvingUrl}
                 onPlay={() => onPlay(r)}
                 menuFor={menuFor}
@@ -110,11 +140,13 @@ export function CollectionPage({ view, trail, cols, resolvingUrl, onBack, onLoad
           <p>{t("coll.empty")}</p>
         </div>
       )}
-      {(view.loading || view.hasMore) && (
+      {/* More comes by itself on reaching the end; the button is for when that stopped. */}
+      {view.loading && view.items.length > 0 && <LoadingMore />}
+      {!view.loading && view.hasMore && (
         <div className="collection-more">
-          <button className="ghost-btn" disabled={view.loading} onClick={onLoadMore}>
-            <RefreshIcon size={14} className={view.loading ? "spin" : ""} />
-            <span>{view.loading ? t("coll.loading") : t("coll.loadMore")}</span>
+          <button className="ghost-btn" onClick={onLoadMore}>
+            <RefreshIcon size={14} />
+            <span>{t("coll.loadMore")}</span>
           </button>
         </div>
       )}

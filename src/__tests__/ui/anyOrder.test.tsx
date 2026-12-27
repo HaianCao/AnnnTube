@@ -158,6 +158,21 @@ describe("pressing things in any order", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("an open list has the page to itself, and Home is back after it", async () => {
+    const root = start(dice(1));
+    const card = await waitFor(() => {
+      const found = root.querySelector<HTMLElement>(".collection-card .thumb-wrap");
+      expect(found && root.querySelector(".remote-section")).toBeTruthy();
+      return found!;
+    });
+    fireEvent.click(card);
+    await waitFor(() => expect(root.querySelector(".collection-page .card:not(.skeleton)")).toBeTruthy());
+    expect(root.querySelector(".remote-section")).toBeNull();
+    expect(root.querySelector(".collection-shelf")).toBeNull();
+    fireEvent.click(root.querySelector(".collection-back button")!);
+    await waitFor(() => expect(root.querySelector(".remote-section")).toBeTruthy());
+  });
+
   const SEEDS = 5;
   it.each(Array.from({ length: SEEDS }, (_, i) => i + 1))("leaves what was asked for last (%i)", async (seed) => {
     const roll = dice(seed);

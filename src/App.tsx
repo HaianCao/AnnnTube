@@ -11,7 +11,7 @@ import { VirtualGrid } from "./components/VirtualGrid";
 import { useAppUpdate } from "./updates";
 import { ShortsPlayer } from "./components/ShortsPlayer";
 import { ChannelOpenerContext } from "./components/ChannelLink";
-import { CollectionPage } from "./components/CollectionPage";
+import { CollectionPage, isPageOf, type CollectionView } from "./components/CollectionPage";
 import { ImportModal } from "./components/ImportModal";
 import { OnlineCard } from "./components/OnlineCard";
 import { detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
@@ -597,8 +597,15 @@ export default function App() {
     leaveMedia();
     void loadCollection(url, kind, inside ? "push" : "replace", title);
   };
+  /** The link a list is followed by: for a channel the one its videos give, the
+   * same as under the player, unless it is followed by another already. */
+  const followedAs = (c: CollectionView) => (c.channelUrl && !follows.has(c.url) ? c.channelUrl : c.url);
   /** Channels their source lists open over the list they were found in. */
-  const openChannel = (url: string, name: string) => openCollection(url, "channel", name, !!collection);
+  const openChannel = (url: string, name: string) => {
+    // From a video of the channel's own page: back to it, as it was left.
+    if (collection && isPageOf(collection, url)) leaveMedia();
+    else openCollection(url, "channel", name, !!collection);
+  };
   const channelOpener = (sourceId: string, url: string) =>
     listsChannel(plugins.find((p) => p.id === sourceId), url) ? openChannel : null;
   const openCollectionItem = (r: RemoteVideoItem, inside = false) =>
@@ -1025,6 +1032,13 @@ export default function App() {
     const distToBottom = el.scrollHeight - (el.scrollTop + el.clientHeight);
     if (distToBottom > 1100) return;
 
+    // Over any other page: that one waits.
+    if (collection) {
+      if (collection.hasMore && !collection.loading && !collection.error && !collection.dry) {
+        void loadCollection(collection.url, collection.kind, "append");
+      }
+      return;
+    }
     // 1) Active online search results
     if (sourceFilter !== "local" && remoteResults.length > 0 && !remoteSearching && remoteHasMoreRef.current && !remoteBusyRef.current) {
       void loadMoreRemoteSearch();
@@ -1066,6 +1080,7 @@ export default function App() {
     shortsFeed,
     query,
     kindFilter,
+    collection,
     recs.length,
     recsLoading,
     recsLoadingMore,
@@ -1104,6 +1119,8 @@ export default function App() {
     setView(v);
   };
 
+  /** The page of the menu itself shows, with no channel or playlist open over it. */
+  const onList = onPage && !collection;
   const isFiltered = !!query.trim() || filterBy !== "all" || sourceFilter !== "all";
   const clearFilters = () => {
     setQuery("");
@@ -1275,8 +1292,7 @@ export default function App() {
               <button onClick={() => setFfmpegMissing(false)}>{t("app.close")}</button>
             </div>
           )}
-          {!watching &&
-            !shortsFeed &&
+          {onList &&
             ["home", "following", "continue", "later", "history"].includes(view) &&
             sourceOptions.length > 0 && (
               <div className="source-filter-bar" role="tablist">
@@ -1458,8 +1474,8 @@ export default function App() {
               onLoadMore={() => void loadCollection(collection.url, collection.kind, "append")}
               onPlay={(r) => void playRemoteUrl(r.webpage_url, r.title)}
               onOpen={(r) => openCollectionItem(r, true)}
-              following={follows.has(collection.url)}
-              onFollow={() => follows.toggle(collection.url, collection.kind, collection.title, collection.thumbnail)}
+              following={follows.has(followedAs(collection))}
+              onFollow={() => follows.toggle(followedAs(collection), collection.kind, collection.title, collection.thumbnail)}
               menuFor={onlineMenu}
             />
           ) : remoteSearching || remoteError || remoteResults.length > 0 ? (
@@ -1603,7 +1619,7 @@ export default function App() {
               />
             </>
           )}
-          {onPage &&
+          {onList &&
             !isToolPage(view) &&
             query.trim() &&
             ((hasSearchPlugin && sourceFilter !== "local") ||
@@ -1625,7 +1641,7 @@ export default function App() {
                 </button>
               </div>
             )}
-          {onPage &&
+          {onList &&
             !isToolPage(view) &&
             (remoteSearching || remoteError || remoteAnswered) && (
               <SearchResults
@@ -1667,7 +1683,7 @@ export default function App() {
                 ]}
               />
             )}
-          {onPage &&
+          {onList &&
             view === "home" &&
             !query.trim() &&
             !hasSearchPlugin && (
@@ -1688,7 +1704,7 @@ export default function App() {
                 </div>
               </section>
             )}
-          {onPage &&
+          {onList &&
             view === "home" &&
             !query.trim() &&
             hasSearchPlugin &&

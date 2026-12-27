@@ -10,6 +10,7 @@ What users notice in each version. Versions follow
 - Extensions can make subtitles while a video plays, translated or as spoken, for videos that have none. The first one uses Google's Gemini with the user's own key. The app asks before the sound of a video is sent anywhere, and keeps what was made. It can also have the translation read aloud over the video, and works with live streams, which then play a little later so that the lines come in time. Lines are whole sentences; one that is not complete within three seconds is shown word by word.
 - The search box suggests as you type: what you searched for before, words the sources offer (YouTube, Bilibili and Niconico for now) and videos you have or watched, which open right away. Clicking the empty box shows your last searches. Up, Down, Enter and Escape work in the list. Settings can turn off keeping searches and asking the sources.
 - The name of a video's channel is a link on cards, on Shorts and under the player, when its source lists channels. Channels now open in the app, and can be followed, on Twitch, Vimeo, Dailymotion, Niconico, NASA and the Internet Archive too.
+- A channel's page shows its picture and what it is about when the source gives them, and loads more videos as you scroll.
 - Home also shows what is new from the channels you follow.
 
 ### Changed

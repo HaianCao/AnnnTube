@@ -3,7 +3,11 @@ import { pluginCollection, pluginSearchCollections } from "../api";
 import type { CollectionView } from "../components/CollectionPage";
 import type { CollectionKind, RemoteVideoItem } from "../types";
 
-type StackEntry = CollectionView & { nextOffset: number };
+type StackEntry = CollectionView & {
+  nextOffset: number;
+  /** The last page brought nothing to show: the next is only asked for by hand. */
+  dry?: boolean;
+};
 
 const COLLECTION_PAGE = 24;
 
@@ -134,6 +138,7 @@ export function useCollections(hasCollectionSearch: boolean) {
           ...prev,
           kind: c.kind,
           title: c.title || prev.title,
+          channelUrl: c.channel_url ?? prev.channelUrl,
           pluginName: c.plugin_name,
           description: c.description ?? prev.description,
           thumbnail: c.thumbnail ?? prev.thumbnail,
@@ -143,6 +148,7 @@ export function useCollections(hasCollectionSearch: boolean) {
           hasMore: c.has_more && (fresh.length > 0 || c.items.length === 0),
           loading: false,
           nextOffset: offset + COLLECTION_PAGE,
+          dry: fresh.length === 0,
         };
       });
       return c.items;
