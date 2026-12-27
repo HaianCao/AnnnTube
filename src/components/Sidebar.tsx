@@ -11,6 +11,7 @@ import {
   GridIcon,
   HistoryIcon,
   HomeIcon,
+  PlaylistIcon,
   PlusIcon,
   PuzzleIcon,
   RefreshIcon,
@@ -19,7 +20,7 @@ import {
 } from "./Icons";
 import { DecorPlace } from "./ThemeDecor";
 
-export type View = "home" | "shorts" | "following" | "continue" | "later" | "all" | "history" | "queue" | "extensions" | "settings";
+export type View = "home" | "shorts" | "following" | "continue" | "later" | "playlists" | "all" | "history" | "queue" | "extensions" | "settings";
 
 /** The pages on the left, the update when there is one, and adding and
  * rescanning videos. */
@@ -98,6 +99,7 @@ export function Sidebar({
         {item("following", BellIcon, t("nav.following"), newVideos)}
         {item("continue", ClockPlayIcon, t("nav.continue"))}
         {item("later", BookmarkIcon, t("nav.later"))}
+        {item("playlists", PlaylistIcon, t("nav.playlists"))}
         {item("all", GridIcon, t("nav.all"))}
         {item("history", HistoryIcon, t("nav.history"))}
         {showQueue && item("queue", CompressIcon, t("nav.queue"))}

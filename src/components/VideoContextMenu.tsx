@@ -4,7 +4,7 @@ import { isOnline } from "../media/adapter";
 import { isLive } from "../mediaFormat";
 import type { VideoItem } from "../types";
 import { ContextMenu } from "./ContextMenu";
-import { BookmarkIcon, CheckIcon, DownloadIcon, FolderIcon, PlusIcon, RotateCcwIcon, TrashIcon } from "./Icons";
+import { BookmarkIcon, CheckIcon, DownloadIcon, FolderIcon, PlaylistIcon, PlusIcon, RotateCcwIcon, TrashIcon } from "./Icons";
 
 /** The menu of a library or history video, opened by a right click at x, y. */
 export function VideoContextMenu({
@@ -19,6 +19,8 @@ export function VideoContextMenu({
   canTrash,
   isLater,
   onLater,
+  onSaveTo,
+  onRemoveFromList,
 }: {
   menu: { x: number; y: number; item: VideoItem };
   onClose: () => void;
@@ -33,6 +35,10 @@ export function VideoContextMenu({
   /** It is in Watch later, and putting it there or taking it out. */
   isLater: boolean;
   onLater: (item: VideoItem) => void;
+  /** Choosing which lists it is in. */
+  onSaveTo: (item: VideoItem) => void;
+  /** Out of the list whose page is open, when one is. */
+  onRemoveFromList?: (item: VideoItem) => void;
 }) {
   const { t } = useI18n();
   const act = async (change: () => Promise<unknown>) => {
@@ -82,6 +88,30 @@ export function VideoContextMenu({
         <BookmarkIcon size={15} filled={isLater} />
         <span>{t(isLater ? "later.remove" : "later.add")}</span>
       </button>
+      <button
+        role="menuitem"
+        onClick={() => {
+          const item = menu.item;
+          onClose();
+          onSaveTo(item);
+        }}
+      >
+        <PlaylistIcon size={15} />
+        <span>{t("playlist.saveMenu")}</span>
+      </button>
+      {onRemoveFromList && (
+        <button
+          role="menuitem"
+          onClick={() => {
+            const item = menu.item;
+            onClose();
+            onRemoveFromList(item);
+          }}
+        >
+          <TrashIcon size={15} />
+          <span>{t("playlist.remove")}</span>
+        </button>
+      )}
       {isOnline(menu.item) ? (
         !isLive(menu.item.details) && (
           <button

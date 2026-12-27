@@ -14,7 +14,7 @@ import { ChannelOpenerContext } from "./components/ChannelLink";
 import { CollectionPage, isPageOf, type CollectionView } from "./components/CollectionPage";
 import { ImportModal } from "./components/ImportModal";
 import { OnlineCard } from "./components/OnlineCard";
-import { detailsForStorage, pickDetails, setCardThumbnailRules, storedDetails } from "./mediaFormat";
+import { detailsForStorage, pickDetails, sameLinkKey, setCardThumbnailRules, storedDetails } from "./mediaFormat";
 import { ThemeDecor } from "./components/ThemeDecor";
 import { askConfirm } from "./dialogs";
 import { extensionThemes, recoverTheme, restoreTheme, syncExtensionTheme } from "./theme";
@@ -26,6 +26,7 @@ import { isErrorCode, LANG_KEY, useI18n } from "./i18n";
 import { useCapabilities } from "./capabilities";
 import {
   BookmarkIcon,
+  PlaylistIcon,
   EyeOffIcon,
   PuzzleIcon,
   RefreshIcon,
@@ -75,6 +76,7 @@ import type {
   CollectionKind,
   DownloadEvent,
   HistoryEntry,
+  Playlist,
   PluginInfo,
   RemoteMediaMeta,
   RemoteVideoItem,
@@ -101,12 +103,16 @@ import { useToast } from "./hooks/useToast";
 import { useMiniWindow } from "./hooks/useMiniWindow";
 import { useWindowFrame } from "./hooks/useWindowFrame";
 import { useFollows } from "./hooks/useFollows";
-import { useWatchLater } from "./hooks/useWatchLater";
+import { reordered } from "./hooks/useDragOrder";
+import { LATER, usePlaylists } from "./hooks/usePlaylists";
+import { SaveDialog } from "./components/PlaylistDialogs";
+import { PlaylistPage } from "./components/PlaylistPage";
+import { PlaylistsPage } from "./components/PlaylistsPage";
 import { FollowingPage } from "./components/FollowingPage";
 import { PagedRow } from "./components/PagedRow";
 
-/** A video as Watch later keeps it. */
-const laterOf = (r: RemoteVideoItem): SavedVideo => ({
+/** A video as the user's lists keep it. */
+const savedOf = (r: RemoteVideoItem): SavedVideo => ({
   uri: r.webpage_url,
   source_id: r.plugin_id,
   title: r.title,
@@ -115,7 +121,7 @@ const laterOf = (r: RemoteVideoItem): SavedVideo => ({
   media_kind: r.media_kind,
   details: detailsForStorage(r),
 });
-const laterOfItem = (v: VideoItem): SavedVideo => ({
+const savedOfItem = (v: VideoItem): SavedVideo => ({
   uri: v.mediaKey ?? v.path,
   source_id: sourceOf(v),
   title: v.name,
@@ -123,6 +129,21 @@ const laterOfItem = (v: VideoItem): SavedVideo => ({
   duration: v.duration,
   details: detailsForStorage({ ...v.details, uploader: v.uploader }),
 });
+
+/** How many videos of a list are tried, one after another, when they cannot be
+ * opened. */
+const LIST_TRIES = 5;
+
+/** What plays one after another: the videos of the user's list `listId`, in its
+ * order or `mixed`. */
+interface PlayQueue {
+  listId: string;
+  videos: VideoItem[];
+  mixed: boolean;
+}
+
+/** Where a video is: its file, or its link. */
+const uriOf = (v: VideoItem) => v.mediaKey ?? v.path;
 
 /** A saved online video as the library's cards show one. */
 const savedAsVideo = (m: RemoteMediaMeta): VideoItem => {
@@ -197,7 +218,7 @@ export default function App() {
   );
   const [sortBy, setSortBy] = useState<SortBy>("recent");
   const [filterBy, setFilterBy] = useState<FilterBy>("all");
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: VideoItem; listId?: string } | null>(null);
   const [playing, setPlaying] = useState<VideoItem | null>(null);
   const [shortsFeed, setShortsFeed] = useState<{
     mode: "feed" | "search" | "recs" | "single";
@@ -264,9 +285,12 @@ export default function App() {
   /** The channel, playlist or series the video was opened from: it goes on to
    * the next one there even after that page is closed. */
   const playedFromRef = useRef<RemoteVideoItem[]>([]);
-  /** Watch later as it was when a video was opened from there: one goes on to
-   * the next. */
-  const laterFromRef = useRef<VideoItem[]>([]);
+  /** The user's list the video playing was opened from. */
+  const queueRef = useRef<PlayQueue | null>(null);
+  /** The list open on the page of the lists. */
+  const [playlistId, setPlaylistId] = useState<string | null>(null);
+  /** The video whose lists are being chosen. */
+  const [saving, setSaving] = useState<SavedVideo | null>(null);
   // Videos to watch after the online video playing, from its source.
   const [related, setRelated] = useState<{ key: string; items: RemoteVideoItem[]; loading: boolean } | null>(null);
   const [resolvingUrl, setResolvingUrl] = useState("");
@@ -428,7 +452,7 @@ export default function App() {
     setDocked(true);
   };
   const playLocal = (v: VideoItem) => {
-    laterFromRef.current = [];
+    queueRef.current = null;
     cancelResolve();
     setDocked(false);
     setPlaying(v);
@@ -534,17 +558,24 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceFilter]);
 
-  const watchLater = useWatchLater(refreshKey, showToast, showError);
+  const playlists = usePlaylists(refreshKey, showError);
   const follows = useFollows(view === "following", sourceKey, showToast, showError);
-  const laterMenu = (v: SavedVideo): CardMenuItem => {
-    const on = watchLater.has(v.uri);
-    return {
-      label: t(on ? "later.remove" : "later.add"),
-      icon: <BookmarkIcon size={15} filled={on} />,
-      onClick: () => watchLater.toggle(v),
-    };
+  const toggleLater = async (v: SavedVideo) => {
+    const on = playlists.has(v.uri, LATER);
+    if (await playlists.toggle(LATER, v)) showToast(t(on ? "later.removed" : "later.added"));
   };
-  const onlineMenu = (r: RemoteVideoItem) => (r.media_kind === "collection" ? [] : [laterMenu(laterOf(r))]);
+  const saveMenu = (v: SavedVideo): CardMenuItem[] => {
+    const on = playlists.has(v.uri, LATER);
+    return [
+      {
+        label: t(on ? "later.remove" : "later.add"),
+        icon: <BookmarkIcon size={15} filled={on} />,
+        onClick: () => void toggleLater(v),
+      },
+      { label: t("playlist.saveMenu"), icon: <PlaylistIcon size={15} />, onClick: () => setSaving(v) },
+    ];
+  };
+  const onlineMenu = (r: RemoteVideoItem) => (r.media_kind === "collection" ? [] : saveMenu(savedOf(r)));
 
   /** Not interested: leaves the video, or its channel, out of recommendations
    * from now on, and takes it off the feeds at once. */
@@ -614,7 +645,7 @@ export default function App() {
   /** Plays an online video; false when it could not be opened. One the player
    * asks for itself (`forPlayer`) leaves it at the size it has. */
   const playRemoteUrl = async (url: string, fallbackTitle?: string, forPlayer = false): Promise<boolean> => {
-    if (!forPlayer) laterFromRef.current = [];
+    if (!forPlayer) queueRef.current = null;
     // What plays in the corner does not get in the way of the user's choice.
     if (forPlayer && resolveForRef.current === "user") return false;
     if (!forPlayer && docked && playing?.mediaKey === url) {
@@ -645,8 +676,10 @@ export default function App() {
       const isShort = info.media_kind
         ? info.media_kind === "short"
         : shortOnlyPlugins.has(info.plugin_id) || isShortLength(info.plugin_id, info.duration);
-      // From the corner a short one does not take the page over either.
-      if (isShort && !(forPlayer && nowRef.current.docked)) {
+      // From the corner a short one does not take the page over either, and
+      // one of a list goes on to the next there.
+      const listed = queueRef.current?.videos.some((v) => sameLinkKey(uriOf(v)) === sameLinkKey(url));
+      if (isShort && !listed && !(forPlayer && nowRef.current.docked)) {
         // Hand the resolved streams over, so the Shorts player starts at once.
         const streams = await streamsOf(info);
         if (reqId !== resolveReqRef.current) return true;
@@ -760,7 +793,7 @@ export default function App() {
 
   // A page opens at its top, and is where it was left after a video or a list
   // opened from it.
-  const pageKey = watching ? `watch:${playing.mediaKey ?? playing.path}` : shortsFeed ? "shorts-player" : (collection?.url ?? view);
+  const pageKey = watching ? `watch:${playing.mediaKey ?? playing.path}` : shortsFeed ? "shorts-player" : (collection?.url ?? (view === "playlists" && playlistId ? `list:${playlistId}` : view));
   const placesRef = useRef({ page: pageKey, tops: new Map<string, number>() });
   useLayoutEffect(() => {
     const places = placesRef.current;
@@ -998,13 +1031,31 @@ export default function App() {
       .filter((v): v is VideoItem => !!v && fits(v.name) && matchesSource(sourceOf(v)));
   }, [history, localWithMeta, remoteAsVideos, listQuery, matchesSource]);
 
-  const laterList = useMemo(() => {
+  /** The videos of the user's lists; a file that is not there now is left out. */
+  const listVideos = useMemo(() => {
     const byPath = new Map(localWithMeta.map((v) => [v.path, v]));
+    const found = (m: RemoteMediaMeta) => (m.source_id === "local" ? byPath.get(m.uri) : savedAsVideo(m));
+    return new Map(playlists.lists.map((l) => [l.id, l.videos.map(found).filter((v): v is VideoItem => !!v)]));
+  }, [playlists.lists, localWithMeta]);
+  const openPlaylistId = view === "later" ? LATER : view === "playlists" ? playlistId : null;
+  const playlist = playlists.lists.find((l) => l.id === openPlaylistId);
+  /** What the videos on the page can be narrowed to: on a list's page only what
+   * the list has videos of, and nothing when that is one source. */
+  const sourceTabs = useMemo(() => {
+    const all = [
+      { id: "all", name: t("lib.sourceAll") },
+      { id: "local", name: t("lib.sourceLocal") },
+      ...sourceOptions.map((p) => ({ id: p.id, name: p.name })),
+    ];
+    const own = openPlaylistId === null ? null : new Set(listVideos.get(openPlaylistId)?.map(sourceOf));
+    if (!own) return sourceOptions.length > 0 ? all : [];
+    const some = all.filter((o) => o.id === "all" || o.id === sourceFilter || own.has(o.id));
+    return some.length > 2 || sourceFilter !== "all" ? some : [];
+  }, [sourceOptions, openPlaylistId, listVideos, sourceFilter, t]);
+  const playlistVideos = useMemo(() => {
     const fits = matcher(listQuery);
-    return watchLater.videos
-      .map((m) => (m.source_id === "local" ? byPath.get(m.uri) : savedAsVideo(m)))
-      .filter((v): v is VideoItem => !!v && fits(v.name) && matchesSource(sourceOf(v)));
-  }, [watchLater.videos, localWithMeta, listQuery, matchesSource]);
+    return (listVideos.get(openPlaylistId ?? "") ?? []).filter((v) => fits(v.name) && matchesSource(sourceOf(v)));
+  }, [listVideos, openPlaylistId, listQuery, matchesSource]);
 
   // Home with sources: online videos fill it, not the library.
   const onlineHome = view === "home" && !query.trim() && hasSearchPlugin;
@@ -1016,15 +1067,15 @@ export default function App() {
       ? continueList
       : view === "history"
         ? historyList
-        : view === "later"
-          ? laterList
-          : view === "shorts"
+        : view === "shorts"
           ? localShorts
-          : view === "all"
-            ? filtered
-            : showLocal
-              ? localLongVideos
-              : [];
+          : view === "later" || view === "playlists"
+            ? []
+            : view === "all"
+              ? filtered
+              : showLocal
+                ? localLongVideos
+                : [];
 
   checkAutoLoadRef.current = () => {
     const el = mainRef.current;
@@ -1116,6 +1167,7 @@ export default function App() {
       clearRemoteSearch();
     }
     setFilterBy("all");
+    setPlaylistId(null);
     setView(v);
   };
 
@@ -1145,12 +1197,43 @@ export default function App() {
         await closePlayer();
       }
       await deleteVideo(item.path);
-      if (watchLater.has(item.path)) await watchLater.remove([item.path]);
+      if (playlists.has(item.path)) await playlists.remove(null, [item.path]);
       setRefreshKey((k) => k + 1);
       showToast(t("app.toastDeleted", { name: item.name }));
     } catch (e) {
       showError(String(e));
     }
+  };
+
+  const handleDeletePlaylist = async (list: Playlist) => {
+    if (!(await askConfirm(t("playlist.confirmDelete", { name: list.name })))) return;
+    if (await playlists.drop(list.id)) setPlaylistId((id) => (id === list.id ? null : id));
+  };
+
+  /** Plays a video of one of the user's lists, and after it the others. */
+  const playFromList = (v: VideoItem, queue: PlayQueue): Promise<boolean> => {
+    let opened = Promise.resolve(true);
+    if (isOnline(v)) opened = playRemoteUrl(uriOf(v), v.name);
+    else playLocal(v);
+    queueRef.current = queue;
+    return opened;
+  };
+
+  /** Plays a list from its first video that can be opened. */
+  const playList = async (queue: PlayQueue) => {
+    for (const v of queue.videos.slice(0, LIST_TRIES)) {
+      if (await playFromList(v, queue)) return;
+      // The user chose another meanwhile.
+      if (queueRef.current !== queue) return;
+    }
+  };
+
+  const moveInList = (id: string, uri: string, before: string | null) => {
+    const queue = queueRef.current;
+    if (queue?.listId === id && !queue.mixed) {
+      queueRef.current = { ...queue, videos: reordered(queue.videos, uriOf, uri, before) };
+    }
+    void playlists.move(id, uri, before);
   };
 
   const chooseFolder = async () => {
@@ -1200,20 +1283,31 @@ export default function App() {
     // Choosing another video, of the same list too, forgets the one before.
   }, [openItems, playing]);
 
-  /** What the player goes on to after `now`: the next saved to watch later when
-   * it was opened from there; inside a playlist or series its next entry (the
+  /** Goes on with `rest` of the user's list. What cannot be opened is passed
+   * over, but not all of a long list. */
+  const goOn = async (rest: VideoItem[]) => {
+    for (const v of rest.slice(0, LIST_TRIES)) {
+      if (!isOnline(v)) {
+        setPlaying(v);
+        return;
+      }
+      if (await playRemoteUrl(uriOf(v), v.name, true)) return;
+      // The user chose another meanwhile.
+      if (resolveForRef.current === "user") return;
+    }
+  };
+
+  /** What the player goes on to after `now`: the next of the user's list it was
+   * opened from; inside a playlist or series its next entry (the
    * next episode); else an online video like it, or the library's next. */
   const nextUp = (now: VideoItem): { onNext?: () => void; nextTitle?: string } => {
-    const key = now.mediaKey ?? now.path;
-    const saved = laterFromRef.current;
-    const place = saved.findIndex((v) => (v.mediaKey ?? v.path) === key);
-    const nextSaved = place >= 0 ? saved[place + 1] : undefined;
-    if (nextSaved) {
-      const { mediaKey, path, name } = nextSaved;
-      return {
-        onNext: () => (isOnline(nextSaved) ? void playRemoteUrl(mediaKey ?? path, name, true) : setPlaying(nextSaved)),
-        nextTitle: name,
-      };
+    const key = sameLinkKey(uriOf(now));
+    const queue = queueRef.current;
+    const place = queue ? queue.videos.findIndex((v) => sameLinkKey(uriOf(v)) === key) : -1;
+    if (queue && place >= 0) {
+      // Without those taken out of the list since.
+      const rest = queue.videos.slice(place + 1).filter((v) => playlists.has(uriOf(v), queue.listId));
+      if (rest.length > 0) return { onNext: () => void goOn(rest), nextTitle: rest[0].name };
     }
     const list = openItems ?? playedFromRef.current;
     const at = list.findIndex((i) => i.webpage_url === now.mediaKey);
@@ -1293,14 +1387,10 @@ export default function App() {
             </div>
           )}
           {onList &&
-            ["home", "following", "continue", "later", "history"].includes(view) &&
-            sourceOptions.length > 0 && (
+            (["home", "following", "continue", "history"].includes(view) || playlist) &&
+            sourceTabs.length > 0 && (
               <div className="source-filter-bar" role="tablist">
-                {[
-                  { id: "all", name: t("lib.sourceAll") },
-                  { id: "local", name: t("lib.sourceLocal") },
-                  ...sourceOptions.map((p) => ({ id: p.id, name: p.name })),
-                ].map((o) => (
+                {sourceTabs.map((o) => (
                   <button
                     key={o.id}
                     role="tab"
@@ -1358,10 +1448,7 @@ export default function App() {
               title={playing.name}
               {...nextUp(playing)}
               sourceId={sourceOf(playing)}
-              later={{
-                on: watchLater.has(playing.mediaKey ?? playing.path),
-                toggle: () => watchLater.toggle(laterOfItem(playing)),
-              }}
+              save={{ on: playlists.has(uriOf(playing)), open: () => setSaving(savedOfItem(playing)) }}
               follow={(() => {
                 const url = playing.details?.channel_url;
                 if (!url || !playing.uploader || !channelOpener(sourceOf(playing), url)) return undefined;
@@ -1491,6 +1578,39 @@ export default function App() {
               onPlay={(r) => void playRemoteUrl(r.webpage_url, r.title)}
               menuFor={onlineMenu}
             />
+          ) : playlist && !(loading && playlistVideos.length === 0) ? (
+            <PlaylistPage
+              key={playlist.id}
+              name={playlists.nameOf(playlist)}
+              videos={playlistVideos}
+              isFiltered={!!listQuery || sourceFilter !== "all"}
+              isLater={playlist.id === LATER}
+              resolvingUrl={resolvingUrl}
+              playingKey={playing ? uriOf(playing) : null}
+              onBack={view === "playlists" ? () => setPlaylistId(null) : undefined}
+              onPlay={(v, videos) => void playFromList(v, { listId: playlist.id, videos, mixed: false })}
+              onPlayAll={(videos, mixed) => void playList({ listId: playlist.id, videos, mixed })}
+              onMove={(uri, before) => moveInList(playlist.id, uri, before)}
+              onMenu={(x, y, item) => setCtxMenu({ x, y, item, listId: playlist.id })}
+              onRename={(name) => void playlists.rename(playlist.id, name)}
+              onDelete={() => void handleDeletePlaylist(playlist)}
+              onRemoveWatched={() =>
+                void playlists.remove(playlist.id, playlistVideos.filter((v) => v.watched).map(uriOf))
+              }
+            />
+          ) : view === "playlists" && !playlist ? (
+            <PlaylistsPage
+              playlists={playlists}
+              videosOf={(l) => listVideos.get(l.id) ?? []}
+              query={listQuery}
+              cols={gridCols.video}
+              onOpen={(id) => {
+                // The name looked for is not one of its videos.
+                if (listQuery) setQuery("");
+                setPlaylistId(id);
+              }}
+              onDelete={(l) => void handleDeletePlaylist(l)}
+            />
           ) : view === "shorts" ? (
             <ShortsPage
               localShorts={localShorts}
@@ -1531,8 +1651,6 @@ export default function App() {
                   ? t("lib.emptyContinue")
                   : view === "history"
                     ? t("lib.emptyHistory")
-                    : view === "later"
-                      ? t("later.empty")
                     : view === "home" && !query.trim() && localShorts.length > 0
                       ? t("lib.emptyHomeShorts")
                       : t("lib.emptyAll")}
@@ -1554,8 +1672,6 @@ export default function App() {
                       ? t("lib.all")
                       : view === "history"
                         ? t("lib.history")
-                        : view === "later"
-                          ? t("nav.later")
                         : t("lib.recent")}
                 </h3>
                 {view === "history" ? (
@@ -1574,18 +1690,6 @@ export default function App() {
                     <TrashIcon size={14} />
                     <span>{t("lib.clearHistory")}</span>
                   </button>
-                ) : view === "later" ? (
-                  laterList.some((v) => v.watched) && (
-                    <button
-                      className="ghost-btn"
-                      onClick={() =>
-                        void watchLater.remove(laterList.filter((v) => v.watched).map((v) => v.mediaKey ?? v.path))
-                      }
-                    >
-                      <TrashIcon size={14} />
-                      <span>{t("later.removeWatched")}</span>
-                    </button>
-                  )
                 ) : (
                   <div className="toolbar-controls">
                     <select value={filterBy} onChange={(e) => setFilterBy(e.target.value as FilterBy)}>
@@ -1608,11 +1712,7 @@ export default function App() {
                   <Card
                     key={v.path}
                     item={v}
-                    saved={view === "later"}
-                    onPlay={() => {
-                      openVideoItem(v);
-                      if (view === "later") laterFromRef.current = laterList;
-                    }}
+                    onPlay={() => openVideoItem(v)}
                     onMenu={(x, y) => setCtxMenu({ x, y, item: v })}
                   />
                 )}
@@ -1666,10 +1766,10 @@ export default function App() {
                 onPlayLocal={playLocal}
                 onPlayUrl={(url, title) => void playRemoteUrl(url, title)}
                 onOpenShort={(index) => openShorts({ mode: "search", index })}
-                menuFor={(m) => [
-                  laterMenu(
+                menuFor={(m) =>
+                  saveMenu(
                     m.rawLocal
-                      ? laterOfItem(m.rawLocal)
+                      ? savedOfItem(m.rawLocal)
                       : {
                           uri: m.key,
                           source_id: m.sourceId,
@@ -1679,8 +1779,8 @@ export default function App() {
                           media_kind: m.mediaKind,
                           details: detailsForStorage({ ...m.details, uploader: m.subtitle }),
                         },
-                  ),
-                ]}
+                  )
+                }
               />
             )}
           {onList &&
@@ -1742,10 +1842,18 @@ export default function App() {
           onDelete={(item) => void handleDeleteVideo(item)}
           canReveal={caps.reveal_in_folder}
           canTrash={caps.trash}
-          isLater={watchLater.has(ctxMenu.item.mediaKey ?? ctxMenu.item.path)}
-          onLater={(item) => watchLater.toggle(laterOfItem(item))}
+          isLater={playlists.has(uriOf(ctxMenu.item), LATER)}
+          onLater={(item) => void toggleLater(savedOfItem(item))}
+          onSaveTo={(item) => setSaving(savedOfItem(item))}
+          onRemoveFromList={
+            ctxMenu.listId && ctxMenu.listId !== LATER
+              ? (item) => void playlists.remove(ctxMenu.listId!, [uriOf(item)])
+              : undefined
+          }
         />
       )}
+
+      {saving && <SaveDialog video={saving} playlists={playlists} onClose={() => setSaving(null)} />}
 
       {draggingOver && (
         <div className="drop-overlay">

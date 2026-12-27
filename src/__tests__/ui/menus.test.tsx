@@ -32,6 +32,7 @@ function openMenu() {
       canTrash
       isLater={false}
       onLater={vi.fn()}
+      onSaveTo={vi.fn()}
     />,
   );
 }
@@ -48,15 +49,15 @@ describe("a video's menu from the keyboard", () => {
     fakeBackend();
     openMenu();
     const items = screen.getAllByRole("menuitem");
-    expect(items).toHaveLength(5);
+    expect(items).toHaveLength(6);
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(items[1]);
     await user.keyboard("{ArrowUp}{ArrowUp}");
-    expect(document.activeElement).toBe(items[4]);
+    expect(document.activeElement).toBe(items[5]);
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement).toBe(items[0]);
     await user.keyboard("{End}");
-    expect(document.activeElement).toBe(items[4]);
+    expect(document.activeElement).toBe(items[5]);
     await user.keyboard("{Home}");
     expect(document.activeElement).toBe(items[0]);
   });

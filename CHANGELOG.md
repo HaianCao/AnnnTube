@@ -12,6 +12,7 @@ What users notice in each version. Versions follow
 - The name of a video's channel is a link on cards, on Shorts and under the player, when its source lists channels. Channels now open in the app, and can be followed, on Twitch, Vimeo, Dailymotion, Niconico, NASA and the Internet Archive too.
 - A channel's page shows its picture and what it is about when the source gives them, and loads more videos as you scroll.
 - Home also shows what is new from the channels you follow.
+- Playlists of your own, with videos of the library and of any source. Save on a video shows the lists it is in and makes new ones. A list plays in order or shuffled, and its videos are dragged into any order, in Watch Later too, as are the lists themselves. A video that cannot be opened is passed over.
 
 ### Changed
 

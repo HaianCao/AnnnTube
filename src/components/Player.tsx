@@ -83,8 +83,8 @@ interface Props {
   sourceId?: string;
   /** Whether its channel is followed, when the app can follow it. */
   follow?: { on: boolean; toggle: () => void };
-  /** Whether it is in Watch later. */
-  later?: { on: boolean; toggle: () => void };
+  /** Whether it is in one of the user's lists, and choosing which. */
+  save?: { on: boolean; open: () => void };
   /** The small window kept on top; absent where windows have no size. */
   mini?: MiniWindow;
   /** Shown under the details, e.g. related videos. */
@@ -145,7 +145,7 @@ export default function Player({
   onReloadStream,
   sourceId = "local",
   follow,
-  later,
+  save,
   mini,
   belowInfo,
   docked = false,
@@ -661,6 +661,8 @@ export default function Player({
     const onKey = (e: KeyboardEvent) => {
       // Ctrl+F and the like belong to the window, not the player.
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // Over the player, a dialog has the keys.
+      if (document.querySelector("[aria-modal='true']")) return;
       if (
         (e.target instanceof HTMLInputElement && (e.target.type !== "range" || SLIDER_KEYS.test(e.key))) ||
         e.target instanceof HTMLTextAreaElement ||
@@ -1656,16 +1658,17 @@ export default function Player({
             ) : null}
           </div>
           <div className="player-meta-actions">
-            {later && (
+            {save && (
               <button
                 className="ghost-btn"
                 data-tour="later"
-                aria-pressed={later.on}
-                title={t(later.on ? "later.remove" : "later.add")}
-                onClick={later.toggle}
+                aria-pressed={save.on}
+                aria-haspopup="dialog"
+                title={t("playlist.saveMenu")}
+                onClick={save.open}
               >
-                <BookmarkIcon size={14} filled={later.on} />
-                <span>{t("nav.later")}</span>
+                <BookmarkIcon size={14} filled={save.on} />
+                <span>{t("playlist.save")}</span>
               </button>
             )}
             {onDownload && !live && (
