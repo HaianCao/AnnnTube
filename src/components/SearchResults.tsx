@@ -1,9 +1,9 @@
 import { useRef } from "react";
 import { fullRows, planSearchBlocks, type RecBlock } from "../homeLayout";
 import { useI18n } from "../i18n";
-import { sourceLine } from "../mediaFormat";
 import type { MediaKind, UnifiedMediaItem } from "../media/adapter";
 import type { RemoteVideoItem, VideoItem } from "../types";
+import { SourceLine } from "./ChannelLink";
 import { CollectionShelf } from "./CollectionCard";
 import { Thumb } from "./LibraryCard";
 import { LoadingMore } from "./LoadingMore";
@@ -102,7 +102,14 @@ export function SearchResults({
               <RemoteCard
                 key={`${item.sourceId}:${item.key}`}
                 title={item.title}
-                subtitle={sourceLine(item.sourceName, item.subtitle)}
+                subtitle={
+                  <SourceLine
+                    source={item.sourceName}
+                    sourceId={item.sourceId}
+                    by={item.subtitle}
+                    url={item.details?.channel_url}
+                  />
+                }
                 thumbnail={item.thumbnail}
                 duration={item.duration}
                 details={item.details}

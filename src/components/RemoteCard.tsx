@@ -11,7 +11,8 @@ import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 
 interface Props {
   title: string;
-  subtitle: string;
+  /** None on the page of a channel, which says it once. */
+  subtitle: ReactNode;
   thumbnail: string | null;
   duration: number;
   isShort?: boolean;
@@ -105,10 +106,12 @@ export function RemoteCard({
           </button>
         )}
         <CardTitle text={title} />
-        <div className="card-sub">
-          {subtitle}
-          <VerifiedMark details={details} />
-        </div>
+        {subtitle && (
+          <div className="card-sub">
+            {subtitle}
+            <VerifiedMark details={details} />
+          </div>
+        )}
         <StatsLine details={details} />
       </div>
       {menuAt && menu && (

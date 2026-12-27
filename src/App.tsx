@@ -10,6 +10,7 @@ import { UpdateModal } from "./components/UpdateModal";
 import { VirtualGrid } from "./components/VirtualGrid";
 import { useAppUpdate } from "./updates";
 import { ShortsPlayer } from "./components/ShortsPlayer";
+import { ChannelOpenerContext } from "./components/ChannelLink";
 import { CollectionPage } from "./components/CollectionPage";
 import { ImportModal } from "./components/ImportModal";
 import { OnlineCard } from "./components/OnlineCard";
@@ -66,6 +67,7 @@ import {
   searchText,
   type MediaKind,
   type UnifiedMediaItem,
+  listsChannel,
 } from "./media/adapter";
 import { proxied, rememberOnline, streamsOf } from "./media/online";
 import { isCompressed, isWebLink } from "./paths";
@@ -595,6 +597,10 @@ export default function App() {
     leaveMedia();
     void loadCollection(url, kind, inside ? "push" : "replace", title);
   };
+  /** Channels their source lists open over the list they were found in. */
+  const openChannel = (url: string, name: string) => openCollection(url, "channel", name, !!collection);
+  const channelOpener = (sourceId: string, url: string) =>
+    listsChannel(plugins.find((p) => p.id === sourceId), url) ? openChannel : null;
   const openCollectionItem = (r: RemoteVideoItem, inside = false) =>
     openCollection(r.webpage_url, r.collection_kind ?? null, r.title, inside);
 
@@ -1224,7 +1230,7 @@ export default function App() {
     return { onNext: nextVideo ? () => setPlaying(nextVideo) : undefined, nextTitle: nextVideo?.name };
   };
 
-  return (
+  const app = (
     <div className={`app${maximized ? " is-max" : ""}`}>
       <ThemeDecor paused={!onPage} />
       <TopBar
@@ -1335,20 +1341,14 @@ export default function App() {
               }
               title={playing.name}
               {...nextUp(playing)}
-              onOpenChannel={
-                isOnline(playing) &&
-                plugins.find((p) => p.id === playing.sourceId)?.capabilities.collections
-                  ? (url) => openCollection(url, "channel", playing.uploader ?? "")
-                  : undefined
-              }
+              sourceId={sourceOf(playing)}
               later={{
                 on: watchLater.has(playing.mediaKey ?? playing.path),
                 toggle: () => watchLater.toggle(laterOfItem(playing)),
               }}
               follow={(() => {
                 const url = playing.details?.channel_url;
-                const source = plugins.find((p) => p.id === playing.sourceId);
-                if (!url || !playing.uploader || !source?.enabled || !source.capabilities.collections) return undefined;
+                if (!url || !playing.uploader || !channelOpener(sourceOf(playing), url)) return undefined;
                 return {
                   on: follows.has(url),
                   toggle: () => follows.toggle(url, "channel", playing.uploader ?? ""),
@@ -1785,4 +1785,5 @@ export default function App() {
       )}
     </div>
   );
+  return <ChannelOpenerContext value={channelOpener}>{app}</ChannelOpenerContext>;
 }

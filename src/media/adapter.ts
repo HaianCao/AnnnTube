@@ -1,7 +1,7 @@
 import { translate } from "../i18n";
 import { pickDetails } from "../mediaFormat";
 import { fold, matcher } from "../textMatch";
-import type { MediaDetails, RemoteVideoItem, VideoItem } from "../types";
+import type { MediaDetails, PluginInfo, RemoteVideoItem, VideoItem } from "../types";
 
 export type MediaKind = "video" | "short";
 
@@ -26,6 +26,14 @@ export interface UnifiedMediaItem {
 /** Whether a video is from an extension's source, not the library. */
 export function isOnline<T extends { sourceId?: string }>(v: T | null | undefined): v is T & { sourceId: string } {
   return !!v?.sourceId && v.sourceId !== "local";
+}
+
+/** Whether the app can show the channel at `url` of `source`: it lists
+ * channels, and when it says which links are channels, this is one. */
+export function listsChannel(source: PluginInfo | undefined, url: string): boolean {
+  if (!source?.enabled || !source.capabilities.collections) return false;
+  const marks = source.channel_url_contains ?? [];
+  return marks.length === 0 || marks.some((m) => url.toLowerCase().includes(m.toLowerCase()));
 }
 
 /** The source of a video; the library's have none written down. */
@@ -111,6 +119,7 @@ export function shortOf(v: {
   thumbnail: string | null;
   duration: number;
   uploader?: string | null;
+  channel_url?: string | null;
 }): UnifiedMediaItem {
   return fromRemoteSearch({
     id: v.url,
@@ -121,6 +130,7 @@ export function shortOf(v: {
     thumbnail: v.thumbnail,
     duration: v.duration,
     uploader: v.uploader ?? null,
+    channel_url: v.channel_url,
     media_kind: "short",
     tags: [v.sourceId],
     score: 1,

@@ -26,6 +26,7 @@ import { chooseSubtitleStyle, subtitleCss, useSubtitleStyles } from "../subtitle
 import { agreeToCaptions, captionChoice, readCaptionChoice, useCaptionServices, useMadeCaptions } from "../captions";
 import { nextLine, type ShownLine } from "../shownLine";
 import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
+import { ChannelLink } from "./ChannelLink";
 import { VerifiedMark } from "./MediaBadges";
 import {
   ArrowLeftIcon,
@@ -78,8 +79,8 @@ interface Props {
   nextTitle?: string;
   /** Asks for a fresh stream link; false when there is none. */
   onReloadStream?: () => Promise<boolean>;
-  /** Opens the uploader's channel inside the app (its source lists channels). */
-  onOpenChannel?: (url: string) => void;
+  /** The source it is from, for the link to its channel. */
+  sourceId?: string;
   /** Whether its channel is followed, when the app can follow it. */
   follow?: { on: boolean; toggle: () => void };
   /** Whether it is in Watch later. */
@@ -142,7 +143,7 @@ export default function Player({
   onNext,
   nextTitle,
   onReloadStream,
-  onOpenChannel,
+  sourceId = "local",
   follow,
   later,
   mini,
@@ -1599,26 +1600,12 @@ export default function Player({
         <div className="player-meta-top">
           <div className="player-meta-badges">
             {sourceName && <span className="player-meta-source">{sourceName}</span>}
-            {uploader &&
-              (details?.channel_url ? (
-                <button
-                  className="player-meta-uploader as-link"
-                  title={t("player.openChannel")}
-                  onClick={() =>
-                    onOpenChannel
-                      ? onOpenChannel(details.channel_url!)
-                      : void openExternalUrl(details.channel_url!).catch(() => undefined)
-                  }
-                >
-                  {uploader}
-                  <VerifiedMark details={details} />
-                </button>
-              ) : (
-                <span className="player-meta-uploader">
-                  {uploader}
-                  <VerifiedMark details={details} />
-                </span>
-              ))}
+            {uploader && (
+              <span className="player-meta-uploader">
+                <ChannelLink sourceId={sourceId} name={uploader} url={details?.channel_url} />
+                <VerifiedMark details={details} />
+              </span>
+            )}
             {follow && (
               <button className="follow-chip-btn" data-tour="follow" aria-pressed={follow.on} onClick={follow.toggle}>
                 <BellIcon size={12} filled={follow.on} />

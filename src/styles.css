@@ -511,8 +511,9 @@ select option {
   background: var(--muted); color: var(--panel); font-size: 9px; font-weight: 800;
   vertical-align: 1px;
 }
-.player-meta-uploader.as-link { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; color: var(--text); font-weight: 600; }
-.player-meta-uploader.as-link:hover { text-decoration: underline; }
+.channel-link { cursor: pointer; border-radius: 3px; }
+.channel-link:hover { color: var(--text); text-decoration: underline; }
+.player-meta-uploader .channel-link { color: var(--text); font-weight: 600; }
 
 /* ---------- Context Menu ---------- */
 .ctx-menu {
@@ -1160,14 +1161,19 @@ select option {
   pointer-events: none;
 }
 
+.shorts-by { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.shorts-by .channel-link { pointer-events: auto; }
+.shorts-channel {
+  min-width: 0; font-size: 12.5px; font-weight: 600; color: #fff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .shorts-source-pill {
-  display: inline-block;
+  display: inline-block; flex: none;
   font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.2);
-  margin-bottom: 6px;
 }
 
 .shorts-title {
@@ -2045,7 +2051,7 @@ select option {
 .mini .shorts-nav-btn { width: 28px; height: 28px; background: rgba(0, 0, 0, 0.6); color: #fff; border-color: transparent; }
 .mini .shorts-overlay-info { padding: 18px 42px 8px 8px; }
 .mini .shorts-title { font-size: 11.5px; }
-.mini .shorts-source-pill { display: none; }
+.mini .shorts-by { display: none; }
 
 .player-settings-wrap {
   position: relative;

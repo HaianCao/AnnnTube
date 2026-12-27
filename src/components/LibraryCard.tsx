@@ -1,9 +1,10 @@
 import { pressable } from "../a11y";
 import { CardTitle } from "./CardTitle";
+import { SourceLine } from "./ChannelLink";
 import { StatsLine, ThumbBadges, VerifiedMark } from "./MediaBadges";
 import { CheckIcon, FilmIcon, PlaySolidIcon } from "./Icons";
 import { fmtDuration, fmtSize } from "../api";
-import { cardThumbnail, fmtDate, sourceLine } from "../mediaFormat";
+import { cardThumbnail, fmtDate } from "../mediaFormat";
 import { isOnline, sourceLabel, sourceOf } from "../media/adapter";
 import { isCompressed, isWebLink } from "../paths";
 import { useImageUrl } from "../hooks/useImageUrl";
@@ -78,7 +79,12 @@ export function Card({
         {isRemote ? (
           <>
             <div className="card-sub">
-              {sourceLine(sourceLabel(sourceOf(item)), item.uploader)}
+              <SourceLine
+                source={sourceLabel(sourceOf(item))}
+                sourceId={sourceOf(item)}
+                by={item.uploader}
+                url={item.details?.channel_url}
+              />
               <VerifiedMark details={details} />
             </div>
             <StatsLine details={details} />

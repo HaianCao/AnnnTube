@@ -3,9 +3,10 @@ import { useI18n } from "../i18n";
 import { addHistory } from "../api";
 import { useEnhance } from "../hooks/useEnhance";
 import { useImageUrl } from "../hooks/useImageUrl";
-import type { UnifiedMediaItem } from "../media/adapter";
+import { isOnline, type UnifiedMediaItem } from "../media/adapter";
 import type { Streams } from "../media/online";
 import { cardThumbnail } from "../mediaFormat";
+import { ChannelLink } from "./ChannelLink";
 import { PlaySolidIcon } from "./Icons";
 import { ShortsSeekBar } from "./ShortsSeekBar";
 
@@ -223,7 +224,12 @@ export function ShortSlide({
       )}
 
       <div className="shorts-overlay-info">
-        <div className="shorts-source-pill">{item.sourceName}</div>
+        <div className="shorts-by">
+          <span className="shorts-source-pill">{item.sourceName}</span>
+          {isOnline(item) && item.subtitle !== item.sourceName && (
+            <ChannelLink sourceId={item.sourceId} name={item.subtitle} url={item.details?.channel_url} className="shorts-channel" />
+          )}
+        </div>
         <div className="shorts-title">{title}</div>
         {active && shown && <ShortsSeekBar key={src} videoRef={videoRef} />}
       </div>

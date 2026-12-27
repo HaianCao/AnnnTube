@@ -1,11 +1,14 @@
-import { sourceLine } from "../mediaFormat";
+import type { ReactNode } from "react";
 import type { RemoteVideoItem } from "../types";
+import { SourceLine } from "./ChannelLink";
 import { RemoteCard, type CardMenuItem } from "./RemoteCard";
 
 /** The card of a video a source listed. */
 export function OnlineCard({
   item,
-  subtitle = sourceLine(item.plugin_name, item.uploader),
+  subtitle = (
+    <SourceLine source={item.plugin_name} sourceId={item.plugin_id} by={item.uploader} url={item.channel_url} />
+  ),
   isShort = item.media_kind === "short",
   isNew,
   resolvingUrl,
@@ -14,7 +17,7 @@ export function OnlineCard({
 }: {
   item: RemoteVideoItem;
   /** The source and the channel, unless told otherwise. */
-  subtitle?: string;
+  subtitle?: ReactNode;
   isShort?: boolean;
   isNew?: boolean;
   /** The video being looked up, if any. */
