@@ -1,5 +1,5 @@
 use super::engine_cmd;
-use super::registry::{fill_id_template, YtdlpOptions};
+use super::registry::{fill_id_template, ChannelRule, YtdlpOptions};
 use super::{
     classify_media_kind, details, PluginCapabilities, PluginContext, PluginInfo, RemoteVideoItem,
     ShortMarkers, SourcePlugin,
@@ -69,6 +69,7 @@ pub struct ListSource<'a> {
     pub id: &'a str,
     pub name: &'a str,
     pub opts: &'a YtdlpOptions,
+    pub channel_rules: &'a [ChannelRule],
     pub markers: ShortMarkers,
 }
 
@@ -136,6 +137,7 @@ pub fn ytdlp_list(
         id: plugin_id,
         name: plugin_name,
         opts,
+        channel_rules,
         markers,
     } = source;
     let start = offset.saturating_add(1);
@@ -156,7 +158,10 @@ pub fn ytdlp_list(
             cmd.arg("--no-warnings");
         }
         let _cookies = ctx.cookies.apply(ctx.app, &mut cmd);
-        if let Some(args) = locale_args {
+        for args in [locale_args, opts.list_extractor_args.as_deref()]
+            .into_iter()
+            .flatten()
+        {
             cmd.args(["--extractor-args", args]);
         }
         // Options go before this: everything after it is read as a link.
@@ -301,7 +306,7 @@ pub fn ytdlp_list(
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok()),
             origin: None,
-            details: details::from_ytdlp(&v, details::SNIPPET_CHARS),
+            details: details::from_ytdlp(&v, details::SNIPPET_CHARS, channel_rules),
         });
     }
     if listed == 0 && offset == 0 && ctx.cookies.any() {

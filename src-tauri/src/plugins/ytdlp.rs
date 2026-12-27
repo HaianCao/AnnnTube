@@ -232,6 +232,7 @@ pub fn default_ytdlp_resolve(
     plugin_id: &str,
     url: &str,
     format: Option<&str>,
+    channel_rules: &[registry::ChannelRule],
 ) -> Result<RemoteStreamInfo, String> {
     let run = |account: bool| {
         let (mut cmd, _temp) = engine_cmd(&ctx.ytdlp_bin);
@@ -320,7 +321,7 @@ pub fn default_ytdlp_resolve(
         duration,
         uploader,
         tags,
-        details: details::from_ytdlp(&v, details::DESCRIPTION_CHARS),
+        details: details::from_ytdlp(&v, details::DESCRIPTION_CHARS, channel_rules),
         stream_headers,
         stream_session: None,
     })

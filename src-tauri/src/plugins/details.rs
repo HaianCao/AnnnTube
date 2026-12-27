@@ -149,8 +149,13 @@ pub fn live_status(raw: Option<&str>) -> Option<String> {
     }
 }
 
-/// Details from a yt-dlp info dict: a flat search entry or a full `--dump-single-json`.
-pub fn from_ytdlp(v: &Value, description_chars: usize) -> MediaDetails {
+/// Details from a yt-dlp info dict: a flat search entry or a full
+/// `--dump-single-json`. `channel_rules`: see `ChannelRule`.
+pub fn from_ytdlp(
+    v: &Value,
+    description_chars: usize,
+    channel_rules: &[super::registry::ChannelRule],
+) -> MediaDetails {
     let upload_date = v["upload_date"]
         .as_str()
         .and_then(normalize_date)
@@ -174,12 +179,14 @@ pub fn from_ytdlp(v: &Value, description_chars: usize) -> MediaDetails {
         view_count: count(&v["view_count"]),
         like_count: count(&v["like_count"]),
         comment_count: count(&v["comment_count"]),
-        channel_url: http_url(
+        channel_url: http_url(if channel_rules.is_empty() {
             v["channel_url"]
                 .as_str()
                 .or_else(|| v["uploader_url"].as_str())
-                .map(String::from),
-        ),
+                .map(String::from)
+        } else {
+            super::registry::channel_link(channel_rules, v)
+        }),
         channel_verified: v["channel_is_verified"].as_bool().unwrap_or(false),
         channel_followers: count(&v["channel_follower_count"]),
         concurrent_viewers: if live.as_deref() == Some("is_live") {
@@ -267,7 +274,7 @@ mod tests {
             "description": "  [Review Phim] mô tả  ",
             "live_status": null, "upload_date": null, "timestamp": null
         });
-        let d = from_ytdlp(&v, SNIPPET_CHARS);
+        let d = from_ytdlp(&v, SNIPPET_CHARS, &[]);
         assert_eq!(d.view_count, Some(454_972));
         assert!(d.channel_verified);
         assert_eq!(
@@ -284,6 +291,7 @@ mod tests {
         let live = from_ytdlp(
             &json!({"live_status": "is_live", "concurrent_view_count": "8594"}),
             SNIPPET_CHARS,
+            &[],
         );
         assert_eq!(live.live_status.as_deref(), Some("is_live"));
         assert_eq!(live.concurrent_viewers, Some(8594));
@@ -296,6 +304,7 @@ mod tests {
                 "live_status": "not_live", "uploader_url": "javascript:alert(1)"
             }),
             DESCRIPTION_CHARS,
+            &[],
         );
         assert_eq!(full.upload_date.as_deref(), Some("2026-12-08"));
         assert_eq!((full.like_count, full.comment_count), (Some(604), Some(13)));
@@ -308,7 +317,7 @@ mod tests {
             "only http(s) channel links are kept"
         );
 
-        let fb = from_ytdlp(&json!({"timestamp": 1_796_730_870}), SNIPPET_CHARS);
+        let fb = from_ytdlp(&json!({"timestamp": 1_796_730_870}), SNIPPET_CHARS, &[]);
         assert_eq!(fb.upload_date.as_deref(), Some("2026-12-08"));
     }
 

@@ -169,6 +169,58 @@ pub struct PluginManifest {
     /// knows them for the same video: one it watched, hid or already shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub canonical_url_rules: Vec<UrlRule>,
+    /// Where a video's channel is, for a site whose videos yt-dlp gives no
+    /// link to it for, or a wrong one (see `ChannelRule`). A script says it
+    /// itself in `channelUrl`, except of what yt-dlp plays for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_url_rules: Vec<ChannelRule>,
+}
+
+/// Makes the link to a video's channel from what yt-dlp tells of the video:
+/// `pattern` is a regular expression for the whole value of `from`, and
+/// `replace` may use `$1`... for its groups. The first rule that fits counts,
+/// and with rules only they do: when none fits, the channel has no link.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ChannelRule {
+    /// One of `CHANNEL_RULE_FIELDS`.
+    pub from: String,
+    pub pattern: String,
+    pub replace: String,
+}
+
+pub const CHANNEL_RULE_FIELDS: [&str; 5] = [
+    "uploader_id",
+    "uploader_url",
+    "channel_id",
+    "channel_url",
+    "webpage_url",
+];
+
+/// The link to the channel of the video `v` (a yt-dlp info dict), by `rules`.
+pub fn channel_link(rules: &[ChannelRule], v: &serde_json::Value) -> Option<String> {
+    rules.iter().find_map(|r| {
+        let value = v[r.from.as_str()].as_str()?.trim();
+        let whole = compile_url_rule(&format!("^(?:{})$", r.pattern))?;
+        whole
+            .is_match(value)
+            .then(|| whole.replace(value, r.replace.as_str()).into_owned())
+    })
+}
+
+fn validate_channel_rules(m: &PluginManifest) -> Result<(), String> {
+    let ok = |r: &ChannelRule| {
+        CHANNEL_RULE_FIELDS.contains(&r.from.as_str())
+            && is_short_token(&r.pattern, 300)
+            && is_short_token(&r.replace, 200)
+            && compile_url_rule(&r.pattern).is_some()
+            && on_own_domains(m, &r.replace.replace('$', ""))
+    };
+    if m.channel_url_rules.len() > 4 || !m.channel_url_rules.iter().all(ok) {
+        return Err(
+            "Invalid channel_url_rules (up to 4 of from, pattern and an https replace on one of the domains)".into(),
+        );
+    }
+    Ok(())
 }
 
 /// Site-specific yt-dlp settings declared by a source extension.
@@ -232,6 +284,12 @@ pub struct YtdlpOptions {
     /// `_:=,;.-` besides the placeholders (`validate_locale_extractor_args`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale_extractor_args: Option<String>,
+    /// A yt-dlp `--extractor-args` setting for every list (search, channels,
+    /// recommendations), such as one that has the site's lists tell when a
+    /// video came out: `youtubetab:approximate_date`. The same characters as
+    /// above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_extractor_args: Option<String>,
     /// The site's own recommendations, as a page yt-dlp lists (an https link,
     /// or a yt-dlp feed name such as `:ytrec`). Home takes them for this
     /// source when they can be had (see `feed_needs_login`).
@@ -390,6 +448,25 @@ pub(crate) fn is_safe_theme_value(v: &str) -> bool {
         rest = &rest[i + 1..];
     }
     true
+}
+
+/// Checks `ytdlp.list_extractor_args`: one `extractor:key` or
+/// `extractor:key=value` setting, nothing yt-dlp could read as an option.
+pub fn validate_list_extractor_args(t: &str) -> Result<(), String> {
+    let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let ok = t.len() <= 120
+        && t.split_once(':').is_some_and(|(ie, rest)| {
+            word(ie)
+                && !rest.is_empty()
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_=,;.-".contains(c))
+        });
+    ok.then_some(()).ok_or_else(|| {
+        format!(
+            "Invalid list_extractor_args: '{t}' (expected extractor:key or extractor:key=value)"
+        )
+    })
 }
 
 /// Checks `ytdlp.locale_extractor_args`: one `extractor:key=value` setting
@@ -605,6 +682,7 @@ impl DynamicYtdlpAdapter {
             id: &self.manifest.id,
             name: &self.manifest.name,
             opts,
+            channel_rules: &self.manifest.channel_url_rules,
             markers: short_markers(&self.manifest),
         }
     }
@@ -725,13 +803,14 @@ impl SourcePlugin for DynamicYtdlpAdapter {
         url: &str,
     ) -> Result<super::RemoteStreamInfo, String> {
         let id = &self.manifest.id;
-        let own_page = || super::default_ytdlp_resolve(ctx, id, url, self.format());
+        let rules = &self.manifest.channel_url_rules;
+        let own_page = || super::default_ytdlp_resolve(ctx, id, url, self.format(), rules);
         let mut info = match self.embedded(ctx, url) {
             None => own_page()?,
             Some((embed_ctx, page)) => {
                 let embedded = || {
                     let mut info =
-                        super::default_ytdlp_resolve(&embed_ctx, id, &page, self.format())?;
+                        super::default_ytdlp_resolve(&embed_ctx, id, &page, self.format(), rules)?;
                     info.webpage_url = url.to_string();
                     Ok(info)
                 };
@@ -758,8 +837,14 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             // A failed download shows as failed, so what works is found first.
             Some((embed_ctx, page))
                 if !ctx.cookies.any()
-                    || super::default_ytdlp_resolve(ctx, &self.manifest.id, url, self.format())
-                        .is_err() =>
+                    || super::default_ytdlp_resolve(
+                        ctx,
+                        &self.manifest.id,
+                        url,
+                        self.format(),
+                        &[],
+                    )
+                    .is_err() =>
             {
                 super::default_ytdlp_download(&embed_ctx, &page, dest_dir, title)
             }
@@ -1111,6 +1196,7 @@ pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     validate_ytdlp_options(m)?;
     validate_thumbnail_rules(&m.card_thumbnail_rules)?;
     validate_url_rules(&m.canonical_url_rules)?;
+    validate_channel_rules(m)?;
     validate_short_fields(m)?;
     if !m.stream_headers.is_empty() && m.kind != "source" {
         return Err("stream_headers is only for sources".into());
@@ -1232,6 +1318,9 @@ fn validate_ytdlp_options(m: &PluginManifest) -> Result<(), String> {
     };
     if m.kind != "source" || m.is_js() {
         return Err("ytdlp is only for sources run by yt-dlp".into());
+    }
+    if let Some(t) = &o.list_extractor_args {
+        validate_list_extractor_args(t)?;
     }
     if let Some(t) = &o.locale_extractor_args {
         validate_locale_extractor_args(t)?;
@@ -1796,6 +1885,63 @@ mod tests {
     }
 
     #[test]
+    fn an_extension_says_where_a_channel_is() {
+        let rule = |from: &str, pattern: &str, replace: &str| ChannelRule {
+            from: from.into(),
+            pattern: pattern.into(),
+            replace: replace.into(),
+        };
+        let rules = [
+            rule(
+                "uploader_url",
+                r"https://a\.test/(\w+)",
+                "https://a.test/$1",
+            ),
+            rule("uploader_id", r"(\w*[a-z]\w*)", "https://a.test/u/$1"),
+        ];
+        let link = |v: serde_json::Value| channel_link(&rules, &v);
+        let given = serde_json::json!({
+            "uploader_url": "https://a.test/me", "channel_url": "https://a.test/group/x" });
+        assert_eq!(link(given).as_deref(), Some("https://a.test/me"));
+        let id = serde_json::json!({ "uploader_id": "me2" });
+        assert_eq!(link(id).as_deref(), Some("https://a.test/u/me2"));
+        // Only what fits as a whole.
+        assert_eq!(link(serde_json::json!({ "uploader_id": "123" })), None);
+        assert_eq!(link(serde_json::json!({ "uploader_id": "me/../x" })), None);
+
+        let mut m = theme("rules");
+        m["kind"] = "source".into();
+        m["domains"] = serde_json::json!(["a.test"]);
+        let valid = |r: serde_json::Value| {
+            let mut m = m.clone();
+            m["channel_url_rules"] = serde_json::json!([r]);
+            validate_manifest(&serde_json::from_value(m).unwrap())
+        };
+        let one = |from: &str, to: &str| serde_json::json!({ "from": from, "pattern": "(.+)", "replace": to });
+        assert_eq!(valid(one("uploader_id", "https://a.test/$1")), Ok(()));
+        assert!(valid(one("uploader_id", "https://b.test/$1")).is_err());
+        assert!(valid(one("title", "https://a.test/$1")).is_err());
+    }
+
+    #[test]
+    fn list_arguments_are_one_setting_of_an_extractor() {
+        for ok in ["youtubetab:approximate_date", "site:a=b,c;d=e"] {
+            assert!(validate_list_extractor_args(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "site",
+            "site:",
+            ":x",
+            "--exec:x",
+            "site:a b",
+            "site:{lang}",
+        ] {
+            assert!(validate_list_extractor_args(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn data_files_next_to_the_manifests_are_not_manifests() {
         let dir = std::env::temp_dir().join(format!("annntube-ids-{}", now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1872,6 +2018,7 @@ mod tests {
             short_max_seconds: None,
             stream_headers: Default::default(),
             canonical_url_rules: vec![],
+            channel_url_rules: vec![],
         };
         assert!(registry::validate_manifest(&bad).is_err());
 
@@ -1921,6 +2068,7 @@ mod tests {
             short_max_seconds: None,
             stream_headers: Default::default(),
             canonical_url_rules: vec![],
+            channel_url_rules: vec![],
         };
         assert!(registry::validate_manifest(&bad_prefix).is_err());
 
@@ -1971,6 +2119,7 @@ mod tests {
             short_max_seconds: None,
             stream_headers: Default::default(),
             canonical_url_rules: vec![],
+            channel_url_rules: vec![],
         };
         registry::save_manifest_to(&dir, &good).unwrap();
         let loaded = registry::load_installed_manifests_from(&dir);

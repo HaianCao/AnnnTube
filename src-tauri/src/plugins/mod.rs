@@ -640,7 +640,7 @@ pub trait SourcePlugin: Send + Sync {
     }
 
     fn resolve(&self, ctx: &PluginContext<'_>, url: &str) -> Result<RemoteStreamInfo, String> {
-        default_ytdlp_resolve(ctx, &self.info().id, url, None)
+        default_ytdlp_resolve(ctx, &self.info().id, url, None, &[])
     }
 
     /// The source's own recommendations, `limit` from `cursor` (none: the
@@ -807,6 +807,7 @@ mod tests {
                 short_max_seconds: None,
                 stream_headers: Default::default(),
                 canonical_url_rules: vec![],
+                channel_url_rules: vec![],
             },
         };
         assert!(sample.matches_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));

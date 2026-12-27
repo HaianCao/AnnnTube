@@ -1519,9 +1519,9 @@ impl SourcePlugin for JsSourcePlugin {
 
     fn resolve(&self, ctx: &PluginContext<'_>, url: &str) -> Result<RemoteStreamInfo, String> {
         if !self.exports().resolve {
-            let mut info = default_ytdlp_resolve(ctx, &self.manifest.id, url, None)?;
-            info.stream_headers =
-                super::registry::with_manifest_headers(&self.manifest, info.stream_headers);
+            let m = &self.manifest;
+            let mut info = default_ytdlp_resolve(ctx, &m.id, url, None, &m.channel_url_rules)?;
+            info.stream_headers = super::registry::with_manifest_headers(m, info.stream_headers);
             return Ok(info);
         }
         let out = self.call(ctx, "resolve", serde_json::json!([url]), RESOLVE_TIMEOUT)?;
