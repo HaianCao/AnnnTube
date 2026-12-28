@@ -81,6 +81,49 @@ describe("Player", () => {
     expect(v.currentTime).toBe(70);
   });
 
+  it("keeps the sound going when only that is wanted", async () => {
+    fakeBackend(handlers);
+    const { container, rerender } = renderApp(null);
+    rerender(
+      <I18nProvider>
+        <Player path="http://127.0.0.1/a" audioSrc="http://127.0.0.1/s" mediaKey="a" title="a" onBack={vi.fn()} onClose={vi.fn()} />
+      </I18nProvider>,
+    );
+    await tick();
+    fireEvent.click(container.querySelector("[data-tour='player-settings'] .ctl-btn")!);
+    fireEvent.click(await waitFor(() => [...container.querySelectorAll(".psm-row")].find((b) => b.textContent?.includes("Audio-only"))!));
+    const sound = container.querySelector("audio")!;
+    const pause = vi.fn();
+    sound.pause = pause;
+    fireEvent.play(sound);
+    // The browser tells of the picture's pause a moment later.
+    fireEvent.pause(video(container));
+    expect(pause).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLElement>(".player-controls .ctl-btn")!.title).toContain("Pause");
+  });
+
+  it("plays only the sound also when the picture was waiting for it", async () => {
+    fakeBackend(handlers);
+    const { container, rerender } = renderApp(null);
+    rerender(
+      <I18nProvider>
+        <Player path="http://127.0.0.1/a" audioSrc="http://127.0.0.1/s" mediaKey="a" title="a" onBack={vi.fn()} onClose={vi.fn()} />
+      </I18nProvider>,
+    );
+    await tick();
+    const picture = video(container);
+    const sound = container.querySelector("audio")!;
+    let paused = false;
+    Object.defineProperty(picture, "paused", { configurable: true, get: () => paused });
+    picture.pause = vi.fn(() => { paused = true; });
+    sound.play = vi.fn(() => Promise.resolve());
+    fireEvent.waiting(sound);
+    expect(paused).toBe(true);
+    fireEvent.click(container.querySelector("[data-tour='player-settings'] .ctl-btn")!);
+    fireEvent.click(await waitFor(() => [...container.querySelectorAll(".psm-row")].find((b) => b.textContent?.includes("Audio-only"))!));
+    expect(sound.play).toHaveBeenCalled();
+  });
+
   it("leaves shortcuts with Ctrl to the window", async () => {
     fakeBackend(handlers);
     const { container, rerender } = renderApp(null);

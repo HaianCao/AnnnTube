@@ -574,7 +574,8 @@ export default function Player({
       const v = videoRef.current;
       const a = audioRef.current;
       const time = v?.currentTime ?? 0;
-      const wasPlaying = v ? !v.paused : false;
+      // Held back until its sound is there, it is still meant to play.
+      const wasPlaying = holdingForAudio.current || (v ? !v.paused : false);
       if (audioSrc && a) {
         v?.pause();
         a.currentTime = time;
@@ -1143,6 +1144,8 @@ export default function Player({
           onPause={() => {
             // Our own pause while the audio catches up: still "playing".
             if (holdingForAudio.current) return;
+            // Left paused for the sound alone, which goes on.
+            if (audioIsMaster) return;
             setPlaying(false);
             audioRef.current?.pause();
             persist();
@@ -1150,7 +1153,7 @@ export default function Player({
           onSeeking={() => setNextCountdown(null)}
           onSeeked={() => syncAudioTime(0.05)}
           onWaiting={() => {
-            audioRef.current?.pause();
+            if (!audioIsMaster) audioRef.current?.pause();
           }}
           onPlaying={() => {
             const a = audioRef.current;
