@@ -58,7 +58,7 @@ impl SignInSite {
     }
 }
 
-pub(super) fn signed_in_key(id: &str) -> String {
+pub(crate) fn signed_in_key(id: &str) -> String {
     format!("plugin.{id}.signed_in")
 }
 

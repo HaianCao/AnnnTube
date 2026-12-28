@@ -4,7 +4,8 @@
 //! sign-ins, the cookies' browser, and the secret settings of extensions.
 //!
 //! Written when the user asks (`export_backup`) or by itself into a folder of
-//! theirs (`schedule`). Restoring adds to what is there (`merge`).
+//! theirs (`schedule`). Restoring adds to what is there (`merge`). Another
+//! computer of the user gets the same, without a file (`pair`).
 
 mod merge;
 mod schedule;
@@ -19,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, State};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Manager, State};
 
 /// What the file says it is, and the form of what is in it: raised when an
 /// older build could not read it rightly.
@@ -61,12 +63,20 @@ struct Backup {
     hidden: Vec<Hidden>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Extension {
     id: String,
     name: String,
     #[serde(default)]
     settings: Map<String, Value>,
+    /// API keys and the like, only for another computer and when the user
+    /// wants it: never in a file.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    secrets: Map<String, Value>,
+    /// The user is signed in to it there. Only for another computer, to say
+    /// where to sign in there too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    signed_in: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -313,6 +323,8 @@ fn installed(dir: &Path) -> Vec<Extension> {
             ),
             id: m.id,
             name: m.name,
+            secrets: Map::new(),
+            signed_in: false,
         })
         .collect()
 }
@@ -349,7 +361,70 @@ fn read_file(path: &str) -> Result<Backup, String> {
     if std::fs::metadata(path).map_err(failed)?.len() > MAX_BYTES as u64 {
         return Err(err!("backup.notOne"));
     }
-    parse(&std::fs::read(path).map_err(failed)?)
+    let mut backup = parse(&std::fs::read(path).map_err(failed)?)?;
+    for e in &mut backup.extensions {
+        e.secrets.clear();
+        e.signed_in = false;
+    }
+    Ok(backup)
+}
+
+/// Leaves out what is of videos in the library, which is not on the other
+/// computer.
+fn drop_local(backup: &mut Backup) {
+    backup.media.retain(|m| is_web_link(&m.uri));
+    for m in &mut backup.media {
+        m.subtitle_path = None;
+    }
+    backup.history.retain(|w| is_web_link(&w.path));
+    backup.progress.retain(|p| is_web_link(&p.path));
+    for list in &mut backup.playlists {
+        list.videos.retain(|v| is_web_link(&v.uri));
+    }
+}
+
+/// What another computer of the user gets.
+pub fn for_other_computer(app: &AppHandle, secrets: bool) -> Result<Vec<u8>, String> {
+    let dir = registry::plugins_dir(app);
+    let mut backup = {
+        let db = app.state::<DbState>();
+        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        let mut extensions = installed(&dir);
+        for e in &mut extensions {
+            e.signed_in = is_signed_in(&conn, &e.id);
+        }
+        collect(&conn, extensions, now_ms())?
+    };
+    drop_local(&mut backup);
+    if secrets {
+        for m in registry::load_installed_manifests_from(&dir) {
+            if let Some(e) = backup.extensions.iter_mut().find(|e| e.id == m.id) {
+                let path = plugins::settings::settings_path(&dir, &m.id);
+                e.secrets = plugins::settings::secrets(&m.settings, &path);
+            }
+        }
+    }
+    serde_json::to_vec(&backup).map_err(|e| e.to_string())
+}
+
+fn is_signed_in(conn: &Connection, id: &str) -> bool {
+    crate::db::setting(conn, &plugins::signed_in_key(id)).is_some_and(|v| v == "1")
+}
+
+/// What another computer sent, until it is added or the user leaves it.
+static RECEIVED: Mutex<Option<Arc<Backup>>> = Mutex::new(None);
+
+pub fn keep_received(app: &AppHandle, bytes: &[u8]) -> Result<BackupInfo, String> {
+    let backup = parse(bytes)?;
+    let info = info(app, &backup)?;
+    *RECEIVED.lock().map_err(|e| e.to_string())? = Some(Arc::new(backup));
+    Ok(info)
+}
+
+pub fn forget_received() {
+    if let Ok(mut received) = RECEIVED.lock() {
+        *received = None;
+    }
 }
 
 /// Writes a backup to the file the user chose.
@@ -370,6 +445,8 @@ pub struct BackupExtension {
     pub id: String,
     pub name: String,
     pub installed: bool,
+    /// The user is signed in to it there and not here.
+    pub sign_in: bool,
 }
 
 /// What a backup holds, to show before it is restored.
@@ -390,6 +467,8 @@ pub fn read_backup(app: AppHandle, path: String) -> Result<BackupInfo, String> {
 
 fn info(app: &AppHandle, backup: &Backup) -> Result<BackupInfo, String> {
     let here = registry::load_installed_manifests_from(&registry::plugins_dir(app));
+    let db = app.state::<DbState>();
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
     Ok(BackupInfo {
         made_at: backup.made_at,
         follows: backup.follows.len(),
@@ -406,6 +485,7 @@ fn info(app: &AppHandle, backup: &Backup) -> Result<BackupInfo, String> {
             .map(|e| BackupExtension {
                 installed: here.iter().any(|m| m.id == e.id),
                 name: e.name.chars().take(48).collect(),
+                sign_in: e.signed_in && !is_signed_in(&conn, &e.id),
                 id: e.id.clone(),
             })
             .collect(),
@@ -422,14 +502,21 @@ pub struct Restored {
 
 /// Adds what the backup holds to what is here. `settings`: its preferences
 /// take the place of those here, and so do those of installed extensions.
+/// Without a `path`, it is what another computer sent.
 #[tauri::command(async)]
 pub fn restore_backup(
     app: AppHandle,
     db: State<'_, DbState>,
-    path: String,
+    path: Option<String>,
     settings: bool,
 ) -> Result<Restored, String> {
-    let backup = read_file(&path)?;
+    let backup = match path {
+        Some(path) => Arc::new(read_file(&path)?),
+        None => {
+            let received = RECEIVED.lock().map_err(|e| e.to_string())?.clone();
+            received.ok_or_else(|| err!("backup.read", detail = "-"))?
+        }
+    };
     let keys = plugins::all_link_keys(&app);
     let chosen: BTreeMap<String, String> = backup
         .settings
@@ -450,16 +537,16 @@ pub fn restore_backup(
         crate::db::setting_changed(&app, key, value);
     }
     let dir = registry::plugins_dir(&app);
-    let extensions = if settings {
-        backup.extensions
-    } else {
-        Vec::new()
-    };
-    for e in extensions {
-        if let Err(why) = plugins::settings::put_back(&dir, &e.id, e.settings) {
+    for e in backup.extensions.iter().cloned() {
+        let mut put = plugins::settings::fill_secrets(&dir, &e.id, e.secrets);
+        if settings {
+            put = put.and(plugins::settings::put_back(&dir, &e.id, e.settings));
+        }
+        if let Err(why) = put {
             eprintln!("[backup] settings of {} stay as they are: {why}", e.id);
         }
     }
+    forget_received();
     Ok(Restored {
         added,
         settings: chosen,
@@ -507,6 +594,26 @@ mod tests {
         let backup = collect(&conn, Vec::new(), 5).unwrap();
         let again = parse(&serde_json::to_vec(&backup).unwrap()).unwrap();
         assert_eq!((again.progress[0].pos, again.media[0].duration), (0.0, 0.0));
+    }
+
+    #[test]
+    fn another_computer_gets_nothing_of_the_library() {
+        let conn = db();
+        conn.execute_batch(
+            "INSERT INTO progress VALUES('D:\\v\\a.mp4',1,9,1), ('https://t.test/1',1,9,1);
+             INSERT INTO history(path,watched_at) VALUES('D:\\v\\a.mp4',1);
+             INSERT INTO media_meta(uri,source_id,title,updated_at) VALUES('/v/a.mp4','local','A',1);
+             INSERT INTO playlist_items(playlist,link,uri,source_id,title,media_kind,added_at,place)
+             VALUES('later','a','D:\\v\\a.mp4','local','A','video',1,1),
+                   ('later','b','https://t.test/1','tube','B','video',1,2);",
+        )
+        .unwrap();
+        let mut backup = collect(&conn, Vec::new(), 5).unwrap();
+        drop_local(&mut backup);
+        assert_eq!(backup.progress.len(), 1);
+        assert_eq!(backup.history.len() + backup.media.len(), 0);
+        assert_eq!(backup.playlists[0].videos.len(), 1);
+        assert_eq!(backup.playlists[0].videos[0].title, "B");
     }
 
     #[test]

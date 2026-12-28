@@ -237,6 +237,24 @@ extern "system" {
     ) -> i32;
 }
 
+/// What the user calls this computer; "" when the system does not tell.
+#[cfg(windows)]
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// What the user calls this computer; "" when the system does not tell.
+#[cfg(unix)]
+pub fn computer_name() -> String {
+    let mut name = [0u8; 256];
+    // SAFETY: the buffer is writable and its length, less a last NUL, is
+    // passed with it.
+    let ok = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) } == 0;
+    let end = name.iter().position(|b| *b == 0).unwrap_or(0);
+    let name = String::from_utf8_lossy(&name[..if ok { end } else { 0 }]);
+    name.trim_end_matches(".local").to_string()
+}
+
 /// Bytes the user may still write on the disk holding `path` (an existing
 /// folder); `None` when the system cannot tell.
 #[cfg(windows)]

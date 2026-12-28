@@ -281,6 +281,30 @@ pub fn put_back(dir: &Path, id: &str, mut values: Map<String, Value>) -> Result<
     save(&fields, &settings_path(dir, id), values)
 }
 
+/// The secrets saved, for another computer of the user (see `pair`).
+pub fn secrets(fields: &[SettingField], path: &Path) -> Map<String, Value> {
+    let mut values = saved(path);
+    values.retain(|k, _| fields.iter().any(|f| &f.key == k && f.kind == "secret"));
+    values
+}
+
+/// Saves secrets from another computer where none is saved here.
+pub fn fill_secrets(dir: &Path, id: &str, mut values: Map<String, Value>) -> Result<(), String> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let fields = installed_fields(dir, id)?;
+    let path = settings_path(dir, id);
+    let here = saved(&path);
+    values.retain(|k, v| {
+        !here.contains_key(k)
+            && fields
+                .iter()
+                .any(|f| &f.key == k && f.kind == "secret" && fits(f, v).is_ok())
+    });
+    save(&fields, &path, values)
+}
+
 #[derive(Serialize)]
 pub struct PluginSettings {
     pub fields: Vec<SettingField>,
@@ -336,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_neither_holds_nor_replaces_a_secret() {
+    fn secrets_leave_only_on_purpose_and_never_replace_one() {
         let path = temp_file("secrets");
         let dir = path.parent().unwrap();
         std::fs::write(
@@ -346,18 +370,18 @@ mod tests {
         )
         .unwrap();
         let map = |v: Value| v.as_object().unwrap().clone();
-        save(
-            &fields(),
-            &path,
-            map(json!({ "limit": 5, "token": "mine" })),
-        )
-        .unwrap();
+        save(&fields(), &path, map(json!({ "limit": 5 }))).unwrap();
+        let theirs = json!({ "token": "theirs", "limit": 9 });
+        fill_secrets(dir, "demo", map(theirs.clone())).unwrap();
+        assert_eq!(saved(&path), map(json!({ "limit": 5, "token": "theirs" })));
+        fill_secrets(dir, "demo", map(json!({ "token": "another" }))).unwrap();
+        assert_eq!(secrets(&fields(), &path), map(json!({ "token": "theirs" })));
         assert_eq!(
             without_secrets(&fields(), &path),
             map(json!({ "limit": 5 }))
         );
         put_back(dir, "demo", map(json!({ "token": "x", "limit": 7 }))).unwrap();
-        assert_eq!(saved(&path), map(json!({ "limit": 7, "token": "mine" })));
+        assert_eq!(saved(&path), map(json!({ "limit": 7, "token": "theirs" })));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

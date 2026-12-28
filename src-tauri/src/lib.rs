@@ -6,6 +6,7 @@ mod cleanup;
 mod compress;
 mod db;
 mod hls;
+mod pair;
 mod platform;
 mod playlists;
 mod plugins;
@@ -108,6 +109,11 @@ pub fn run() {
             db::set_setting,
             db::reset_database,
             db::app_paths,
+            pair::show_pairing_code,
+            pair::read_pairing_code,
+            pair::join_pairing,
+            pair::accept_pairing,
+            pair::stop_pairing,
             backup::export_backup,
             backup::read_backup,
             backup::restore_backup,
