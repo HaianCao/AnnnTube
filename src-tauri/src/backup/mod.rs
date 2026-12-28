@@ -3,9 +3,13 @@
 //! notes, preferences and which extensions they have. Never in it: videos,
 //! sign-ins, the cookies' browser, and the secret settings of extensions.
 //!
-//! Written when the user asks (`export_backup`). Restoring adds to what is there (`merge`).
+//! Written when the user asks (`export_backup`) or by itself into a folder of
+//! theirs (`schedule`). Restoring adds to what is there (`merge`).
 
 mod merge;
+mod schedule;
+
+pub use schedule::*;
 
 use crate::db::DbState;
 use crate::plugins::{self, registry};

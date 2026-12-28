@@ -56,6 +56,7 @@ pub fn run() {
             plugins::prepare_engine_temp(app.handle());
             compress::reconcile_jobs(app.handle());
             cleanup::run(app.handle());
+            backup::keep_backups(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -110,6 +111,8 @@ pub fn run() {
             backup::export_backup,
             backup::read_backup,
             backup::restore_backup,
+            backup::backup_schedule,
+            backup::set_backup_schedule,
             playlists::list_playlists,
             playlists::create_playlist,
             playlists::rename_playlist,

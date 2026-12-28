@@ -713,6 +713,9 @@ pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), Stri
             tx.execute(&format!("DELETE FROM {t}"), [])
                 .map_err(|e| e.to_string())?;
         }
+        // The backups made so far are left alone from now on: those of the
+        // emptied app must not take their places.
+        remove_setting(&tx, crate::backup::ID_KEY)?;
         tx.commit().map_err(|e| e.to_string())?;
     }
     if let Some(d) = db_path(&app).parent().map(|p| p.join("thumbs")) {
