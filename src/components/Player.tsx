@@ -25,9 +25,11 @@ import { fmtCount, fmtDate, fmtUploadDate, isLive, qualityLabel } from "../media
 import { chooseSubtitleStyle, subtitleCss, useSubtitleStyles } from "../subtitleStyle";
 import { agreeToCaptions, captionChoice, readCaptionChoice, useCaptionServices, useMadeCaptions } from "../captions";
 import { nextLine, type ShownLine } from "../shownLine";
+import { fadeOf, isAsleep, leaveVideo, onSleep, sleepAtEnd, useSleepTimer, wake } from "../sleepTimer";
 import { decodeSubtitle, parseVttCues, srtToVttBlobUrl, type SubtitleCue } from "../subtitles";
 import { ChannelLink } from "./ChannelLink";
 import { VerifiedMark } from "./MediaBadges";
+import { SleepBanner, SleepChoices, SleepState } from "./SleepTimer";
 import {
   ArrowLeftIcon,
   BellIcon,
@@ -172,7 +174,7 @@ export default function Player({
   const toggleMini = mini?.toggle;
   const [topBarVisible, setTopBarVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"main" | "speed" | "enhance" | "cc" | "ccStyle">("main");
+  const [settingsTab, setSettingsTab] = useState<"main" | "speed" | "enhance" | "cc" | "ccStyle" | "sleep">("main");
   const subStyles = useSubtitleStyles();
   const styleOpen = settingsOpen && settingsTab === "ccStyle";
   const [mediaErr, setMediaErr] = useState(false);
@@ -370,6 +372,7 @@ export default function Player({
   const liveSound = useLiveSound(videoRef, playedLater(src), live && !audioSrc);
   // Captions made from the sound, and a voice reading the translation.
   const captionServices = useCaptionServices();
+  const sleep = useSleepTimer();
   const madeChoice = readCaptionChoice(activeSub);
   const [voiceBy, setVoiceBy] = useState<string | null>(null);
   const madeService = captionServices.find((s) => s.id === (voiceBy ?? madeChoice?.service));
@@ -384,7 +387,7 @@ export default function Player({
     lang,
     live,
     voice: speaking,
-    volume: muted ? 0 : volume,
+    volume: muted ? 0 : volume * fadeOf(sleep),
     media: getActiveMedia,
     lengthOf,
     // Paused, an HLS stream would go on from its newest place.
@@ -397,8 +400,8 @@ export default function Player({
       if (madeChoice) setActiveSub("off");
     },
   });
-  /** How loud the video is next to the voice over it. */
-  const under = made.speaking ? UNDER_VOICE : 1;
+  /** How loud the video is next to the voice over it, and falling asleep. */
+  const under = (made.speaking ? UNDER_VOICE : 1) * fadeOf(sleep);
   const underRef = useRef(under);
   underRef.current = under;
   const captionsStarting = made.startingAt !== null && cur >= made.startingAt - 1;
@@ -463,6 +466,21 @@ export default function Player({
     },
     [storageKey],
   );
+
+  // Also a video held for its sound, which would go on by itself.
+  useEffect(
+    () =>
+      onSleep(() => {
+        stopHolding();
+        setNextCountdown(null);
+        setPlaying(false);
+        videoRef.current?.pause();
+        audioRef.current?.pause();
+        persist();
+      }),
+    [stopHolding, persist],
+  );
+  useEffect(() => leaveVideo, [storageKey]);
 
   const togglePlay = useCallback(() => {
     const m = getActiveMedia();
@@ -937,7 +955,7 @@ export default function Player({
     if (pending) {
       pendingSeekRef.current = null;
       v.currentTime = pending.time;
-      if (pending.play) void v.play().catch(() => undefined);
+      if (pending.play && !isAsleep()) void v.play().catch(() => undefined);
       else v.pause();
       return;
     }
@@ -945,7 +963,7 @@ export default function Player({
       if (showResume < lengthOf(v) - 5) v.currentTime = showResume;
       else setShowResume(0);
     }
-    void v.play().catch(() => undefined);
+    if (!isAsleep()) void v.play().catch(() => undefined);
   };
 
   /** A link that expired or was refused mid-play: fetches a fresh one once and
@@ -1057,6 +1075,7 @@ export default function Player({
             style={{ display: "none" }}
             onPlay={() => {
               if (!audioIsMaster) return;
+              wake();
               setPlaying(true);
               setNextCountdown(null);
             }}
@@ -1071,7 +1090,7 @@ export default function Player({
               if (!audioIsMaster || !pending || !a) return;
               pendingSeekRef.current = null;
               a.currentTime = pending.time;
-              void a.play().catch(() => undefined);
+              if (!isAsleep()) void a.play().catch(() => undefined);
             }}
             onWaiting={() => {
               if (!audioIsMaster) holdForAudio();
@@ -1099,7 +1118,7 @@ export default function Player({
             onEnded={() => {
               if (!audioIsMaster) return;
               persist();
-              if (onNext) setNextCountdown(5);
+              if (!sleepAtEnd() && onNext) setNextCountdown(5);
             }}
           />
         )}
@@ -1110,6 +1129,7 @@ export default function Player({
           style={enhancer.videoStyle}
           onClick={onPicture}
           onPlay={() => {
+            wake();
             setPlaying(true);
             // Playing again after the end: the user is not done with this one.
             setNextCountdown(null);
@@ -1153,7 +1173,7 @@ export default function Player({
           onEnded={() => {
             audioRef.current?.pause();
             persist();
-            if (onNext) setNextCountdown(5);
+            if (!sleepAtEnd() && onNext) setNextCountdown(5);
           }}
           playsInline
         />
@@ -1249,6 +1269,7 @@ export default function Player({
             <button onClick={() => setNextCountdown(null)}>{t("player.cancel")}</button>
           </div>
         )}
+        <SleepBanner />
         {osd && (
           <div className="player-osd">
             {osd.icon === "play" && <PlaySolidIcon size={16} />}
@@ -1403,6 +1424,10 @@ export default function Player({
                         <span>{t("player.speed")}</span>
                         <span className="psm-val">{rate}× ›</span>
                       </button>
+                      <button className="psm-row" onClick={() => setSettingsTab("sleep")}>
+                        <span>{t("sleep.title")}</span>
+                        <span className="psm-val"><SleepState /> ›</span>
+                      </button>
                       <button
                         className={`psm-row${audioOnlyMode ? " active" : ""}`}
                         onClick={() => {
@@ -1513,6 +1538,14 @@ export default function Player({
                       ))}
                     </>
                   )}
+                  {settingsTab === "sleep" && (
+                    <>
+                      <button className="psm-head" onClick={() => setSettingsTab("main")}>
+                        ‹ {t("sleep.title")}
+                      </button>
+                      <SleepChoices endless={live} onChosen={() => setSettingsOpen(false)} />
+                    </>
+                  )}
                   {settingsTab === "speed" && (
                     <>
                       <button className="psm-head" onClick={() => setSettingsTab("main")}>
@@ -1539,7 +1572,7 @@ export default function Player({
                 </div>
               )}
               <button
-                className={`ctl-btn${settingsOpen || (enhancer.mode !== "auto" && enhancer.mode !== "off") || activeSub !== "off" || rate !== 1 || audioOnlyMode ? " has-active" : ""}`}
+                className={`ctl-btn${settingsOpen || (enhancer.mode !== "auto" && enhancer.mode !== "off") || activeSub !== "off" || rate !== 1 || audioOnlyMode || sleep.chosen !== null ? " has-active" : ""}`}
                 onClick={() => {
                   setSettingsTab("main");
                   setSettingsOpen((o) => !o);
