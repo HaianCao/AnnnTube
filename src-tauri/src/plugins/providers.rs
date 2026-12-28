@@ -138,6 +138,19 @@ fn entries_in(printed: &str) -> (Vec<Value>, Value) {
     (entries, page)
 }
 
+/// The link of an entry's page. In one yt-dlp has already opened (a link that
+/// leads straight to a video), `url` is its stream, which stops working.
+fn entry_link(entry: &Value) -> Option<&str> {
+    let mut links = [&entry["url"], &entry["webpage_url"]];
+    if entry["formats"].is_array() {
+        links.reverse();
+    }
+    links
+        .into_iter()
+        .filter_map(|u| u.as_str())
+        .find(|u| is_web_link(u))
+}
+
 /// The picture of a page: a square one, as a channel's own is, before a
 /// banner or a video's.
 fn page_picture(page: &Value) -> Option<String> {
@@ -292,17 +305,11 @@ pub fn ytdlp_list(
             })
             .unwrap_or_else(|| "Video".into());
         let title = details::clean_title(&raw_title, uploader.as_deref());
-        let Some(webpage_url) = [&v["url"], &v["webpage_url"]]
-            .into_iter()
-            .filter_map(|u| u.as_str())
-            .find(|u| is_web_link(u))
-            .map(String::from)
-            .or_else(|| {
-                opts.watch_url_template
-                    .as_deref()
-                    .and_then(|t| fill_id_template(t, &id))
-            })
-        else {
+        let Some(webpage_url) = entry_link(&v).map(String::from).or_else(|| {
+            opts.watch_url_template
+                .as_deref()
+                .and_then(|t| fill_id_template(t, &id))
+        }) else {
             continue;
         };
         let ie_key = v["ie_key"].as_str().unwrap_or("");
@@ -492,6 +499,15 @@ mod tests {
         assert_eq!(page["description"], "About");
         assert_eq!(page_picture(&page).as_deref(), Some("https://a.test/me"));
         assert_eq!(page_picture(&Value::Null), None);
+    }
+
+    #[test]
+    fn an_opened_entry_keeps_its_page_not_its_stream() {
+        let mut entry = serde_json::json!({ "url": "https://a.test/v/1", "webpage_url": "https://a.test/list" });
+        assert_eq!(entry_link(&entry), Some("https://a.test/v/1"));
+        entry = serde_json::json!({ "url": "https://cdn.test/x.m3u8", "webpage_url": "https://a.test/v/1", "formats": [] });
+        assert_eq!(entry_link(&entry), Some("https://a.test/v/1"));
+        assert_eq!(entry_link(&serde_json::json!({ "url": "abc" })), None);
     }
 
     #[test]
