@@ -450,13 +450,17 @@ pub(crate) fn record_watch(
         params![path, id],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute(
+    trim_history(&tx).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// Drops the videos watched longest ago past `HISTORY_LIMIT`.
+pub(crate) fn trim_history(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute(
         "DELETE FROM history WHERE id NOT IN \
          (SELECT id FROM history ORDER BY watched_at DESC, id DESC LIMIT ?1)",
         params![HISTORY_LIMIT],
     )
-    .map_err(|e| e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -630,6 +634,17 @@ pub fn remove_setting(conn: &Connection, key: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Does `work`, all of it or nothing.
+pub(crate) fn at_once<T>(
+    conn: &Connection,
+    work: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let done = work()?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(done)
+}
+
 #[tauri::command]
 pub fn get_setting(key: String, db: State<'_, DbState>) -> Result<String, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
@@ -651,16 +666,21 @@ pub fn set_setting(
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         write_setting(&conn, &key, &value)?;
     }
+    setting_changed(&app, &key, &value);
+    Ok(())
+}
+
+/// Tells those who keep a setting of their own that it is another now.
+pub(crate) fn setting_changed(app: &AppHandle, key: &str, value: &str) {
     if key == "library_root" {
-        sync_library_root_hint(&app, &value);
+        sync_library_root_hint(app, value);
     }
     if key == crate::plugins::UI_LANG_KEY {
-        crate::plugins::set_ui_language(&value);
+        crate::plugins::set_ui_language(value);
     }
     if key == crate::plugins::providers::SEARCH_LIMIT_KEY {
-        crate::plugins::providers::set_search_limit(&value);
+        crate::plugins::providers::set_search_limit(value);
     }
-    Ok(())
 }
 
 // Off the UI thread: touches the disk or spawns a process.

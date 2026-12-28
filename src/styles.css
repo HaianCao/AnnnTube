@@ -2404,7 +2404,7 @@ select option {
 .follow-chip-btn:hover { border-color: var(--border-hover); }
 
 /* ---------- The user's playlists ---------- */
-.playlist-dialog { max-width: 400px; }
+.small-dialog { max-width: 400px; }
 .playlist-video { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .playlist-choices { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; margin: 0 -8px; }
 .playlist-choice {
@@ -2413,7 +2413,7 @@ select option {
 .playlist-choice:hover { background: var(--panel-2); }
 .playlist-choice input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
 .playlist-choice-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.playlist-dialog .field-row .btn { flex: none; }
+.small-dialog .field-row .btn { flex: none; }
 .playlist-head {
   display: flex; align-items: center; flex-wrap: wrap; gap: 14px 18px; margin: 14px 0 14px; padding-bottom: 16px;
   border-bottom: 1px solid var(--border);

@@ -1,38 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useEscape } from "../a11y";
+import { useState, type FormEvent } from "react";
 import type { SavedVideo } from "../api";
 import type { Playlists } from "../hooks/usePlaylists";
 import { useI18n } from "../i18n";
-import { CloseIcon, PlusIcon } from "./Icons";
+import { Dialog } from "./Dialog";
+import { PlusIcon } from "./Icons";
 
 const NAME_LENGTH = 100;
-
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const { t } = useI18n();
-  const ref = useRef<HTMLDivElement>(null);
-  useEscape(onClose);
-  // Closing gives the focus back to what opened it.
-  useEffect(() => {
-    const opener = document.activeElement;
-    ref.current?.querySelector<HTMLElement>("input")?.focus();
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, []);
-  return (
-    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal-card playlist-dialog" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
-        <div className="modal-head">
-          <h3>{title}</h3>
-          <button className="ghost-btn icon-only" onClick={onClose} title={t("app.close")} aria-label={t("app.close")}>
-            <CloseIcon size={14} />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
 
 /** Which lists a video is in, each checked or not at once, and a new one for it. */
 export function SaveDialog({ video, playlists, onClose }: { video: SavedVideo; playlists: Playlists; onClose: () => void }) {

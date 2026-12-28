@@ -2,7 +2,7 @@
 //! where the videos are is kept, with what a card shows of them. Watch later
 //! is one of the lists: always there, and named by the interface.
 
-use crate::db::{valid_details, DbState, RemoteMediaMeta, WATCHED_SHARE};
+use crate::db::{at_once, valid_details, DbState, RemoteMediaMeta, WATCHED_SHARE};
 use crate::plugins::LinkKeys;
 use crate::utils::{is_web_link, now_ms};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -54,14 +54,6 @@ fn valid_name(name: &str) -> Result<String, String> {
         return Err(err!("playlist.noName"));
     }
     Ok(name)
-}
-
-/// Does `work`, all of it or nothing.
-fn at_once<T>(conn: &Connection, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let done = work()?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(done)
 }
 
 /// Notes that a list changed; an error when it is not there.
