@@ -300,7 +300,10 @@ export default function App() {
   const checkAutoLoadRef = useRef<() => void>(() => {});
 
   const [searchFocused, setSearchFocused] = useState(false);
-  const { maximized, draggingOver } = useWindowFrame((paths) => setImportModal({ paths }));
+  const { maximized, draggingOver } = useWindowFrame((paths) => {
+    // Not on top of a dialog that is about something else.
+    if (importModal || !document.querySelector("[aria-modal='true']")) setImportModal({ paths });
+  });
 
   useEffect(() => {
     if (view === "queue" && !caps.compress) setView("home");

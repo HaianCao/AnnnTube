@@ -2411,7 +2411,6 @@ select option {
 .backup-error { white-space: pre-line; }
 .pair-code { align-self: center; width: min(280px, 100%); border-radius: 12px; image-rendering: pixelated; }
 .pair-digits { align-self: center; font-size: 30px; font-weight: 700; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
-.pair-drop { border: 1px dashed var(--border-hover); border-radius: 12px; padding: 26px 16px; text-align: center; }
 .playlist-video { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .playlist-choices { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; margin: 0 -8px; }
 .playlist-choice {

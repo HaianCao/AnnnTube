@@ -263,10 +263,13 @@ fn host(
 /// The code in a picture the user chose; see `code::read_picture`.
 #[tauri::command(async)]
 pub fn read_pairing_code(request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let tauri::ipc::InvokeBody::Raw(picture) = request.body() else {
-        return Err("pairing code: expected bytes".into());
+    let text = match request.body() {
+        tauri::ipc::InvokeBody::Raw(picture) => code::read_picture(picture)?,
+        // The other way the page can be answered, when the first is blocked.
+        tauri::ipc::InvokeBody::Json(list) => {
+            code::read_picture(&Vec::<u8>::deserialize(list).map_err(|e| e.to_string())?)?
+        }
     };
-    let text = code::read_picture(picture)?;
     Code::parse(&text).map(|_| text)
 }
 

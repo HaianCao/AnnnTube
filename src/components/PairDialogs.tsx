@@ -177,7 +177,7 @@ export function ReadCodeDialog({ onClose }: { onClose: () => void }) {
       <div className="modal-body">
         {now.type === "picture" && (
           <>
-            <div className="pair-drop">{t("pair.paste")}</div>
+            <div>{t("pair.paste")}</div>
             {now.error && <div className="ctx-danger" role="alert">{now.error}</div>}
             <KeysChoice on={keys} onChange={setKeys} />
             <input
