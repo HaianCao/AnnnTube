@@ -255,6 +255,32 @@ pub fn save(
     crate::utils::write_atomic(path, &json).map_err(|e| format!("Could not save the settings: {e}"))
 }
 
+/// The saved values of the fields that are no secret, for a backup.
+pub fn without_secrets(fields: &[SettingField], path: &Path) -> Map<String, Value> {
+    let mut values = saved(path);
+    values.retain(|k, v| {
+        fields
+            .iter()
+            .any(|f| &f.key == k && f.kind != "secret" && fits(f, v).is_ok())
+    });
+    values
+}
+
+/// Puts values from a backup back, those the installed extension still has a
+/// field for. Its secrets stay as they are.
+pub fn put_back(dir: &Path, id: &str, mut values: Map<String, Value>) -> Result<(), String> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let fields = installed_fields(dir, id)?;
+    values.retain(|k, v| {
+        fields
+            .iter()
+            .any(|f| &f.key == k && f.kind != "secret" && fits(f, v).is_ok())
+    });
+    save(&fields, &settings_path(dir, id), values)
+}
+
 #[derive(Serialize)]
 pub struct PluginSettings {
     pub fields: Vec<SettingField>,
@@ -307,6 +333,32 @@ mod tests {
               "options": [{ "value": "en", "label": "English" }, { "value": "vi", "label": "Tiếng Việt" }] }
         ]))
         .unwrap()
+    }
+
+    #[test]
+    fn a_backup_neither_holds_nor_replaces_a_secret() {
+        let path = temp_file("secrets");
+        let dir = path.parent().unwrap();
+        std::fs::write(
+            dir.join("demo.json"),
+            json!({ "id": "demo", "name": "Demo", "version": "1.0.0", "author": "A", "description": "D", "icon": "", "domains": [], "settings": fields() })
+                .to_string(),
+        )
+        .unwrap();
+        let map = |v: Value| v.as_object().unwrap().clone();
+        save(
+            &fields(),
+            &path,
+            map(json!({ "limit": 5, "token": "mine" })),
+        )
+        .unwrap();
+        assert_eq!(
+            without_secrets(&fields(), &path),
+            map(json!({ "limit": 5 }))
+        );
+        put_back(dir, "demo", map(json!({ "token": "x", "limit": 7 }))).unwrap();
+        assert_eq!(saved(&path), map(json!({ "limit": 7, "token": "mine" })));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn temp_file(name: &str) -> PathBuf {

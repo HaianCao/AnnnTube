@@ -1,5 +1,6 @@
 #[macro_use]
 mod errors;
+mod backup;
 mod captions;
 mod cleanup;
 mod compress;
@@ -106,6 +107,9 @@ pub fn run() {
             db::set_setting,
             db::reset_database,
             db::app_paths,
+            backup::export_backup,
+            backup::read_backup,
+            backup::restore_backup,
             playlists::list_playlists,
             playlists::create_playlist,
             playlists::rename_playlist,

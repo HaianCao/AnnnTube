@@ -12,7 +12,7 @@ use tauri::{AppHandle, State};
 
 /// The id of Watch later, which has no row of its own. The latest added comes
 /// first there; the other lists grow at their end.
-const LATER: &str = "later";
+pub(crate) const LATER: &str = "later";
 const NAME_CHARS: usize = 100;
 
 /// A video as the interface knows it.
@@ -40,7 +40,7 @@ pub struct Playlist {
 }
 
 /// One video has one key, whichever of its links it was found by.
-fn key(keys: &LinkKeys, uri: &str) -> String {
+pub(crate) fn key(keys: &LinkKeys, uri: &str) -> String {
     if is_web_link(uri) {
         keys.key(uri)
     } else {
@@ -48,7 +48,7 @@ fn key(keys: &LinkKeys, uri: &str) -> String {
     }
 }
 
-fn valid_name(name: &str) -> Result<String, String> {
+pub(crate) fn valid_name(name: &str) -> Result<String, String> {
     let name: String = name.trim().chars().take(NAME_CHARS).collect();
     if name.is_empty() {
         return Err(err!("playlist.noName"));

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicUsize;
 
 /// How many can be followed: each is asked for again every few hours.
-const MAX_FOLLOWS: i64 = 300;
+pub(crate) const MAX_FOLLOWS: i64 = 300;
 /// How many entries of one are read at a time.
 const PAGE: u32 = 24;
 /// Entries kept of each, besides those its page has now.
