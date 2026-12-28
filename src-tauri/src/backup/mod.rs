@@ -378,9 +378,12 @@ fn drop_local(backup: &mut Backup) {
     }
     backup.history.retain(|w| is_web_link(&w.path));
     backup.progress.retain(|p| is_web_link(&p.path));
-    for list in &mut backup.playlists {
+    // Nor lists with nothing else in them.
+    backup.playlists.retain_mut(|list| {
+        let had = !list.videos.is_empty();
         list.videos.retain(|v| is_web_link(&v.uri));
-    }
+        list.id == crate::playlists::LATER || !had || !list.videos.is_empty()
+    });
 }
 
 /// What another computer of the user gets.
@@ -605,7 +608,9 @@ mod tests {
              INSERT INTO media_meta(uri,source_id,title,updated_at) VALUES('/v/a.mp4','local','A',1);
              INSERT INTO playlist_items(playlist,link,uri,source_id,title,media_kind,added_at,place)
              VALUES('later','a','D:\\v\\a.mp4','local','A','video',1,1),
-                   ('later','b','https://t.test/1','tube','B','video',1,2);",
+                   ('later','b','https://t.test/1','tube','B','video',1,2),
+                   ('mine','a','D:\\v\\a.mp4','local','A','video',1,1);
+             INSERT INTO playlists(id,name,created_at,updated_at) VALUES('mine','Mine',1,1), ('none','None',1,1);",
         )
         .unwrap();
         let mut backup = collect(&conn, Vec::new(), 5).unwrap();
@@ -614,6 +619,8 @@ mod tests {
         assert_eq!(backup.history.len() + backup.media.len(), 0);
         assert_eq!(backup.playlists[0].videos.len(), 1);
         assert_eq!(backup.playlists[0].videos[0].title, "B");
+        let ids: Vec<&str> = backup.playlists.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, ["later", "none"]);
     }
 
     #[test]

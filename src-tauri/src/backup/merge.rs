@@ -129,6 +129,7 @@ pub(super) fn merge(
         .map_err(sql)?;
     }
 
+    // What only one of them knows, as the user's notes, is kept from either.
     for m in &backup.media {
         if !is_uri(&m.uri) || !is_source(&m.source_id) {
             continue;
@@ -137,12 +138,15 @@ pub(super) fn merge(
             "INSERT INTO media_meta(uri,source_id,title,description,tags,subtitle_path,thumbnail,duration,updated_at,details,media_kind)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
              ON CONFLICT(uri) DO UPDATE SET
-               source_id=?2, title=CASE WHEN ?3<>'' THEN ?3 ELSE title END,
-               description=?4, tags=?5, subtitle_path=COALESCE(?6,subtitle_path),
-               thumbnail=COALESCE(?7,thumbnail),
-               duration=CASE WHEN ?8>0 THEN ?8 ELSE duration END, updated_at=?9,
-               details=COALESCE(?10,details), media_kind=COALESCE(?11,media_kind)
-             WHERE excluded.updated_at > media_meta.updated_at",
+               title=CASE WHEN ?3<>'' AND (?9>updated_at OR title='') THEN ?3 ELSE title END,
+               duration=CASE WHEN ?8>0 AND (?9>updated_at OR duration<=0) THEN ?8 ELSE duration END,
+               description=CASE WHEN ?9>updated_at THEN COALESCE(?4,description) ELSE COALESCE(description,?4) END,
+               tags=CASE WHEN ?9>updated_at THEN COALESCE(?5,tags) ELSE COALESCE(tags,?5) END,
+               subtitle_path=CASE WHEN ?9>updated_at THEN COALESCE(?6,subtitle_path) ELSE COALESCE(subtitle_path,?6) END,
+               thumbnail=CASE WHEN ?9>updated_at THEN COALESCE(?7,thumbnail) ELSE COALESCE(thumbnail,?7) END,
+               details=CASE WHEN ?9>updated_at THEN COALESCE(?10,details) ELSE COALESCE(details,?10) END,
+               media_kind=CASE WHEN ?9>updated_at THEN COALESCE(?11,media_kind) ELSE COALESCE(media_kind,?11) END,
+               updated_at=MAX(?9,updated_at)",
             params![
                 m.uri,
                 m.source_id,
@@ -386,18 +390,28 @@ mod tests {
 
     #[test]
     fn what_the_newer_one_lacks_is_kept() {
-        let meta = "INSERT INTO media_meta(uri,source_id,title,subtitle_path,duration,updated_at)";
+        let meta = "INSERT INTO media_meta(uri,source_id,title,subtitle_path,duration,updated_at,description,tags)";
         let from = db(&format!(
-            "{meta} VALUES('https://t.test/1','tube','',NULL,0,9);"
+            "{meta} VALUES('https://t.test/1','tube','',NULL,0,9,NULL,NULL);"
         ));
         let to = db(&format!(
-            "{meta} VALUES('https://t.test/1','tube','A','D:\\a.srt',60,1);"
+            "{meta} VALUES('https://t.test/1','tube','A','D:\\a.srt',60,1,'My notes','x');"
         ));
         let backup = collect(&from, Vec::new(), 20).unwrap();
         merge(&to, &LinkKeys::default(), &backup, 20).unwrap();
         assert_eq!(
-            all(&to, "SELECT title||subtitle_path||CAST(duration AS INTEGER)||updated_at FROM media_meta"),
-            ["AD:\\a.srt609"]
+            all(&to, "SELECT title||subtitle_path||CAST(duration AS INTEGER)||updated_at||description||tags FROM media_meta"),
+            ["AD:\\a.srt609My notesx"]
+        );
+        // The other way round too: the older one has the notes.
+        let backup = collect(&to, Vec::new(), 20).unwrap();
+        merge(&from, &LinkKeys::default(), &backup, 20).unwrap();
+        assert_eq!(
+            all(
+                &from,
+                "SELECT title||description||tags||updated_at FROM media_meta"
+            ),
+            ["AMy notesx9"]
         );
     }
 
