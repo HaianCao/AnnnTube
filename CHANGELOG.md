@@ -14,6 +14,7 @@ What users notice in each version. Versions follow
 - Home also shows what is new from the channels you follow.
 - Playlists of your own, with videos of the library and of any source. Save on a video shows the lists it is in and makes new ones. A list plays in order or shuffled, and its videos are dragged into any order, in Watch Later too, as are the lists themselves. A video that cannot be opened is passed over.
 - Settings can save your playlists, follows, history, progress and preferences to a file and restore them, on another computer too. Restoring adds to what is there and can install the extensions you had. A backup can also be made by itself, every day or week, into a folder you choose. Sign-ins, API keys and videos are not part of it.
+- Two computers on the same network can bring their data together: one shows a QR code, the other reads it from a picture, and the first one agrees. It goes from one to the other directly, encrypted. API keys can go along; sign-ins do not.
 
 ### Changed
 

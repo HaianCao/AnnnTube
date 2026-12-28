@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   getEngineStatus,
   installMarketplaceExtension,
@@ -16,20 +16,27 @@ import { Dialog } from "./Dialog";
 type Step = { at: "asking" | "working" } | { at: "done"; text: string; failed: string[] };
 
 interface Props {
-  path: string;
+  /** The file, or null for what another computer sent. */
+  path: string | null;
   info: BackupInfo;
+  title: string;
+  /** Whether the settings there are used, until the user says otherwise. */
+  usePrefs: boolean;
+  /** Adds it at once when there is nothing to choose: it was agreed to. */
+  atOnce?: boolean;
   onClose: () => void;
 }
 
 /** Says what a backup holds and adds it, with the extensions wanted. */
-export function RestoreDialog({ path, info, onClose }: Props) {
+export function RestoreDialog({ path, info, title, usePrefs, atOnce = false, onClose }: Props) {
   const { t, lang } = useI18n();
   const caps = useCapabilities();
   const missing = info.extensions.filter((e) => !e.installed);
-  const [prefs, setPrefs] = useState(true);
+  const [prefs, setPrefs] = useState(usePrefs);
   const [wanted, setWanted] = useState(() => new Set(missing.map((e) => e.id)));
   const [step, setStep] = useState<Step>({ at: "asking" });
   const [error, setError] = useState("");
+  const signIn = info.extensions.filter((e) => e.sign_in).map((e) => e.name);
 
   const restore = async () => {
     setStep({ at: "working" });
@@ -60,6 +67,12 @@ export function RestoreDialog({ path, info, onClose }: Props) {
       setStep({ at: "asking" });
     }
   };
+  const started = useRef(false);
+  useEffect(() => {
+    if (!atOnce || missing.length > 0 || started.current) return;
+    started.current = true;
+    void restore();
+  });
   // The whole page reads the data again, in the restored language and theme.
   const close = () => {
     if (step.at === "done") window.location.reload();
@@ -73,7 +86,7 @@ export function RestoreDialog({ path, info, onClose }: Props) {
     });
 
   return (
-    <Dialog title={t("backup.restoreTitle")} onClose={close}>
+    <Dialog title={title} onClose={close}>
       <div className="modal-body">
         {step.at === "done" ? (
           <>
@@ -84,7 +97,11 @@ export function RestoreDialog({ path, info, onClose }: Props) {
                 {step.failed.map((f) => <div key={f}>{f}</div>)}
               </div>
             )}
-            <div className="setting-desc">{t("backup.signInAgain")}</div>
+            {(path !== null || signIn.length > 0) && (
+              <div className="setting-desc">
+                {path !== null ? t("backup.signInAgain") : t("pair.signIn", { names: signIn.join(", ") })}
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -100,7 +117,7 @@ export function RestoreDialog({ path, info, onClose }: Props) {
             <div className="playlist-choices">
               <label className="playlist-choice">
                 <input type="checkbox" checked={prefs} onChange={(e) => setPrefs(e.target.checked)} />
-                <span>{t("backup.withPrefs")}</span>
+                <span>{path === null ? t("pair.withPrefs") : t("backup.withPrefs")}</span>
               </label>
               {missing.length > 0 && <div className="setting-desc backup-missing">{t("backup.install")}</div>}
               {missing.map((e) => (
@@ -121,7 +138,7 @@ export function RestoreDialog({ path, info, onClose }: Props) {
           <>
             <button className="ghost-btn" disabled={step.at === "working"} onClick={close}>{t("progress.cancel")}</button>
             <button className="primary-btn" disabled={step.at === "working"} onClick={() => void restore()}>
-              {step.at === "working" ? t("backup.working") : t("backup.restore")}
+              {step.at === "working" ? t("backup.working") : path === null ? t("pair.add") : t("backup.restore")}
             </button>
           </>
         )}

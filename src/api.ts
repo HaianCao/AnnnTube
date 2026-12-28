@@ -144,7 +144,7 @@ export interface BackupInfo {
   follows: number;
   playlists: number;
   watched: number;
-  extensions: { id: string; name: string; installed: boolean }[];
+  extensions: { id: string; name: string; installed: boolean; sign_in: boolean }[];
 }
 export interface BackupSchedule {
   dir: string;
@@ -156,9 +156,41 @@ export interface BackupSchedule {
 export const exportBackup = (path: string) => invoke<void>("export_backup", { path });
 /** What a backup holds, before it is restored. */
 export const readBackup = (path: string) => invoke<BackupInfo>("read_backup", { path });
-/** Adds what a backup holds to what is here; how much of it is new. */
-export const restoreBackup = (path: string, settings: boolean) =>
+/** Adds what a backup, or (null) another computer, holds to what is here; how
+ * much of it is new. */
+export const restoreBackup = (path: string | null, settings: boolean) =>
   invoke<{ follows: number; playlists: number; watched: number; settings: Record<string, string> }>("restore_backup", { path, settings });
+export type PairEvent =
+  | { type: "ask"; name: string; digits: string }
+  | { type: "waiting"; digits: string }
+  | { type: "exchanging" }
+  | { type: "received"; name: string; info: BackupInfo }
+  | { type: "failed"; error: string };
+const pairChannel = (onEvent: (e: PairEvent) => void) => {
+  const channel = new Channel<PairEvent>();
+  channel.onmessage = (e) => onEvent(e.type === "failed" ? { ...e, error: errorText(e.error) } : e);
+  return channel;
+};
+/** One after the other: ending the last must not end the one begun after it. */
+let pairTurn: Promise<unknown> = Promise.resolve();
+const inPairTurn = <T>(work: () => Promise<T>): Promise<T> => {
+  const done = pairTurn.then(work, work);
+  pairTurn = done;
+  return done;
+};
+/** Has another computer connect to this one; `squares` is the QR code to show
+ * it, row by row, '1' for a dark one. */
+export const showPairingCode = (onEvent: (e: PairEvent) => void) =>
+  inPairTurn(() =>
+    invoke<{ side: number; squares: string; minutes: number }>("show_pairing_code", { onEvent: pairChannel(onEvent) }),
+  );
+/** The code in a picture: its width in four bytes, then how light each point is. */
+export const readPairingCode = (picture: Uint8Array) => invoke<string>("read_pairing_code", picture);
+/** `keys`: sends the API keys here too. */
+export const joinPairing = (code: string, keys: boolean, onEvent: (e: PairEvent) => void) =>
+  inPairTurn(() => invoke<void>("join_pairing", { code, keys, onEvent: pairChannel(onEvent) }));
+export const acceptPairing = (keys: boolean) => invoke<void>("accept_pairing", { keys });
+export const stopPairing = () => inPairTurn(() => invoke<void>("stop_pairing"));
 export const backupSchedule = () => invoke<BackupSchedule>("backup_schedule");
 export const setBackupSchedule = (dir: string, every: BackupSchedule["every"]) =>
   invoke<BackupSchedule>("set_backup_schedule", { dir, every });

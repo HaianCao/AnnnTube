@@ -11,6 +11,7 @@ import {
 import { errorText, useI18n } from "../i18n";
 import { fmtDate } from "../mediaFormat";
 import { DownloadIcon, FolderIcon, HardDriveIcon, RefreshIcon } from "./Icons";
+import { ReadCodeDialog, ShowCodeDialog } from "./PairDialogs";
 import { RestoreDialog } from "./RestoreDialog";
 
 const FILES = [{ name: "AnnnTube", extensions: ["json"] }];
@@ -22,6 +23,7 @@ export function BackupCard({ onError }: { onError: (msg: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [found, setFound] = useState<{ path: string; info: BackupInfo } | null>(null);
+  const [pairing, setPairing] = useState<"show" | "read" | null>(null);
 
   useEffect(() => {
     void backupSchedule().then(setSchedule).catch(() => undefined);
@@ -118,9 +120,21 @@ export function BackupCard({ onError }: { onError: (msg: string) => void }) {
           </button>
         </div>
       )}
+      <div className="setting-row">
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <div className="setting-label">{t("pair.title")}</div>
+          <div className="setting-desc">{t("pair.desc")}</div>
+        </div>
+        <div className="setting-actions">
+          <button className="ghost-btn" onClick={() => setPairing("show")}>{t("pair.show")}</button>
+          <button className="ghost-btn" onClick={() => setPairing("read")}>{t("pair.read")}</button>
+        </div>
+      </div>
       {found && (
-        <RestoreDialog {...found} onClose={() => setFound(null)} />
+        <RestoreDialog {...found} title={t("backup.restoreTitle")} usePrefs onClose={() => setFound(null)} />
       )}
+      {pairing === "show" && <ShowCodeDialog onClose={() => setPairing(null)} />}
+      {pairing === "read" && <ReadCodeDialog onClose={() => setPairing(null)} />}
     </section>
   );
 }
