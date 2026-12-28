@@ -1303,14 +1303,14 @@ export default function App() {
   /** What the player goes on to after `now`: the next of the user's list it was
    * opened from; inside a playlist or series its next entry (the
    * next episode); else an online video like it, or the library's next. */
-  const nextUp = (now: VideoItem): { onNext?: () => void; nextTitle?: string } => {
+  const nextUp = (now: VideoItem): { onNext?: () => void; nextTitle?: string; passesOver?: boolean } => {
     const key = sameLinkKey(uriOf(now));
     const queue = queueRef.current;
     const place = queue ? queue.videos.findIndex((v) => sameLinkKey(uriOf(v)) === key) : -1;
     if (queue && place >= 0) {
       // Without those taken out of the list since.
       const rest = queue.videos.slice(place + 1).filter((v) => playlists.has(uriOf(v), queue.listId));
-      if (rest.length > 0) return { onNext: () => void goOn(rest), nextTitle: rest[0].name };
+      if (rest.length > 0) return { onNext: () => void goOn(rest), nextTitle: rest[0].name, passesOver: true };
     }
     const list = openItems ?? playedFromRef.current;
     const at = list.findIndex((i) => i.webpage_url === now.mediaKey);

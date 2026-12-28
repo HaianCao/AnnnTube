@@ -81,6 +81,26 @@ describe("Player", () => {
     expect(v.currentTime).toBe(70);
   });
 
+  it("goes on by itself when one of a list cannot be played, and only then", async () => {
+    fakeBackend(handlers);
+    const onNext = vi.fn();
+    const { container, rerender } = renderApp(null);
+    const at = (key: string, passesOver: boolean) => (
+      <I18nProvider>
+        <Player path={`http://127.0.0.1/${key}`} mediaKey={key} title={key} onNext={onNext} passesOver={passesOver} onBack={vi.fn()} onClose={vi.fn()} />
+      </I18nProvider>
+    );
+    rerender(at("a", false));
+    await tick();
+    fireEvent.error(video(container));
+    expect(container.querySelectorAll(".resume-banner")).toHaveLength(1);
+    rerender(at("b", true));
+    await tick();
+    fireEvent.error(video(container));
+    expect(container.textContent).toContain("Next episode in 5s");
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  }, 10_000);
+
   it("keeps the sound going when only that is wanted", async () => {
     fakeBackend(handlers);
     const { container, rerender } = renderApp(null);

@@ -79,6 +79,8 @@ interface Props {
   onDownload?: () => void;
   onNext?: () => void;
   nextTitle?: string;
+  /** Goes on to the next by itself when this one cannot be played. */
+  passesOver?: boolean;
   /** Asks for a fresh stream link; false when there is none. */
   onReloadStream?: () => Promise<boolean>;
   /** The source it is from, for the link to its channel. */
@@ -144,6 +146,7 @@ export default function Player({
   onDownload,
   onNext,
   nextTitle,
+  passesOver = false,
   onReloadStream,
   sourceId = "local",
   follow,
@@ -555,6 +558,14 @@ export default function Player({
     flashOsd(next ? "mute" : "vol", next ? t("player.muted") : t("player.unmuted"));
   }, [muted, volume, changeVolume, getActiveMedia, flashOsd, t]);
 
+  /** It cannot be played: says so, and that the next one of the list comes. */
+  const giveUp = () => {
+    setMediaErr(true);
+    if (passesOver && onNext && !isAsleep()) setNextCountdown(5);
+  };
+  const giveUpRef = useRef(giveUp);
+  giveUpRef.current = giveUp;
+
   /** Asks for a fresh link and goes on from here, or shows that it broke. */
   const reloadStream = async () => {
     if (!onReloadStream) return;
@@ -564,7 +575,7 @@ export default function Player({
     pendingSeekRef.current = !live && place?.key === key && place.time > 3 ? { time: place.time, play: true } : null;
     const ok = await onReloadStream().catch(() => false);
     if (playingKey.current !== key) return;
-    if (!ok) setMediaErr(true);
+    if (!ok) giveUp();
     // The same link again: nothing changes for the element, so ask it to retry.
     else if (videoRef.current?.error && !liveSound.again()) videoRef.current.load();
   };
@@ -669,7 +680,7 @@ export default function Player({
         if (v && v.readyState >= 1 && v.currentTime < 2) v.currentTime = pos;
       }
     })().catch(() => {
-      if (alive) setMediaErr(true);
+      if (alive) giveUpRef.current();
     });
     return () => {
       alive = false;
@@ -977,14 +988,14 @@ export default function Player({
       void reloadStream();
       return;
     }
-    setMediaErr(true);
+    giveUp();
   };
 
   // Going to the corner: nothing to keep there when it has ended or cannot play.
   const onCorner = () => {
     persist();
     setSettingsOpen(false);
-    if (mediaErr || (getActiveMedia()?.ended && nextCountdown === null)) onClose();
+    if (nextCountdown === null && (mediaErr || getActiveMedia()?.ended)) onClose();
   };
   const onCornerRef = useRef(onCorner);
   onCornerRef.current = onCorner;
@@ -1234,6 +1245,7 @@ export default function Player({
                 <button
                   onClick={() => {
                     setMediaErr(false);
+                    setNextCountdown(null);
                     void reloadStream();
                   }}
                 >
