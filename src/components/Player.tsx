@@ -1220,59 +1220,61 @@ export default function Player({
             </div>
           );
         })()}
-        {captionError && !mediaErr && (
-          <div className="resume-banner" role="alert">
-            <span>{captionError}</span>
-            <button onClick={() => setCaptionError("")}>{t("captions.close")}</button>
-          </div>
-        )}
-        {mediaErr && (
-          <div className="resume-banner">
-            <span>{t(isRemote ? "player.streamErr" : "player.fileErr")}</span>
-            {onReloadStream && (
+        <div className="player-banners">
+          {captionError && !mediaErr && (
+            <div className="resume-banner" role="alert">
+              <span>{captionError}</span>
+              <button onClick={() => setCaptionError("")}>{t("captions.close")}</button>
+            </div>
+          )}
+          {mediaErr && (
+            <div className="resume-banner">
+              <span>{t(isRemote ? "player.streamErr" : "player.fileErr")}</span>
+              {onReloadStream && (
+                <button
+                  onClick={() => {
+                    setMediaErr(false);
+                    void reloadStream();
+                  }}
+                >
+                  {t("player.reloadStream")}
+                </button>
+              )}
+            </div>
+          )}
+          {showResume > 3 && (
+            <div className="resume-banner">
+              {t("player.resumeFrom", { time: fmtDuration(showResume) })}
+              <button onClick={() => setShowResume(0)}>OK</button>
               <button
                 onClick={() => {
-                  setMediaErr(false);
-                  void reloadStream();
+                  const m = getActiveMedia();
+                  if (m) m.currentTime = 0;
+                  setShowResume(0);
                 }}
               >
-                {t("player.reloadStream")}
+                {t("player.fromStart")}
               </button>
-            )}
-          </div>
-        )}
-        {showResume > 3 && (
-          <div className="resume-banner">
-            {t("player.resumeFrom", { time: fmtDuration(showResume) })}
-            <button onClick={() => setShowResume(0)}>OK</button>
-            <button
-              onClick={() => {
-                const m = getActiveMedia();
-                if (m) m.currentTime = 0;
-                setShowResume(0);
-              }}
-            >
-              {t("player.fromStart")}
-            </button>
-          </div>
-        )}
-        {nextCountdown != null && onNext && (
-          <div className="resume-banner">
-            <span>
-              {t("player.nextIn", { s: nextCountdown })}{nextTitle ? `: ${nextTitle}` : ""}
-            </span>
-            <button
-              onClick={() => {
-                setNextCountdown(null);
-                onNext();
-              }}
-            >
-              {t("player.playNow")}
-            </button>
-            <button onClick={() => setNextCountdown(null)}>{t("player.cancel")}</button>
-          </div>
-        )}
-        <SleepBanner />
+            </div>
+          )}
+          {nextCountdown != null && onNext && (
+            <div className="resume-banner">
+              <span>
+                {t("player.nextIn", { s: nextCountdown })}{nextTitle ? `: ${nextTitle}` : ""}
+              </span>
+              <button
+                onClick={() => {
+                  setNextCountdown(null);
+                  onNext();
+                }}
+              >
+                {t("player.playNow")}
+              </button>
+              <button onClick={() => setNextCountdown(null)}>{t("player.cancel")}</button>
+            </div>
+          )}
+          <SleepBanner />
+        </div>
         {osd && (
           <div className="player-osd">
             {osd.icon === "play" && <PlaySolidIcon size={16} />}

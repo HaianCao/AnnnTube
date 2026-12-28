@@ -290,7 +290,7 @@ export function ShortsPlayer({
               />
             ))}
           </div>
-          <SleepBanner />
+          <div className="player-banners"><SleepBanner /></div>
         </div>
 
         <div className="shorts-nav-col" data-tour="shorts-buttons">
