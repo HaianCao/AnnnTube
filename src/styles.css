@@ -599,6 +599,8 @@ select option {
 }
 .resume-banner button:last-child { background: rgba(255, 255, 255, 0.16); font-weight: 500; }
 .resume-banner button:hover { opacity: 0.9; }
+/* Placed from the middle, it would only get half of the narrow picture. */
+.shorts-frame .resume-banner { width: max-content; max-width: calc(100% - 12px); }
 
 .player-osd {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);

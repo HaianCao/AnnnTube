@@ -1,6 +1,6 @@
 // The sleep timer: pauses what plays after a while, or when the video ends.
-// One for the whole app, so it goes on from one video to the next and into
-// the corner. It is not kept when the app closes.
+// One for the whole app, so it goes on from one video to the next, into the
+// corner and to Shorts. It is not kept when the app closes.
 
 import { useSyncExternalStore } from "react";
 

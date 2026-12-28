@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
 import Player from "../../components/Player";
+import { ShortsPlayer } from "../../components/ShortsPlayer";
 import { I18nProvider } from "../../i18n";
+import { fromRemoteSearch } from "../../media/adapter";
 import { setSleepTimer } from "../../sleepTimer";
 import { fakeBackend, renderApp } from "./harness";
 
@@ -20,6 +22,9 @@ beforeEach(() => {
     add_history: () => null,
     save_progress: () => null,
     get_progress: () => 0,
+    upsert_media_meta: () => null,
+    plugin_resolve: (a) => ({ webpage_url: a.url, plugin_id: "demo", title: "x", stream_url: "https://cdn/x", duration: 20 }),
+    remote_proxy_url: () => "http://127.0.0.1/remote",
   });
 });
 afterEach(() => {
@@ -116,5 +121,21 @@ describe("sleep timer", () => {
     fireEvent.ended(video());
     await countDown();
     expect(onNext).toHaveBeenCalled();
+  });
+
+  it("stops Shorts too", async () => {
+    const short = fromRemoteSearch({
+      id: "a", plugin_id: "demo", plugin_name: "Demo", title: "a", webpage_url: "https://example.com/a", thumbnail: null,
+      duration: 20, uploader: null, media_kind: "short", tags: [], score: 1,
+    });
+    renderApp(<ShortsPlayer items={[short]} initialIndex={0} onClose={vi.fn()} />);
+    await pass(1);
+    expect(play).toHaveBeenCalled();
+    act(() => setSleepTimer(15));
+    await pass(15 * 60 - 1);
+    expect(pause).not.toHaveBeenCalled();
+    await pass(1);
+    expect(pause).toHaveBeenCalled();
+    expect(screen.getByRole("status")).toBeTruthy();
   });
 });

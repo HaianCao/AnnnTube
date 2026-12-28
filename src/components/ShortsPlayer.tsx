@@ -7,6 +7,7 @@ import type { UnifiedMediaItem } from "../media/adapter";
 import { rememberOnline, streamsOf, type Streams } from "../media/online";
 import { dragMiniWindow, type MiniWindow } from "../hooks/useMiniWindow";
 import { MUTED_KEY, setPref, storedMuted, storedVolume } from "../prefs";
+import { fadeOf, onSleep, useSleepTimer } from "../sleepTimer";
 import {
   ArrowLeftIcon,
   DownloadIcon,
@@ -18,6 +19,7 @@ import {
   WinCloseIcon,
 } from "./Icons";
 import { ShortSlide, type ShortStreams } from "./ShortSlide";
+import { SleepBanner } from "./SleepTimer";
 
 /** How far one press of the left or right arrow goes, in seconds. */
 const SKIP_SECONDS = 5;
@@ -59,6 +61,8 @@ export function ShortsPlayer({
   const [muted, setMuted] = useState(storedMuted);
   // The volume last chosen; there is no slider here. Silence is for `muted`.
   const [volume] = useState(() => storedVolume() || 0.5);
+  const sleep = useSleepTimer();
+  useEffect(() => onSleep(() => videoRef.current?.pause()), []);
   // Titles learned when a Short is resolved: some sources list Shorts without
   // one (the list shows a stand-in such as "lofi - Shorts").
   const [resolvedTitles, setResolvedTitles] = useState<Record<string, string>>({});
@@ -278,7 +282,7 @@ export function ShortsPlayer({
                 near={Math.abs(first + i - safeIndex) <= 1}
                 streams={streams}
                 muted={muted}
-                volume={volume}
+                volume={volume * fadeOf(sleep)}
                 playing={videoRef}
                 paused={paused}
                 onPaused={setPaused}
@@ -286,6 +290,7 @@ export function ShortsPlayer({
               />
             ))}
           </div>
+          <SleepBanner />
         </div>
 
         <div className="shorts-nav-col" data-tour="shorts-buttons">

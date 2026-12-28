@@ -6,6 +6,7 @@ import { useImageUrl } from "../hooks/useImageUrl";
 import { isOnline, type UnifiedMediaItem } from "../media/adapter";
 import type { Streams } from "../media/online";
 import { cardThumbnail } from "../mediaFormat";
+import { isAsleep, wake } from "../sleepTimer";
 import { ChannelLink } from "./ChannelLink";
 import { PlaySolidIcon } from "./Icons";
 import { ShortsSeekBar } from "./ShortsSeekBar";
@@ -115,11 +116,11 @@ export function ShortSlide({
     if (!active) return;
     const v = videoRef.current;
     playing.current = v;
-    onPaused(false);
+    onPaused(isAsleep());
     if (!v || !shown) return;
     if (v.currentTime > 0) v.currentTime = 0;
     if (v.readyState >= 1) onSize?.(v);
-    void v.play().catch(() => undefined);
+    if (!isAsleep()) void v.play().catch(() => undefined);
     void addHistory(key, true).catch(() => undefined);
     return () => {
       v.pause();
@@ -190,6 +191,7 @@ export function ShortSlide({
             if (active) onSize?.(e.currentTarget);
           }}
           onPlay={() => {
+            wake();
             if (active) onPaused(false);
             matchAudio();
             playAudio();
