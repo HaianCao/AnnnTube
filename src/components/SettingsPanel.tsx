@@ -22,6 +22,7 @@ import { isCompressed } from "../paths";
 import { useCapabilities } from "../capabilities";
 import { askConfirm } from "../dialogs";
 import type { CompressPreset, EngineStatus, PluginInfo, StorageStats, VideoItem } from "../types";
+import { BackupCard } from "./BackupCard";
 import { BrowserCookies } from "./BrowserCookies";
 import { HiddenRecsCard } from "./HiddenRecsCard";
 import { SearchSettingsCard } from "./SearchSettingsCard";
@@ -667,6 +668,7 @@ export default function SettingsPanel({
 
       <SearchSettingsCard />
       <HiddenRecsCard />
+      {caps.folder_picker && <BackupCard onError={onError} />}
 
       {/* 6. App data */}
       <section className="settings-card">

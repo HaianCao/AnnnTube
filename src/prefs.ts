@@ -88,3 +88,16 @@ export function restorePrefs(): void {
       .catch(() => undefined);
   }
 }
+
+/** Uses the preferences of a backup, which the database has by now, once the
+ * page is loaded again. */
+export function takeRestoredPrefs(settings: Record<string, string>): void {
+  for (const [key, value] of Object.entries(settings)) {
+    if (!key.startsWith("annntube_")) continue;
+    try {
+      // The language is taken from the database, with its pack's texts.
+      if (key === "annntube_lang") localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch { /* ignore */ }
+  }
+}

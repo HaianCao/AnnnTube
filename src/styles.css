@@ -2405,6 +2405,8 @@ select option {
 
 /* ---------- The user's playlists ---------- */
 .small-dialog { max-width: 400px; }
+.backup-missing { padding: 8px 8px 2px; }
+.backup-error { white-space: pre-line; }
 .playlist-video { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .playlist-choices { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; margin: 0 -8px; }
 .playlist-choice {

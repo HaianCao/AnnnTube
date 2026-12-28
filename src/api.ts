@@ -139,6 +139,29 @@ export const movePlaylist = (id: string, before: string | null) => invoke<void>(
 /** Puts a video before another of the list, or last (null). */
 export const moveInPlaylist = (id: string, uri: string, before: string | null) =>
   invoke<void>("move_in_playlist", { id, uri, before });
+export interface BackupInfo {
+  made_at: number;
+  follows: number;
+  playlists: number;
+  watched: number;
+  extensions: { id: string; name: string; installed: boolean }[];
+}
+export interface BackupSchedule {
+  dir: string;
+  every: "" | "day" | "week";
+  last_at: number | null;
+  /** Why the last one could not be made, a message of the core (`errorText`). */
+  error: string | null;
+}
+export const exportBackup = (path: string) => invoke<void>("export_backup", { path });
+/** What a backup holds, before it is restored. */
+export const readBackup = (path: string) => invoke<BackupInfo>("read_backup", { path });
+/** Adds what a backup holds to what is here; how much of it is new. */
+export const restoreBackup = (path: string, settings: boolean) =>
+  invoke<{ follows: number; playlists: number; watched: number; settings: Record<string, string> }>("restore_backup", { path, settings });
+export const backupSchedule = () => invoke<BackupSchedule>("backup_schedule");
+export const setBackupSchedule = (dir: string, every: BackupSchedule["every"]) =>
+  invoke<BackupSchedule>("set_backup_schedule", { dir, every });
 export const importVideos = (paths: string[], root: string) =>
   invoke<ImportReport>("import_videos", { paths, root });
 export const importSubtitle = (subPath: string, videoPath: string) =>
