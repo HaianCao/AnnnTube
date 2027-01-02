@@ -132,6 +132,7 @@ fn run(
         voice: false,
         voiced: Default::default(),
         live: None,
+        heard: false,
     }
     .run();
     (events.into_inner().unwrap(), saved.into_inner().unwrap())
@@ -276,6 +277,7 @@ fn a_video_of_unknown_length_ends_with_its_sound() {
                 voice: false,
                 voiced: Default::default(),
                 live: None,
+                heard: false,
             }
             .run()
         });
@@ -284,6 +286,119 @@ fn a_video_of_unknown_length_ends_with_its_sound() {
     });
     assert_eq!(opened.load(Ordering::SeqCst), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// The site does not answer.
+struct Unreachable;
+
+impl Source for Unreachable {
+    fn next(&mut self, _: Duration) -> Next {
+        Next::End { ok: false }
+    }
+}
+
+/// Runs over a video of 20 seconds whose sound, opened for the n-th time,
+/// goes no further than `ends(n)` (below 0: does not open), until `secs`
+/// have passed.
+fn run_cut(ends: impl Fn(u32) -> f64 + Sync, secs: f64) -> (Captions, Vec<Event>, u32) {
+    let (url, _) = service(None, None);
+    let script = script(&url, "127.0.0.1");
+    let plan = service::plan(&script, "vi").unwrap();
+    let control = Control::new(0.0);
+    control.tell(0.0, 20.0);
+    let opened = AtomicU32::new(0);
+    let saved = Mutex::new(Captions::default());
+    let events = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            Session {
+                script: &script,
+                plan: &plan,
+                control: &control,
+                open_sound: &|from| {
+                    let end = ends(opened.fetch_add(1, Ordering::SeqCst));
+                    if end < 0.0 {
+                        return Ok(Box::new(Unreachable) as Box<dyn Source>);
+                    }
+                    let chunks = ((end - from) * 10.0).round().max(0.0) as u32;
+                    Ok(Box::new(Silence(chunks)) as Box<dyn Source>)
+                },
+                tell: &|e| events.lock().unwrap().push(e),
+                save: &|made| *saved.lock().unwrap() = made.clone(),
+                made: Captions::default(),
+                voice: false,
+                voiced: Default::default(),
+                live: None,
+                heard: false,
+            }
+            .run()
+        });
+        let until = std::time::Instant::now() + Duration::from_secs_f64(secs);
+        while std::time::Instant::now() < until && saved.lock().unwrap().parts.gap_from(0.0) < 20.0
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        control.stop();
+    });
+    (
+        saved.into_inner().unwrap(),
+        events.into_inner().unwrap(),
+        opened.load(Ordering::SeqCst),
+    )
+}
+
+#[test]
+fn sound_cut_off_half_way_is_taken_up_again() {
+    let (made, _, opened) = run_cut(|n| if n == 0 { 8.0 } else { 20.0 }, 40.0);
+    assert_eq!(opened, 2);
+    assert_eq!(made.parts.gap_from(0.0), 20.0);
+    assert!(made.text.iter().any(|c| c.start < 7.0));
+    assert!(made.text.iter().any(|c| c.start > 12.0));
+}
+
+#[test]
+fn a_network_gone_for_a_moment_does_not_end_the_captions() {
+    let (made, events, opened) = run_cut(
+        |n| match n {
+            0 => 8.0,
+            1 | 2 => -1.0,
+            _ => 20.0,
+        },
+        40.0,
+    );
+    assert_eq!(opened, 4);
+    assert_eq!(made.parts.gap_from(0.0), 20.0);
+    assert!(!events.iter().any(|e| matches!(e, Event::Failed { .. })));
+    // A video that never gave any sound is not waited for.
+    let (_, events, opened) = run_cut(|_| -1.0, 5.0);
+    assert_eq!(opened, 1);
+    assert!(matches!(events.last(), Some(Event::Failed { .. })));
+}
+
+#[test]
+fn sound_shorter_than_its_video_is_not_asked_for_without_end() {
+    let (made, events, opened) = run_cut(|_| 3.0, 28.0);
+    // Tried again a few times, then left at that, with no complaint.
+    assert_eq!(opened, 4);
+    assert!(!events.iter().any(|e| matches!(e, Event::Failed { .. })));
+    // The rest is not kept as done: it may come another day.
+    assert_eq!(made.parts.gap_from(0.0), 3.0);
+}
+
+#[test]
+fn what_an_older_version_took_for_done_is_listened_to_again() {
+    let kept = |version: u32| {
+        let cue = r#"{"start":1.0,"end":42.5,"text":"Hết"}"#;
+        format!(r#"{{"version":{version},"parts":[[0.0,3600.0]],"text":[{cue}],"source":[]}}"#)
+    };
+    let made = Captions::read(&kept(3)).unwrap();
+    assert_eq!(made.parts.gap_from(0.0), 42.5);
+    assert_eq!(made.text.len(), 1);
+    assert_eq!(
+        Captions::read(&kept(4)).unwrap().parts.gap_from(0.0),
+        3600.0
+    );
+    assert!(Captions::read(&kept(2)).is_none());
 }
 
 #[test]
@@ -324,6 +439,7 @@ fn a_voice_is_made_even_where_the_lines_are_kept() {
         voice: true,
         voiced: Default::default(),
         live: None,
+        heard: false,
     }
     .run();
     let voices = voices.into_inner().unwrap();
@@ -367,6 +483,7 @@ fn a_live_stream_that_cannot_be_opened_is_captioned_as_it_is_heard() {
                 voice: false,
                 voiced: Default::default(),
                 live: None,
+                heard: false,
             }
             .run_live(sound, &|| Err("no second stream".into()))
         });
@@ -453,6 +570,7 @@ fn a_live_player_is_found_and_held_back_so_that_lines_come_in_time() {
                 voice: false,
                 voiced: Default::default(),
                 live: None,
+                heard: false,
             }
             .run_live(sound, &|| {
                 Ok(Box::new(OnAir {

@@ -140,7 +140,7 @@ impl Session<'_> {
                 self.made = Captions::default();
             }
             let error = match ended {
-                Ended::Enough | Ended::Sound => continue,
+                Ended::Enough | Ended::Sound | Ended::SoundEarly => continue,
                 Ended::Broke(e) => match RETRIES.get(failures) {
                     Some(wait) => {
                         failures += 1;

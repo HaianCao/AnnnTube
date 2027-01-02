@@ -193,6 +193,7 @@ pub fn start_captions(
             voice,
             voiced: Default::default(),
             live: None,
+            heard: false,
         };
         if live {
             session.run_live(sound, &|| {

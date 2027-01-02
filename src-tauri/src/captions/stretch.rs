@@ -49,6 +49,8 @@ pub(super) struct Stretch {
     source: Lines,
     speech: Speech,
     voice: Voice,
+    /// Some sound came.
+    pub heard: bool,
     /// Up to here, lines of an earlier time have made way.
     cleared: f64,
 }
@@ -64,6 +66,7 @@ impl Stretch {
             source: Lines::new(joining),
             speech: Speech::default(),
             voice: Voice::default(),
+            heard: false,
             cleared: from,
         }
     }
@@ -170,6 +173,7 @@ impl Stretch {
                 match sound.next(Duration::from_millis(20)) {
                     Next::Chunk(pcm) => {
                         service.send_sound(&pcm).map_err(Ended::Broke)?;
+                        self.heard = true;
                         self.speech.hear(self.pos, &pcm);
                         self.pos += pcm.len() as f64 / CHUNK_BYTES as f64 * CHUNK_SECS;
                         // Catches up after a short wait, but not a long one.
@@ -216,7 +220,11 @@ impl Stretch {
                     self.pos += pcm.len() as f64 / CHUNK_BYTES as f64 * CHUNK_SECS;
                 }
                 Next::Wait => s.hold(self.pos),
-                Next::End { .. } => return Some(Ended::Sound),
+                Next::End { .. } => {
+                    // What was passed over has no lines.
+                    self.from = self.pos;
+                    return Some(self.at_end(s));
+                }
             }
         }
         self.from = self.pos;
@@ -224,18 +232,28 @@ impl Stretch {
         None
     }
 
+    /// Whether the sound ended with the video or before it.
+    fn at_end(&self, s: &Session<'_>) -> Ended {
+        if s.live.is_none() && s.control.length() - self.pos >= 5.0 {
+            Ended::SoundEarly
+        } else {
+            Ended::Sound
+        }
+    }
+
     fn sound_over(&self, s: &Session<'_>, ok: bool, from: f64) -> Result<Ended, Ended> {
         if s.live.is_some() {
             s.control.lost.store(true, Ordering::Relaxed);
             return Ok(Ended::Enough);
         }
-        let left = s.control.length() - self.pos;
-        if ok || left < 5.0 {
-            return Ok(Ended::Sound);
+        let ended = self.at_end(s);
+        if ok || ended == Ended::Sound {
+            return Ok(ended);
         }
         let error = err!("captions.noSound");
-        // Nothing at all, from a video that has something there.
-        Err(if self.pos <= from {
+        // Nothing at all, and never before: the video has none to give.
+        // Otherwise the network may be gone for a moment.
+        Err(if self.pos <= from && !s.heard {
             Ended::Refused(error)
         } else {
             Ended::Broke(error)

@@ -24,7 +24,9 @@ const LIVE_LEAD: f64 = 6.5;
 /// Not held back more than this in all: sites forget old sound soon.
 const MOST_HELD: f64 = 25.0;
 /// Changes when lines kept by an older version are not worth keeping.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
+/// Took a video whose sound broke off for one that is done up to its end.
+const VERSION_DONE_TOO_FAR: u32 = 3;
 /// The player tells where it is twice a second; silent for this long, it is gone.
 const PLAYER_GONE: Duration = Duration::from_secs(90);
 /// After a stretch that gave nothing.
@@ -60,9 +62,15 @@ impl Default for Captions {
 impl Captions {
     /// Those kept as `json`, if this version still trusts them.
     pub fn read(json: &str) -> Option<Self> {
-        serde_json::from_str(json)
-            .ok()
-            .filter(|c: &Self| c.version == VERSION)
+        let mut made: Self = serde_json::from_str(json).ok()?;
+        if made.version == VERSION_DONE_TOO_FAR {
+            // What follows the last line is listened to again.
+            let lines = made.text.iter().chain(&made.source);
+            let end = lines.map(|c| c.end).fold(0.0, f64::max);
+            made.parts.keep(0.0, end);
+            made.version = VERSION;
+        }
+        (made.version == VERSION).then_some(made)
     }
 }
 
@@ -181,6 +189,9 @@ pub(super) enum Ended {
     Enough,
     /// The sound is over.
     Sound,
+    /// The sound ended long before the video does. ffmpeg also says so, without
+    /// complaint, when the connection to the video's site is cut.
+    SoundEarly,
     /// The connection or the sound broke off; worth another try.
     Broke(String),
     /// No use trying again.
@@ -204,6 +215,8 @@ pub struct Session<'a> {
     pub voiced: Parts,
     /// For a live stream: how the player was held back.
     pub live: Option<Held>,
+    /// Some sound of the video came.
+    pub heard: bool,
 }
 
 /// How a live player was held back.
@@ -232,11 +245,12 @@ impl Session<'_> {
     pub(super) fn make(&mut self) -> Option<String> {
         (self.tell)(self.everything());
         let mut failures = 0;
-        // Where the sound ended, for a video whose length is unknown.
+        // Where the sound ended, for a video whose length is unknown or whose
+        // sound is shorter. Not kept, as it may have been cut off there.
         let mut sound_end = 0.0;
         while !self.control.ends() {
             let (at, mut length) = (self.control.at(), self.control.length());
-            if length <= 0.0 {
+            if sound_end > 0.0 && (length <= 0.0 || sound_end < length) {
                 length = sound_end;
             }
             self.voiced.keep(at - VOICE_BEHIND, f64::INFINITY);
@@ -262,8 +276,11 @@ impl Session<'_> {
             let (ended, reached) = self.stretch(from, limit.unwrap_or(f64::INFINITY));
             let progress = reached.is_some();
             if progress {
-                failures = 0;
                 (self.save)(&self.made);
+            }
+            // The same last moment may come again and again.
+            if reached.is_some_and(|to| to >= from + 1.0) {
+                failures = 0;
             }
             if ended == Ended::Sound {
                 sound_end = reached.unwrap_or(from);
@@ -278,6 +295,17 @@ impl Session<'_> {
                     // Skipping about must not open a connection each time.
                     if !progress {
                         self.control.rest(EMPTY_WAIT);
+                    }
+                    continue;
+                }
+                Ended::SoundEarly => {
+                    match RETRIES.get(failures) {
+                        Some(wait) => {
+                            failures += 1;
+                            self.control.rest(*wait);
+                        }
+                        // It ends there each time.
+                        None => sound_end = reached.unwrap_or(from),
                     }
                     continue;
                 }
@@ -334,6 +362,7 @@ impl Session<'_> {
     fn stretch(&mut self, from: f64, limit: f64) -> (Ended, Option<f64>) {
         let mut run = Stretch::new(from, limit, &self.plan.joining);
         let (ended, whole) = run.run(self, from);
+        self.heard |= run.heard;
         let from = run.from;
         let length = self.control.length();
         let to = match ended {
