@@ -1502,6 +1502,8 @@ export default function App() {
           )}
           {shortsFeed ? (
             <ShortsPlayer
+              // A link pasted over the Short being played starts a column of its own.
+              key={`${shortsFeed.mode} ${shortsFeed.preloaded?.key ?? shortsFeed.index}`}
               items={
                 shortsFeed.mode === "feed"
                   ? allShortsFeed

@@ -40,8 +40,19 @@ interface Props {
   preloaded?: { key: string; src: string; audioSrc?: string };
 }
 
+/** The column after its list changed. What the user moves through keeps its
+ *  place: a Short saved meanwhile goes to the top of the list, and would push
+ *  another one under their eyes. Only what comes after it all is added. */
+export function follow(column: UnifiedMediaItem[], list: UnifiedMediaItem[]): UnifiedMediaItem[] {
+  const fresh = new Map(list.map((i) => [i.key, i]));
+  const known = new Set(column.map((i) => i.key));
+  const last = list.reduce((found, i, at) => (known.has(i.key) ? at : found), -1);
+  const behind = list.slice(last + 1);
+  return [...column.map((i) => fresh.get(i.key) ?? i), ...behind];
+}
+
 export function ShortsPlayer({
-  items,
+  items: list,
   initialIndex,
   preloaded,
   onClose,
@@ -50,6 +61,8 @@ export function ShortsPlayer({
   mini,
 }: Props) {
   const { t } = useI18n();
+  const column = useRef<UnifiedMediaItem[]>([]);
+  const items = useMemo(() => (column.current = follow(column.current, list)), [list]);
   const [index, setIndex] = useState(
     Math.min(Math.max(0, initialIndex), Math.max(0, items.length - 1)),
   );

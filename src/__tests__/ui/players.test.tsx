@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import Player from "../../components/Player";
-import { ShortsPlayer } from "../../components/ShortsPlayer";
+import { follow, ShortsPlayer } from "../../components/ShortsPlayer";
 import { I18nProvider } from "../../i18n";
 import { fromRemoteSearch } from "../../media/adapter";
 import { fakeBackend, renderApp } from "./harness";
@@ -288,5 +288,42 @@ describe("ShortsPlayer", () => {
     await tick();
     expect(backend.of("add_history")).toHaveLength(1);
     expect(backend.of("plugin_resolve").map((c) => c.url)).toEqual(["https://example.com/a", "https://example.com/b"]);
+  });
+
+  it("stays at the Short watched when another one is put before it", async () => {
+    const backend = fakeBackend({
+      add_history: () => null,
+      upsert_media_meta: () => null,
+      plugin_resolve: (a) => ({ webpage_url: a.url, plugin_id: "demo", title: String(a.url).slice(-1), stream_url: "https://cdn/x", duration: 20 }),
+      remote_proxy_url: () => "http://127.0.0.1/remote",
+    });
+    const page = (ids: string[]) => (
+      <I18nProvider>
+        <ShortsPlayer items={ids.map(short)} initialIndex={1} onClose={vi.fn()} />
+      </I18nProvider>
+    );
+    const { container, rerender } = renderApp(null);
+    const watched = () => container.querySelector(".shorts-slide:not([inert]) .shorts-title")?.textContent;
+    rerender(page(["a", "b", "c"]));
+    await waitFor(() => expect(watched()).toBe("b"));
+    const video = container.querySelector(".shorts-slide:not([inert]) video");
+    // "b" was saved: the library's copy comes first.
+    rerender(page(["s", "a", "b", "c"]));
+    await tick();
+    expect(watched()).toBe("b");
+    expect(container.querySelector(".shorts-slide:not([inert]) video")).toBe(video);
+    expect(backend.of("add_history")).toHaveLength(1);
+  });
+
+  it("adds to the column only what comes after it", () => {
+    const keys = (a: string, b: string) =>
+      follow([...a].map(short), [...b].map(short)).map((i) => i.key.slice(-1)).join("");
+    expect(keys("", "abc")).toBe("abc");
+    expect(keys("abc", "abcde")).toBe("abcde");
+    expect(keys("abc", "sabcd")).toBe("abcd");
+    // Another order, or a list made anew.
+    expect(keys("abc", "cbad")).toBe("abcd");
+    expect(keys("abc", "xy")).toBe("abcxy");
+    expect(keys("abc", "")).toBe("abc");
   });
 });
