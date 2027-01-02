@@ -1058,7 +1058,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             return Ok(Vec::new());
         }
         let q = url_encode(q);
-        let per = (limit / pages.len() as u32).max(1);
+        let (per, from) = part_of_page(limit, offset, pages.len() as u32);
         let mut out = Vec::new();
         let mut first_err = None;
         for page in &pages {
@@ -1068,7 +1068,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
                 &self.listed(&opts),
                 &[url.as_str()],
                 per,
-                offset,
+                from,
                 false,
             ) {
                 Ok(l) => out.extend(l.items.into_iter().map(|mut it| {
@@ -1093,6 +1093,14 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             retry_args: opts.retry_args,
         }
     }
+}
+
+/// How many entries each of `lists` gives to a page of `limit` made from all
+/// of them, and where the page at `offset` starts in each.
+fn part_of_page(limit: u32, offset: u32, lists: u32) -> (u32, u32) {
+    let per = (limit / lists.max(1)).max(1);
+    let from = u64::from(offset) * u64::from(per) / u64::from(limit.max(1));
+    (per, u32::try_from(from).unwrap_or(u32::MAX))
 }
 
 /// The manifest's `stream_headers` first, then `found` (from yt-dlp or the
@@ -1896,6 +1904,18 @@ mod tests {
             "id": id, "name": "Chủ đề", "version": "1.0.0", "author": "x",
             "kind": "theme", "description": "d", "domains": []
         })
+    }
+
+    #[test]
+    fn pages_made_from_several_lists_follow_on_from_each_other() {
+        for (limit, lists) in [(12, 1), (12, 2), (12, 5), (7, 3), (1, 2)] {
+            let mut next = 0;
+            for page in 0..6 {
+                let (per, from) = part_of_page(limit, page * limit, lists);
+                assert_eq!(from, next, "page {page} of {limit} from {lists} lists");
+                next = from + per;
+            }
+        }
     }
 
     #[test]
