@@ -213,6 +213,9 @@ pub fn ytdlp_list(
             },
             "--flat-playlist",
             "--ignore-errors",
+            // A list only names its videos: one that gives no stream now (with
+            // some accounts none do) still belongs in it.
+            "--ignore-no-formats-error",
             "--playlist-start",
             &start.to_string(),
             "--playlist-end",
