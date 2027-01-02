@@ -978,26 +978,54 @@ fn lenient_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D:
         .map(|n| n as u32))
 }
 
+/// A text from a script, where a number is one too; nothing for anything else.
+fn lenient_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => Some(s),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+/// A number from a script, or nothing when it gave something else.
+fn lenient_f64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_f64())
+}
+
+/// The texts of a list from a script; none when it gave something else.
+fn lenient_texts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(texts_in(&serde_json::Value::deserialize(d)?))
+}
+
+/// The subtitles of a stream that can be read.
+fn lenient_subtitles<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<JsSubtitle>, D::Error> {
+    let all = Option::<Vec<serde_json::Value>>::deserialize(d)?.unwrap_or_default();
+    Ok(all
+        .into_iter()
+        .filter_map(|s| serde_json::from_value(s).ok())
+        .collect())
+}
+
 /// Item shape a plugin returns from `search` / `recommend`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct JsItem {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     id: Option<String>,
     title: String,
     url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     thumbnail: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_f64")]
     duration: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     uploader: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_texts")]
     tags: Vec<String>,
     /// `"video"` or `"short"`; guessed from URL/title/duration when absent.
     /// `"channel"`, `"playlist"` or `"series"` make it a collection that
     /// opens as a list (e.g. a series' seasons inside the series).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     kind: Option<String>,
     /// A collection's number of entries.
     #[serde(default, rename = "itemCount", deserialize_with = "lenient_u32")]
@@ -1121,13 +1149,13 @@ struct JsStream {
     stream_url: String,
     #[serde(default)]
     audio_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     title: Option<String>,
     #[serde(default)]
     referer: Option<String>,
     #[serde(default)]
     user_agent: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_subtitles")]
     subtitles: Vec<JsSubtitle>,
     /// "video" or "short", when the script knows.
     #[serde(default)]
@@ -1135,13 +1163,13 @@ struct JsStream {
     /// Extra headers for the streams (see `super::headers`); bad ones are dropped.
     #[serde(default)]
     headers: HashMap<String, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     thumbnail: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_f64")]
     duration: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     uploader: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_texts")]
     tags: Vec<String>,
     #[serde(flatten)]
     details: JsDetails,
@@ -1783,6 +1811,26 @@ mod tests {
         );
         assert_eq!(texts_in(&out.unwrap()), ["a live", "xx"]);
         assert!(texts_in(&serde_json::json!({ "not": "a list" })).is_empty());
+    }
+
+    #[test]
+    fn a_value_of_another_type_costs_only_itself() {
+        let it: JsItem = serde_json::from_value(serde_json::json!({
+            "id": 7, "title": "T", "url": "https://a.example/7", "thumbnail": false,
+            "duration": "1:20", "uploader": 42, "tags": null, "kind": null,
+        }))
+        .unwrap();
+        assert_eq!(it.id.as_deref(), Some("7"));
+        assert_eq!(it.uploader.as_deref(), Some("42"));
+        assert!(it.thumbnail.is_none() && it.duration.is_none() && it.tags.is_empty());
+        let s: JsStream = serde_json::from_value(serde_json::json!({
+            "streamUrl": "https://a.example/v.mp4", "title": null, "tags": ["a", 1],
+            "subtitles": [{ "lang": "en" }, { "lang": "vi", "url": "https://a.example/vi.vtt" }],
+        }))
+        .unwrap();
+        assert_eq!(s.tags, ["a"]);
+        assert_eq!(s.subtitles.len(), 1);
+        assert_eq!(s.subtitles[0].lang, "vi");
     }
 
     #[test]
