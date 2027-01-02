@@ -74,9 +74,14 @@ pub fn run() {
             }
             tauri::WindowEvent::Resized(_) => {
                 platform::webview_memory::on_window_resized(window);
+                #[cfg(desktop)]
+                platform::mini_window::on_window_shown(window);
                 #[cfg(windows)]
                 platform::window_corners::follow(window);
             }
+            // Not every system resizes a window that comes back.
+            #[cfg(desktop)]
+            tauri::WindowEvent::Focused(true) => platform::mini_window::on_window_shown(window),
             #[cfg(windows)]
             tauri::WindowEvent::Moved(_) => platform::window_corners::follow(window),
             _ => {}

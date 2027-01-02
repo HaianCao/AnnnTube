@@ -29,6 +29,9 @@ struct Mini {
     tall_size: Option<PhysicalSize<u32>>,
     /// Its bottom right corner when last left.
     corner: Option<PhysicalPosition<i32>>,
+    /// What was asked for while it was minimized, when Windows gives it no
+    /// other size: done once it is back.
+    waiting: Option<Option<f64>>,
 }
 
 static MINI: Mutex<Mini> = Mutex::new(Mini {
@@ -37,6 +40,7 @@ static MINI: Mutex<Mini> = Mutex::new(Mini {
     wide_size: None,
     tall_size: None,
     corner: None,
+    waiting: None,
 });
 
 /// The first size for a picture of this width to height, in logical pixels.
@@ -134,6 +138,22 @@ impl Mini {
         Ok(())
     }
 
+    fn change(&mut self, window: &Window, aspect: Option<f64>) -> tauri::Result<()> {
+        // Minimized, it has the size and the place of a title bar off the screen.
+        if window.is_minimized()? {
+            self.waiting = Some(aspect);
+            return Ok(());
+        }
+        self.waiting = None;
+        match aspect {
+            // Never left half way: small, but not on top or without a way back.
+            Some(a) => self.enter(window, a).inspect_err(|_| {
+                let _ = self.leave(window);
+            }),
+            None => self.leave(window),
+        }
+    }
+
     fn leave(&mut self, window: &Window) -> tauri::Result<()> {
         let Some(before) = self.before.take() else {
             return Ok(());
@@ -161,14 +181,20 @@ impl Mini {
 #[tauri::command]
 pub fn set_mini_window(window: Window, aspect: Option<f64>) -> Result<(), String> {
     let mut mini = MINI.lock().unwrap_or_else(|e| e.into_inner());
-    match aspect {
-        // Never left half way: small, but not on top or without a way back.
-        Some(a) => mini.enter(&window, a).inspect_err(|_| {
-            let _ = mini.leave(&window);
-        }),
-        None => mini.leave(&window),
+    mini.change(&window, aspect).map_err(|e| e.to_string())
+}
+
+/// Does what was asked for while the window was minimized, now that it may be
+/// back. Changing the window leads here again: then there is nothing to do.
+pub fn on_window_shown(window: &Window) {
+    let Ok(mut mini) = MINI.try_lock() else {
+        return;
+    };
+    if let Some(aspect) = mini.waiting {
+        if let Err(e) = mini.change(window, aspect) {
+            eprintln!("[mini window] {e}");
+        }
     }
-    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
