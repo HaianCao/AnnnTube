@@ -43,6 +43,7 @@ use super::{
     classify_media_kind, default_ytdlp_resolve, PluginCapabilities, PluginContext, PluginInfo,
     RemoteStreamInfo, RemoteSubtitle, RemoteVideoItem, SourcePlugin,
 };
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use rquickjs::{Context, Ctx, Exception, Function, Promise, Runtime};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -208,6 +209,8 @@ struct HostEnv {
     account: Option<Arc<AccountCookies>>,
     /// The user's settings for the plugin, as JSON, read when the call starts.
     settings_json: String,
+    /// The user's keys among them, which do not belong in the log.
+    secrets: Vec<String>,
     deadline: Instant,
     requests: AtomicU32,
 }
@@ -681,11 +684,11 @@ fn install_host<'js>(ctx: &Ctx<'js>, env: Arc<HostEnv>) -> rquickjs::Result<()> 
             },
         )?,
     )?;
-    let id = env.plugin_id.clone();
+    let (id, secrets) = (env.plugin_id.clone(), env.secrets.clone());
     host.set(
         "log",
         Function::new(ctx.clone(), move |msg: String| {
-            super::logs::log(&id, &msg);
+            super::logs::log(&id, &without(&secrets, &msg));
         })?,
     )?;
     ctx.globals().set("__annn_host", host)?;
@@ -793,6 +796,12 @@ impl JsScript {
             .collect()
     }
 
+    /// `text` as it may be shown: an error can repeat the link that was asked,
+    /// and a service what it was given, with a key of the user's in it.
+    pub fn without_secrets(&self, text: &str) -> String {
+        without(&self.secrets(), text)
+    }
+
     /// Evaluates the script in a fresh sandbox and runs `f` inside it.
     fn with_context<R>(
         &self,
@@ -817,6 +826,7 @@ impl JsScript {
                 }
                 None => "{}".into(),
             },
+            secrets: self.secrets(),
             deadline,
             requests: AtomicU32::new(0),
         });
@@ -843,7 +853,9 @@ impl JsScript {
         args: serde_json::Value,
         timeout: Duration,
     ) -> Result<serde_json::Value, String> {
-        let out = self.call_unlogged(name, args, timeout);
+        let out = self
+            .call_unlogged(name, args, timeout)
+            .map_err(|e| without(&self.secrets(), &e));
         if let Err(e) = &out {
             super::logs::error(&self.plugin_id, &format!("{name}(): {e}"));
         }
@@ -871,6 +883,32 @@ impl JsScript {
         })?;
         serde_json::from_str(&raw).map_err(|e| format!("{name}() returned invalid data: {e}"))
     }
+}
+
+/// What `encodeURIComponent` escapes.
+const IN_LINK: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~')
+    .remove(b'!')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
+
+/// `text` with each of `secrets` blotted out, also as it is written in a link.
+fn without(secrets: &[String], text: &str) -> String {
+    let mut out = text.to_string();
+    // One of a few letters is no key, and would blot out half the text.
+    let mut keys: Vec<&String> = secrets.iter().filter(|s| s.len() >= 4).collect();
+    // The longest first: one may be the beginning of another.
+    keys.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    for secret in keys {
+        let in_link = utf8_percent_encode(secret, IN_LINK).to_string();
+        out = out.replace(secret, "***").replace(&in_link, "***");
+    }
+    out
 }
 
 /// Cache of probed exports, keyed by plugin id + script hash.
@@ -1116,6 +1154,7 @@ pub(super) fn suggested_by_page(
         local_network: false,
         account: None,
         settings_json: "{}".into(),
+        secrets: Vec::new(),
         deadline: Instant::now() + SUGGEST_TIMEOUT,
         requests: AtomicU32::new(0),
     };
@@ -1637,6 +1676,7 @@ mod tests {
             local_network: true,
             account: None,
             settings_json: "{}".into(),
+            secrets: Vec::new(),
             deadline: Instant::now() + Duration::from_secs(10),
             requests: AtomicU32::new(0),
         };
@@ -1746,6 +1786,7 @@ mod tests {
             local_network: false,
             account: None,
             settings_json: "{}".into(),
+            secrets: Vec::new(),
             deadline: Instant::now() + Duration::from_secs(10),
             requests: AtomicU32::new(0),
         };
@@ -1874,6 +1915,7 @@ mod tests {
                         local_network: false,
                         account: None,
                         settings_json: "{}".into(),
+                        secrets: Vec::new(),
                         deadline: Instant::now() + Duration::from_secs(10),
                         requests: AtomicU32::new(0),
                         storage_path: Some(path),
@@ -2027,6 +2069,42 @@ mod tests {
                 { "server": "https://a.example", "token": "abc" }
             ])
         );
+    }
+
+    #[test]
+    fn a_key_of_the_users_stays_out_of_errors_and_logs() {
+        let mut s = script(
+            "function search() {
+                const key = annn.settings.get('key');
+                annn.log('asking with ' + key);
+                throw new Error('https://a.example/?k=' + encodeURIComponent(key) + ' ' + key);
+            }",
+            &[],
+        );
+        s.plugin_id = "keeps-keys".into();
+        s.settings = Some((
+            Arc::new(vec![serde_json::from_value(
+                serde_json::json!({ "key": "key", "type": "secret", "label": "Key" }),
+            )
+            .unwrap()]),
+            std::env::temp_dir().join(format!("annn_js_key_{}.json", crate::utils::now_ms())),
+        ));
+        let path = s.settings.as_ref().unwrap().1.clone();
+        std::fs::write(&path, r#"{"key":"s3cret/+k"}"#).unwrap();
+        let e = s
+            .call("search", serde_json::json!([]), SEARCH_TIMEOUT)
+            .unwrap_err();
+        let _ = std::fs::remove_file(&path);
+        assert!(e.contains("https://a.example/?k=*** ***"), "{e}");
+        let lines = crate::plugins::logs::plugin_logs("keeps-keys".into());
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|l| !l.text.contains("s3cret")));
+    }
+
+    #[test]
+    fn a_key_that_begins_another_leaves_nothing_of_it() {
+        let keys = ["abcd".to_string(), "abcd1234".to_string()];
+        assert_eq!(without(&keys, "k=abcd1234&l=abcd"), "k=***&l=***");
     }
 
     #[test]

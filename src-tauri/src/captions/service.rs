@@ -270,10 +270,7 @@ impl<'a> Service<'a> {
 
     /// What a service says about a key may repeat the key.
     fn without_secrets(&self, text: &str) -> String {
-        let mut out = text.to_string();
-        for secret in self.script.secrets() {
-            out = out.replace(&secret, "***");
-        }
+        let out = self.script.without_secrets(text);
         out.chars().take(300).collect()
     }
 
