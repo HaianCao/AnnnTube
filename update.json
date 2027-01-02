@@ -1,37 +1,37 @@
 {
-  "version": "0.4.0",
-  "date": "2026-12-24",
+  "version": "0.5.0",
+  "date": "2027-01-02",
   "required": false,
   "min_version": "0.1.0",
   "notes": {
     "vi": [
-      "Xem sau: cất video lại từ thẻ hoặc trang video, cả video trực tuyến lẫn video của bạn, rồi xem lần lượt.",
-      "Theo dõi kênh, danh sách phát hay phim bộ mà không cần tài khoản. Video mới gom vào một trang, menu báo có bao nhiêu video mới.",
-      "Giao diện có thêm hình trang trí và chuyển động, phụ đề có nhiều kiểu để chọn. Tất cả nằm trong Cài đặt.",
-      "App nhẹ đi khoảng một nửa trên Windows và macOS, cả khi tải lẫn khi cài.",
-      "Trên Windows, mở video, tìm kiếm và Trang chủ nhanh hơn. App tải lại yt-dlp một lần cho việc này (24 MB).",
-      "Dán link ở bất cứ đâu trong app là mở được. Shorts có thanh tua, phím trái và phải để lùi hoặc tiến 5 giây.",
-      "Sửa lỗi: video không mở được khi đang đăng nhập nguồn, tìm nhiều nguồn bị thiếu kết quả, tải từ vài nguồn chờ rất lâu, và nhiều chỗ còn tiếng Anh trong giao diện tiếng Việt."
+      "Danh sách phát của riêng bạn: cất video từ mọi nguồn lẫn video trên máy, kéo thả để đổi thứ tự, phát lần lượt hoặc trộn bài.",
+      "Sao lưu danh sách phát, kênh theo dõi, lịch sử và cài đặt ra một tệp, hoặc để app tự làm mỗi ngày hay mỗi tuần. Hai máy cùng mạng có thể gộp dữ liệu với nhau bằng mã QR.",
+      "Hẹn giờ tắt trong phần cài đặt của trình phát: dừng sau 15 đến 90 phút, hoặc khi hết video.",
+      "Bấm tên kênh để mở kênh ngay trong app. Trang chủ có thêm video mới từ kênh bạn theo dõi.",
+      "Ô tìm kiếm gợi ý khi bạn gõ, tìm không dấu cũng ra. Có thể tắt gợi ý từ các nguồn trong Cài đặt.",
+      "Phụ đề làm ngay khi đang xem, có dịch, cho video không có sẵn. Cần cài extension và khóa Gemini của riêng bạn; app hỏi trước khi gửi âm thanh đi.",
+      "Sửa lỗi: bật \"Chỉ nghe âm thanh\" làm mất tiếng, thông báo trên video đè lên nhau, kết quả tìm kiếm nhảy chỗ khi tải thêm."
     ],
     "en": [
-      "Watch Later: set videos aside from a card or a video's page, online or your own, and watch them one after another.",
-      "Follow channels, playlists and series with no account. Their new videos are on one page, and the menu tells how many there are.",
-      "Themes can bring decorations and movement, and subtitles have styles to choose. Both are in Settings.",
-      "The app takes about half the space on Windows and macOS, to download and to install.",
-      "On Windows, videos, searches and Home start sooner. yt-dlp is downloaded once more for this (24 MB).",
-      "Paste a link anywhere in the app to open it. Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.",
-      "Fixed: videos that would not open while signed in to a source, results missing when searching several sources, downloads from some sources that waited very long, and words left in English in the Vietnamese interface."
+      "Playlists of your own, with videos of any source and of your library. Drag them into order, and play them in turn or shuffled.",
+      "Save your playlists, follows, history and settings to a file, or have the app do it every day or week. Two computers on the same network can bring their data together with a QR code.",
+      "A sleep timer in the player's settings: playback stops after 15 to 90 minutes, or when the video ends.",
+      "Click the name of a channel to open it in the app. Home also shows what is new from the channels you follow.",
+      "The search box suggests as you type, and finds your videos without accents. Asking the sources can be turned off in Settings.",
+      "Subtitles made while you watch, also translated, for videos that have none. They need an extension and your own Gemini key, and the app asks before it sends any sound.",
+      "Fixed: Audio-only stopped the sound, notes over the video covered each other, and search results moved when more loaded."
     ]
   },
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.4.0/AnnnTube_0.4.0_x64-setup.exe",
-      "sha256": "dc449aa750352f765a62464c5f2b69d3349f50d3a3278eb969d2463ccfeaadef",
-      "size": 34636077
+      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.5.0/AnnnTube_0.5.0_x64-setup.exe",
+      "sha256": "f3d25e3e3b362069283003dd2187e5a08421c0c1982f7df42807137ccb6a4959",
+      "size": 34949230
     }
   },
   "signed": {
-    "payload": "{\"version\":\"0.4.0\",\"date\":\"2026-12-24\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Xem sau: cất video lại từ thẻ hoặc trang video, cả video trực tuyến lẫn video của bạn, rồi xem lần lượt.\",\"Theo dõi kênh, danh sách phát hay phim bộ mà không cần tài khoản. Video mới gom vào một trang, menu báo có bao nhiêu video mới.\",\"Giao diện có thêm hình trang trí và chuyển động, phụ đề có nhiều kiểu để chọn. Tất cả nằm trong Cài đặt.\",\"App nhẹ đi khoảng một nửa trên Windows và macOS, cả khi tải lẫn khi cài.\",\"Trên Windows, mở video, tìm kiếm và Trang chủ nhanh hơn. App tải lại yt-dlp một lần cho việc này (24 MB).\",\"Dán link ở bất cứ đâu trong app là mở được. Shorts có thanh tua, phím trái và phải để lùi hoặc tiến 5 giây.\",\"Sửa lỗi: video không mở được khi đang đăng nhập nguồn, tìm nhiều nguồn bị thiếu kết quả, tải từ vài nguồn chờ rất lâu, và nhiều chỗ còn tiếng Anh trong giao diện tiếng Việt.\"],\"en\":[\"Watch Later: set videos aside from a card or a video's page, online or your own, and watch them one after another.\",\"Follow channels, playlists and series with no account. Their new videos are on one page, and the menu tells how many there are.\",\"Themes can bring decorations and movement, and subtitles have styles to choose. Both are in Settings.\",\"The app takes about half the space on Windows and macOS, to download and to install.\",\"On Windows, videos, searches and Home start sooner. yt-dlp is downloaded once more for this (24 MB).\",\"Paste a link anywhere in the app to open it. Shorts have a bar to go to another place, and the left and right arrows go 5 seconds back or on.\",\"Fixed: videos that would not open while signed in to a source, results missing when searching several sources, downloads from some sources that waited very long, and words left in English in the Vietnamese interface.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.4.0/AnnnTube_0.4.0_x64-setup.exe\",\"sha256\":\"dc449aa750352f765a62464c5f2b69d3349f50d3a3278eb969d2463ccfeaadef\",\"size\":34636077}}}",
-    "signature": "92c61c461811b176cab331e559914dad47b38016a425b1a57f5487438daa90175b427386aedf074fb7fb46ae35021ca61524fb024dc0a841ff1fa5a6931caa0c"
+    "payload": "{\"version\":\"0.5.0\",\"date\":\"2027-01-02\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Danh sách phát của riêng bạn: cất video từ mọi nguồn lẫn video trên máy, kéo thả để đổi thứ tự, phát lần lượt hoặc trộn bài.\",\"Sao lưu danh sách phát, kênh theo dõi, lịch sử và cài đặt ra một tệp, hoặc để app tự làm mỗi ngày hay mỗi tuần. Hai máy cùng mạng có thể gộp dữ liệu với nhau bằng mã QR.\",\"Hẹn giờ tắt trong phần cài đặt của trình phát: dừng sau 15 đến 90 phút, hoặc khi hết video.\",\"Bấm tên kênh để mở kênh ngay trong app. Trang chủ có thêm video mới từ kênh bạn theo dõi.\",\"Ô tìm kiếm gợi ý khi bạn gõ, tìm không dấu cũng ra. Có thể tắt gợi ý từ các nguồn trong Cài đặt.\",\"Phụ đề làm ngay khi đang xem, có dịch, cho video không có sẵn. Cần cài extension và khóa Gemini của riêng bạn; app hỏi trước khi gửi âm thanh đi.\",\"Sửa lỗi: bật \\\"Chỉ nghe âm thanh\\\" làm mất tiếng, thông báo trên video đè lên nhau, kết quả tìm kiếm nhảy chỗ khi tải thêm.\"],\"en\":[\"Playlists of your own, with videos of any source and of your library. Drag them into order, and play them in turn or shuffled.\",\"Save your playlists, follows, history and settings to a file, or have the app do it every day or week. Two computers on the same network can bring their data together with a QR code.\",\"A sleep timer in the player's settings: playback stops after 15 to 90 minutes, or when the video ends.\",\"Click the name of a channel to open it in the app. Home also shows what is new from the channels you follow.\",\"The search box suggests as you type, and finds your videos without accents. Asking the sources can be turned off in Settings.\",\"Subtitles made while you watch, also translated, for videos that have none. They need an extension and your own Gemini key, and the app asks before it sends any sound.\",\"Fixed: Audio-only stopped the sound, notes over the video covered each other, and search results moved when more loaded.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.5.0/AnnnTube_0.5.0_x64-setup.exe\",\"sha256\":\"f3d25e3e3b362069283003dd2187e5a08421c0c1982f7df42807137ccb6a4959\",\"size\":34949230}}}",
+    "signature": "bdfdce51bc586ece4cf4936f085bf47557259667f853aca16db9db70d9fbc5379d6bd383e7350b20863667619c19c8b1ad8e6573bf029172c78870532649c005"
   }
 }
