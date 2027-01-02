@@ -27,7 +27,8 @@ use tauri::{AppHandle, Manager, State};
 /// older build could not read it rightly.
 const APP: &str = "AnnnTube";
 const FORMAT: u32 = 1;
-pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// Far more than a library ever has; a larger file is something else.
+pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 
 /// The preferences kept, all others being of this computer, of an account, or
 /// something the user must be asked about.
@@ -335,8 +336,17 @@ fn write_backup(app: &AppHandle, db: &DbState, path: &Path) -> Result<(), String
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         collect(&conn, extensions, now_ms())?
     };
-    let json = serde_json::to_vec(&backup).map_err(|e| e.to_string())?;
+    let json = to_json(&backup, MAX_BYTES)?;
     crate::utils::write_atomic(path, &json).map_err(|e| err!("backup.write", detail = e))
+}
+
+/// None is made that could not be read again.
+fn to_json(backup: &Backup, max: usize) -> Result<Vec<u8>, String> {
+    let json = serde_json::to_vec(backup).map_err(|e| e.to_string())?;
+    if json.len() > max {
+        return Err(err!("backup.tooLarge", mb = max / (1024 * 1024)));
+    }
+    Ok(json)
 }
 
 fn parse(bytes: &[u8]) -> Result<Backup, String> {
@@ -407,7 +417,7 @@ pub fn for_other_computer(app: &AppHandle, secrets: bool) -> Result<Vec<u8>, Str
             }
         }
     }
-    serde_json::to_vec(&backup).map_err(|e| e.to_string())
+    to_json(&backup, MAX_BYTES)
 }
 
 fn is_signed_in(conn: &Connection, id: &str) -> bool {
@@ -583,6 +593,15 @@ mod tests {
         assert_eq!(backup.playlists[0].videos[0].thumbnail, None);
         let again = parse(&serde_json::to_vec(&backup).unwrap()).unwrap();
         assert_eq!(again.playlists[0].videos[0].title, "A");
+    }
+
+    #[test]
+    fn none_is_written_that_could_not_be_read() {
+        let backup = collect(&db(), Vec::new(), 5).unwrap();
+        let size = to_json(&backup, MAX_BYTES).unwrap().len();
+        assert!(to_json(&backup, size).is_ok());
+        let refused = to_json(&backup, size - 1).unwrap_err();
+        assert!(refused.contains("backup.tooLarge"));
     }
 
     #[test]
