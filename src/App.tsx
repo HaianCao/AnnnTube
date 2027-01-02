@@ -1060,8 +1060,9 @@ export default function App() {
     return (listVideos.get(openPlaylistId ?? "") ?? []).filter((v) => fits(v.name) && matchesSource(sourceOf(v)));
   }, [listVideos, openPlaylistId, listQuery, matchesSource]);
 
-  // Home with sources: online videos fill it, not the library.
-  const onlineHome = view === "home" && !query.trim() && hasSearchPlugin;
+  // Home with sources: online videos fill it, not the library, unless only the
+  // library is asked for.
+  const onlineHome = view === "home" && !query.trim() && hasSearchPlugin && sourceFilter !== "local";
 
   // "All Videos" lists the whole local library, short clips included; Home keeps
   // shorts in their own shelf.
@@ -1176,7 +1177,9 @@ export default function App() {
 
   /** The page of the menu itself shows, with no channel or playlist open over it. */
   const onList = onPage && !collection;
-  const isFiltered = !!query.trim() || filterBy !== "all" || sourceFilter !== "all";
+  // On Home the user's own videos alone are the library, not a search of it.
+  const isFiltered =
+    !!query.trim() || filterBy !== "all" || (sourceFilter !== "all" && !(view === "home" && sourceFilter === "local"));
   const clearFilters = () => {
     setQuery("");
     clearRemoteSearch();
@@ -1637,29 +1640,30 @@ export default function App() {
           ) : error && shown.length === 0 && !(onlineHome && continueList.length > 0) ? (
             <div className="empty error">{t("err.prefix", { err: error })}</div>
           ) : shown.length === 0 ? (
-            onlineHome ? (
-              continueList.length > 0 ? (
+            <>
+              {view === "home" && continueList.length > 0 && (
                 <section className="continue-row">
                   <h3>{t("lib.continue")}</h3>
                   {continueRow}
                 </section>
-              ) : null
-            ) : (
-              <div className="empty">
-                {isFiltered ? (
-                  <>
-                    <p>{t("lib.emptyFiltered")}</p>
-                    <button className="btn" onClick={clearFilters}>{t("lib.clearFilters")}</button>
-                  </>
-                ) : view === "continue"
-                  ? t("lib.emptyContinue")
-                  : view === "history"
-                    ? t("lib.emptyHistory")
-                    : view === "home" && !query.trim() && localShorts.length > 0
-                      ? t("lib.emptyHomeShorts")
-                      : t("lib.emptyAll")}
-              </div>
-            )
+              )}
+              {!onlineHome && (
+                <div className="empty">
+                  {isFiltered ? (
+                    <>
+                      <p>{t("lib.emptyFiltered")}</p>
+                      <button className="btn" onClick={clearFilters}>{t("lib.clearFilters")}</button>
+                    </>
+                  ) : view === "continue"
+                    ? t("lib.emptyContinue")
+                    : view === "history"
+                      ? t("lib.emptyHistory")
+                      : view === "home" && !query.trim() && localShorts.length > 0
+                        ? t("lib.emptyHomeShorts")
+                        : t("lib.emptyAll")}
+                </div>
+              )}
+            </>
           ) : (
             <>
               {view === "home" && continueList.length > 0 && (

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import App from "../../App";
-import type { RemoteVideoItem } from "../../types";
+import type { RemoteVideoItem, VideoItem } from "../../types";
 import { fakeBackend, renderApp } from "./harness";
 
 const NAMES: Record<string, string> = { tube: "Tube", clips: "Clips", waves: "Waves" };
@@ -14,13 +14,13 @@ const found = (id: string) =>
   }) as unknown as RemoteVideoItem;
 
 /** The app with three sources; "waves" finds nothing when all are asked. */
-async function start() {
+async function start(library: VideoItem[] = []) {
   mockWindows("main");
   const backend = fakeBackend({
     "plugin:window|is_maximized": () => false,
     get_setting: () => "D:\\v",
     app_paths: () => ({ default_root: "D:\\v" }),
-    scan_videos: () => [],
+    scan_videos: () => library,
     list_plugins: () =>
       Object.entries(NAMES).map(([id, name]) => ({
         id, name, version: "1.0.0", author: "a", kind: "source", description: "", domains: [`${id}.test`],
@@ -88,6 +88,19 @@ describe("searching with a source chosen", () => {
     await settle();
     expect(asked()).toEqual([]);
   });
+});
+
+it.each([
+  { has: "a film", seconds: [600], says: "Film 600" },
+  { has: "only short ones", seconds: [60], says: /so they are under Shorts/ },
+  { has: "nothing", seconds: [], says: /No videos found in this folder/ },
+])("shows the library on Home when only it is chosen: $has", async ({ seconds, says }) => {
+  const own = seconds.map((duration) => ({
+    path: `D:\\v\\${duration}.mp4`, name: `Film ${duration}`, ext: "mp4", size: 1000, modified: 1, duration,
+  }));
+  const { choose } = await start(own as unknown as VideoItem[]);
+  choose("On this device");
+  expect(await screen.findByText(says)).toBeTruthy();
 });
 
 it("opens a link pasted into the window, and leaves a text box alone", async () => {
