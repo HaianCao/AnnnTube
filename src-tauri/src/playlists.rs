@@ -205,9 +205,9 @@ fn list(conn: &Connection, keys: &LinkKeys) -> Result<Vec<Playlist>, String> {
     if found.is_empty() {
         return Ok(lists);
     }
-    // It may have been played by another of its links.
+    // It may have been played by other links of it: the latest place counts.
     let reached: HashMap<String, f64> = conn
-        .prepare("SELECT path, pos, dur FROM progress WHERE dur > 0")
+        .prepare("SELECT path, pos, dur FROM progress WHERE dur > 0 ORDER BY updated_at")
         .and_then(|mut s| {
             s.query_map([], |r| {
                 Ok((
@@ -458,7 +458,7 @@ mod tests {
         assert!(add("  ", 4).is_err());
         conn.execute(
             "INSERT INTO progress(path,pos,dur,updated_at) VALUES('https://x.test/a/',50,100,1),
-             ('D:\\v\\B.mp4',99,100,1)",
+             ('https://x.test/a',90,100,0), ('D:\\v\\B.mp4',99,100,1)",
             [],
         )
         .unwrap();
