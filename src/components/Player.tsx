@@ -538,8 +538,12 @@ export default function Player({
       onPref(VOLUME_KEY, (value) => {
         const next = parseVolume(value);
         setVolume(next);
+        setMuted(next === 0);
         const m = getActiveMedia();
-        if (m) m.volume = next * underRef.current;
+        if (m) {
+          m.volume = next * underRef.current;
+          m.muted = next === 0;
+        }
       }),
     [getActiveMedia],
   );

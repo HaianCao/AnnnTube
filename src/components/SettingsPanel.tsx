@@ -15,7 +15,7 @@ import { saveEnhance, storedEnhance, type EnhanceMode } from "../enhance";
 import { artUrl, decorIsOn, useThemeDecor } from "../decor";
 import { chooseSubtitleStyle, useSubtitleStyles } from "../subtitleStyle";
 import { SubtitlePreview } from "./SubtitlePreview";
-import { COMPRESS_PRESET_KEY, DECOR_KEY, setPref, storedPreset, storedVolume, VOLUME_KEY } from "../prefs";
+import { COMPRESS_PRESET_KEY, DECOR_KEY, MUTED_KEY, setPref, storedPreset, storedVolume, VOLUME_KEY } from "../prefs";
 import { applyExtensionTheme, applyTheme, baseTheme, safeThemeVars, THEMES, useThemeInUse } from "../theme";
 import { useI18n } from "../i18n";
 import { isCompressed } from "../paths";
@@ -516,6 +516,7 @@ export default function SettingsPanel({
           </div>
           <select
             className="setting-select"
+            aria-label={t("settings.defaultEnhance")}
             value={enhance}
             onChange={(e) => {
               const v = e.target.value as EnhanceMode;
@@ -538,6 +539,7 @@ export default function SettingsPanel({
           </div>
           <input
             type="range"
+            aria-label={t("settings.defaultVolume")}
             min={0}
             max={1}
             step={0.05}
@@ -546,6 +548,7 @@ export default function SettingsPanel({
               const val = Number(e.target.value);
               setVolume(val);
               setPref(VOLUME_KEY, String(val));
+              setPref(MUTED_KEY, val === 0 ? "1" : "0");
             }}
             className="vol-slider"
           />
@@ -559,6 +562,7 @@ export default function SettingsPanel({
           </div>
           <select
             className="setting-select"
+            aria-label={t("settings.defaultPreset")}
             value={preset}
             onChange={(e) => {
               const v = e.target.value as CompressPreset;
@@ -589,6 +593,7 @@ export default function SettingsPanel({
           <input
             className="field-input"
             style={{ width: 280, maxWidth: "100%" }}
+            aria-label={t("settings.registryUrl")}
             placeholder={t("ext.registryPlaceholder")}
             value={registryUrl}
             onChange={(e) => setRegistryUrl(e.target.value)}
@@ -622,6 +627,7 @@ export default function SettingsPanel({
           </div>
           <select
             className="setting-select"
+            aria-label={t("settings.searchLimit")}
             value={searchLimit}
             onChange={(e) => {
               const v = e.target.value;
