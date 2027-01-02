@@ -15,7 +15,8 @@ use encoder::{
     audio_args, detect_av1_encoder, encoder_args, target_bitrate_kbps, text_subtitles, video_filter,
 };
 use process::{
-    is_our_ffmpeg, kill_pid, parse_time_to_secs, pump_progress, suspend_proc, PumpOutcome,
+    is_our_ffmpeg, kill_pid, parse_time_to_secs, pump_progress, suspend_proc, wait_for,
+    PumpOutcome, WaitOutcome,
 };
 use rusqlite::params;
 use serde::Serialize;
@@ -453,6 +454,13 @@ fn encode_segment(
     Ok(())
 }
 
+/// How long joining parts of this many bytes may take: they are copied twice,
+/// maybe on a slow disk, and ffmpeg says nothing meanwhile that would tell a
+/// slow copy from one that hangs.
+fn join_limit(bytes: u64) -> Duration {
+    Duration::from_secs(600 + bytes / (1024 * 1024))
+}
+
 /// Joins the parts of a job into one file in its folder, with the subtitle
 /// tracks `subtitles` (by number), the chapters and the title of `src`.
 fn join_segments(
@@ -468,36 +476,44 @@ fn join_segments(
         .collect();
     std::fs::write(&list_path, &list).map_err(|_| err!("compress.concatList"))?;
     let joined = work_dir.join("joined.mp4");
-    let status = silent_cmd(ffmpeg_path())
-        .args([
-            "-y",
-            "-hide_banner",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-        ])
-        .arg(&list_path)
-        .arg("-i")
-        .arg(src)
-        .args(["-map", "0:v", "-map", "0:a?"])
-        .args(
-            subtitles
-                .iter()
-                .flat_map(|n| ["-map".into(), format!("1:s:{n}")]),
-        )
-        .args(["-map_metadata", "1", "-map_chapters", "1"])
-        .args(["-c", "copy", "-c:s", "mov_text", "-movflags", "+faststart"])
-        .arg(&joined)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let mut cmd = silent_cmd(ffmpeg_path());
+    cmd.args([
+        "-y",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+    ])
+    .arg(&list_path)
+    .arg("-i")
+    .arg(src)
+    .args(["-map", "0:v", "-map", "0:a?"])
+    .args(
+        subtitles
+            .iter()
+            .flat_map(|n| ["-map".into(), format!("1:s:{n}")]),
+    )
+    .args(["-map_metadata", "1", "-map_chapters", "1"])
+    .args(["-c", "copy", "-c:s", "mov_text", "-movflags", "+faststart"])
+    .arg(&joined)
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    let bytes = (0..n_segs)
+        .filter_map(|i| std::fs::metadata(work_dir.join(format!("seg-{i:04}.mp4"))).ok())
+        .map(|m| m.len())
+        .sum();
+    let ended = wait_for(&mut cmd, join_limit(bytes), &|| stop_request().is_some());
+    if matches!(ended, WaitOutcome::Cancelled) {
+        let _ = std::fs::remove_file(&joined);
+        return Err(JobEnd::Stopped);
+    }
     let got = probe_duration(&joined);
-    if !matches!(status, Ok(s) if s.success()) || got <= 0.0 {
+    if !matches!(ended, WaitOutcome::Finished(true)) || got <= 0.0 {
         return Err(err!("compress.joinFailed").into());
     }
     // The original goes to the trash next: only for a file that is all of it.

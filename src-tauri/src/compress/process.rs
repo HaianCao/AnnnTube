@@ -56,6 +56,45 @@ pub(super) fn pump_progress(
     }
 }
 
+pub(super) enum WaitOutcome {
+    /// By itself, and whether it went well.
+    Finished(bool),
+    Cancelled,
+    TooLong,
+}
+
+/// Runs `cmd` to its end, or ends it when the job is cancelled or `limit` is
+/// over. Time the computer sleeps does not count.
+pub(super) fn wait_for(
+    cmd: &mut std::process::Command,
+    limit: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> WaitOutcome {
+    const LOOK: Duration = Duration::from_millis(100);
+    let Ok(mut child) = cmd.spawn() else {
+        return WaitOutcome::Finished(false);
+    };
+    let mut waited = Duration::ZERO;
+    let outcome = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return WaitOutcome::Finished(status.success()),
+            Ok(None) => {}
+            Err(_) => break WaitOutcome::Finished(false),
+        }
+        if cancelled() {
+            break WaitOutcome::Cancelled;
+        }
+        if waited >= limit {
+            break WaitOutcome::TooLong;
+        }
+        std::thread::sleep(LOOK);
+        waited += LOOK;
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    outcome
+}
+
 pub(super) fn parse_time_to_secs(t: &str) -> Option<f64> {
     let mut parts = t.split(':');
     let h: f64 = parts.next()?.parse().ok()?;
@@ -179,6 +218,30 @@ mod tests {
         assert!(matches!(out, PumpOutcome::Stalled));
         assert!(t.elapsed() < Duration::from_secs(10));
         assert!(child.wait().is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_is_waited_for_until_its_end_or_ended() {
+        let run = |script: &str, limit: u64, cancelled: bool| {
+            let t = std::time::Instant::now();
+            let mut cmd = silent_cmd("powershell.exe");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+            let out = wait_for(&mut cmd, Duration::from_secs(limit), &|| cancelled);
+            assert!(t.elapsed() < Duration::from_secs(50));
+            out
+        };
+        assert!(matches!(
+            run("exit 0", 40, false),
+            WaitOutcome::Finished(true)
+        ));
+        assert!(matches!(
+            run("exit 3", 40, false),
+            WaitOutcome::Finished(false)
+        ));
+        let long = "Start-Sleep -Seconds 60";
+        assert!(matches!(run(long, 1, false), WaitOutcome::TooLong));
+        assert!(matches!(run(long, 40, true), WaitOutcome::Cancelled));
     }
 
     #[cfg(windows)]
