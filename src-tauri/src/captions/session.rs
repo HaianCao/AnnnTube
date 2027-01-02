@@ -101,6 +101,7 @@ struct Player {
 /// What the player tells a session while it runs.
 pub struct Control {
     stop: AtomicBool,
+    history_cleared: AtomicBool,
     /// The place of the player in a live stream is no longer known.
     pub(super) lost: AtomicBool,
     player: Mutex<Player>,
@@ -110,6 +111,7 @@ impl Control {
     pub fn new(at: f64) -> Self {
         Self {
             stop: AtomicBool::new(false),
+            history_cleared: AtomicBool::new(false),
             lost: AtomicBool::new(false),
             player: Mutex::new(Player {
                 at,
@@ -121,6 +123,15 @@ impl Control {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn history_cleared(&self) {
+        self.history_cleared.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the user cleared the history since this began.
+    pub fn history_is_cleared(&self) -> bool {
+        self.history_cleared.load(Ordering::Relaxed)
     }
 
     pub fn tell(&self, at: f64, length: f64) {

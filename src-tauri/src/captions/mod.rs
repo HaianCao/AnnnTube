@@ -80,6 +80,24 @@ fn save(
     Ok(())
 }
 
+/// Called with the history just cleared and the database still held: captions
+/// being made of an online video are kept only while the app still knows it.
+pub fn history_cleared() {
+    if let Ok(running) = RUNNING.lock() {
+        if let Some(r) = running.as_ref() {
+            r.control.history_cleared();
+        }
+    }
+}
+
+/// Whether captions of `uri` may be kept after the history was cleared.
+fn still_known(conn: &rusqlite::Connection, uri: &str) -> bool {
+    !crate::utils::is_web_link(uri)
+        || conn
+            .query_row("SELECT 1 FROM media_meta WHERE uri=?1", [uri], |_| Ok(()))
+            .is_ok()
+}
+
 /// What to make captions of.
 #[derive(serde::Deserialize)]
 pub struct Wanted {
@@ -163,6 +181,9 @@ pub fn start_captions(
                     return;
                 }
                 if let Ok(conn) = app.state::<DbState>().0.lock() {
+                    if control.history_is_cleared() && !still_known(&conn, &uri) {
+                        return;
+                    }
                     if let Err(e) = save(&conn, &uri, &service, &plan.lang, made) {
                         eprintln!("[captions] could not keep them: {e}");
                     }

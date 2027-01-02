@@ -586,7 +586,9 @@ pub fn list_remote_media(
 #[tauri::command]
 pub fn clear_history(db: State<'_, DbState>) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    forget_history(&conn)
+    forget_history(&conn)?;
+    crate::captions::history_cleared();
+    Ok(())
 }
 
 fn forget_history(conn: &Connection) -> Result<(), String> {
@@ -717,6 +719,7 @@ pub fn reset_database(app: AppHandle, db: State<'_, DbState>) -> Result<(), Stri
         // emptied app must not take their places.
         remove_setting(&tx, crate::backup::ID_KEY)?;
         tx.commit().map_err(|e| e.to_string())?;
+        crate::captions::history_cleared();
     }
     if let Some(d) = db_path(&app).parent().map(|p| p.join("thumbs")) {
         let _ = std::fs::remove_dir_all(&d);

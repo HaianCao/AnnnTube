@@ -165,6 +165,20 @@ fn a_short_video_gets_its_captions_and_keeps_them() {
 }
 
 #[test]
+fn with_the_history_cleared_only_captions_of_known_videos_are_kept() {
+    let conn = crate::db::init_db_at(std::path::Path::new(":memory:")).unwrap();
+    conn.execute(
+        "INSERT INTO media_meta(uri,source_id,title,updated_at)
+         VALUES('https://t.test/half','tube','Half-watched',1)",
+        [],
+    )
+    .unwrap();
+    assert!(still_known(&conn, "https://t.test/half"));
+    assert!(!still_known(&conn, "https://t.test/watched"));
+    assert!(still_known(&conn, "D:\\v\\a.mp4"));
+}
+
+#[test]
 fn only_what_is_missing_is_made() {
     let (url, _) = service(None, None);
     let mut made = Captions::default();
