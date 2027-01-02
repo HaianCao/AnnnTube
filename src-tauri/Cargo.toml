@@ -69,4 +69,4 @@ libc = "0.2"
 webview2-com = "0.39"
 windows-core = "0.62"
 # Pictures at the corners of the window (platform::window_corners).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
