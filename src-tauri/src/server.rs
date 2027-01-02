@@ -114,6 +114,14 @@ pub fn playlist(proxied: &str) -> Option<String> {
     Some(body)
 }
 
+/// The address of a playlist at this proxy, given out from the segment on that
+/// holds the second `from`, and where that segment starts. None for one that
+/// cannot be.
+pub fn playlist_from(proxied: &str, from: f64) -> Option<(String, f64)> {
+    let (start, _) = crate::hls::from_segment(&playlist(proxied)?, from)?;
+    Some((format!("{proxied}&f={from:.3}"), start))
+}
+
 /// `/media.<ext>` when the target's path ends in a media extension, so tools
 /// that judge a link by its extension (ffmpeg's HLS reader refuses segments
 /// without a known one) see the same one through the proxy. The server
@@ -483,6 +491,7 @@ fn handle_client(mut stream: TcpStream) {
             user_agent: query_param(query, "ua"),
             session: query_param(query, "s"),
             behind: query_param(query, "b").and_then(|b| b.parse().ok()),
+            from: query_param(query, "f").and_then(|f| f.parse().ok()),
         };
         if let Some(key_url) = query_param(query, "k") {
             let up = Upstream::new(&link);
@@ -865,7 +874,11 @@ fn rewrite_playlist(body: &str, base: &reqwest::Url, link: &Link) -> String {
     let held = link
         .behind
         .and_then(|secs| crate::hls::held_back(body, secs));
-    let body = held.as_deref().unwrap_or(body);
+    let cut = link
+        .from
+        .and_then(|secs| crate::hls::from_segment(body, secs));
+    let cut = held.or(cut.map(|(_, list)| list));
+    let body = cut.as_deref().unwrap_or(body);
     let proxy = |u: &str| -> String {
         match base.join(u.trim()) {
             Ok(abs) if matches!(abs.scheme(), "http" | "https") => {
@@ -925,6 +938,8 @@ struct Link {
     session: Option<String>,
     /// A live stream is given out as it was this many seconds ago.
     behind: Option<f64>,
+    /// A playlist is given out from the segment on that holds this second.
+    from: Option<f64>,
 }
 
 /// How the proxy asks a stream's server: with the headers its source needs.

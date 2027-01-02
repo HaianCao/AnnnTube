@@ -176,27 +176,61 @@ pub fn held_back(body: &str, secs: f64) -> Option<String> {
     Some(kept.flat_map(|l| [*l, "\n"]).collect())
 }
 
-/// Where the segment that holds `at` starts, both in seconds from the start of
-/// the playlist. None for one that lists no segments or is still growing.
-pub fn segment_start(body: &str, at: f64) -> Option<f64> {
-    if !body.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
+/// The playlist from the segment on that holds `at`, and where that one
+/// starts, both in seconds from the start of the playlist. None for one that
+/// lists no segments, is still growing or cannot be cut.
+///
+/// ffmpeg told to seek goes by the times inside the segments. Where those
+/// start anew half way, as in a video put together from several, it throws
+/// away everything up to a moment that may never come.
+pub fn from_segment(body: &str, at: f64) -> Option<(f64, String)> {
+    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    if !lines.contains(&"#EXT-X-ENDLIST") {
         return None;
     }
-    let lengths = body.lines().filter_map(|l| {
-        let secs = l.trim().strip_prefix("#EXTINF:")?.split(',').next()?;
-        secs.trim().parse::<f64>().ok()
-    });
-    let mut start = None;
-    let mut next = 0.0;
-    for length in lengths {
-        // Close to its end is as good as the next one.
-        if start.is_some() && at < next - 0.02 {
-            break;
+    // Where the lines of each segment begin and end, and how long it is.
+    let mut segments = Vec::new();
+    let (mut begin, mut length) = (None, None);
+    for (n, line) in lines.iter().enumerate() {
+        if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            begin = begin.or(Some(n));
+            length = rest.split(',').next()?.trim().parse::<f64>().ok();
+        } else if !line.is_empty() && !line.starts_with('#') {
+            segments.push((begin.take()?, n, length.take()?));
+        } else if line.starts_with("#EXT-X-BYTERANGE") {
+            begin = begin.or(Some(n));
         }
-        start = Some(next);
-        next += length;
     }
-    start
+    let mut start = 0.0;
+    let mut left = 0;
+    // Close to its end is as good as the next one.
+    while left + 1 < segments.len() && at >= start + segments[left].2 - 0.02 {
+        start += segments[left].2;
+        left += 1;
+    }
+    let (first, first_address, _) = *segments.get(left)?;
+    // A range without a place goes on after the last one.
+    let bare = |l: &&&str| l.starts_with("#EXT-X-BYTERANGE") && !l.contains('@');
+    if left > 0 && lines[first..first_address].iter().any(|l| bare(&l)) {
+        return None;
+    }
+    let sequence = "#EXT-X-MEDIA-SEQUENCE:";
+    let number = lines.iter().find_map(|l| l.strip_prefix(sequence));
+    let number: u64 = number.map_or(Some(0), |n| n.trim().parse().ok())?;
+    let mut out = format!("#EXTM3U\n{sequence}{}\n", number + left as u64);
+    let mut before = segments[..left].iter().peekable();
+    for (n, line) in lines.iter().enumerate() {
+        while before.next_if(|(_, to, _)| *to < n).is_some() {}
+        let left_out = before.peek().is_some_and(|(from, ..)| *from <= n)
+            && !line.starts_with("#EXT-X-KEY")
+            && !line.starts_with("#EXT-X-MAP");
+        if left_out || *line == "#EXTM3U" || line.starts_with(sequence) {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    Some((start, out))
 }
 
 /// Decrypts a whole segment; None when the key does not fit it.
@@ -269,16 +303,31 @@ mod tests {
     }
 
     #[test]
-    fn the_segment_a_moment_is_in_is_found() {
+    fn a_playlist_is_cut_at_the_segment_a_moment_is_in() {
         let list = "#EXTM3U\n#EXTINF:3.5,\na.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:6.0,\nb.ts\n#EXTINF:6.0,x\nc.ts\n";
-        assert_eq!(segment_start(list, 4.0), None, "live");
+        assert_eq!(from_segment(list, 4.0), None, "live");
         let list = format!("{list}#EXT-X-ENDLIST\n");
-        let found: Vec<_> = [0.0, 3.4, 3.49, 9.0, 12.0, 99.0]
-            .iter()
-            .map(|at| segment_start(&list, *at))
-            .collect();
-        assert_eq!(found, [0.0, 0.0, 3.5, 3.5, 9.5, 9.5].map(Some).to_vec());
-        assert_eq!(segment_start("#EXTM3U\n#EXT-X-ENDLIST", 1.0), None);
+        let start = |at: f64| from_segment(&list, at).map(|(start, _)| start);
+        let found = [0.0, 3.4, 3.49, 9.0, 12.0, 99.0].map(start);
+        assert_eq!(found, [0.0, 0.0, 3.5, 3.5, 9.5, 9.5].map(Some));
+        assert_eq!(from_segment("#EXTM3U\n#EXT-X-ENDLIST", 1.0), None);
+    }
+
+    #[test]
+    fn what_later_segments_need_stays_in_a_cut_playlist() {
+        let list = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:6,\n0.m4s\n#EXTINF:6,\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n1.m4s\n#EXTINF:6,\n2.m4s\n#EXT-X-ENDLIST\n";
+        let (start, cut) = from_segment(list, 13.0).unwrap();
+        assert_eq!(start, 12.0);
+        assert_eq!(cut, "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:9\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:6,\n2.m4s\n#EXT-X-ENDLIST\n");
+        // Its number is the IV, also when cut.
+        let last = |body: &str| segment_keys(body).unwrap().into_iter().flatten().last();
+        assert_eq!(last(&cut), last(list));
+
+        let parts = "#EXTM3U\n#EXTINF:6,\n#EXT-X-BYTERANGE:10@0\nf.ts\n#EXTINF:6,\n#EXT-X-BYTERANGE:10\nf.ts\n#EXT-X-ENDLIST\n";
+        assert!(from_segment(parts, 0.0).is_some());
+        assert_eq!(from_segment(parts, 7.0), None, "it goes on after the first");
+        let placed = parts.replace("RANGE:10\n", "RANGE:10@10\n");
+        assert_eq!(from_segment(&placed, 7.0).unwrap().0, 6.0);
     }
 
     #[test]

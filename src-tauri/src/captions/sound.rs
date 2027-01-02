@@ -43,19 +43,17 @@ impl Sound {
         let best = list.as_deref().and_then(crate::hls::best_streams);
         // The sound alone where the site has it apart.
         let best = best.map(|(picture, sound)| sound.unwrap_or(picture));
-        // ffmpeg begins an HLS stream where a segment does, not where it is
-        // told to, and the times inside may start anew half way.
-        let list = match &best {
-            Some(url) => crate::server::playlist(url),
-            None => list,
-        };
-        let segment = list.and_then(|l| crate::hls::segment_start(&l, from));
-        let (seek, skip) = match segment {
-            Some(start) => (start + 0.05, (from - start).max(0.0)),
-            None => (from, 0.0),
-        };
-        let seek = ["-ss".into(), format!("{seek:.2}")];
-        Self::start(best.as_deref().unwrap_or(input), &seek, skip)
+        let url = best.as_deref().unwrap_or(input);
+        // Where a piece of the stream is lost, or the sound begins later than
+        // the picture, there is silence: every line after it has its time.
+        let even = "aresample=async=1:first_pts=0";
+        match crate::server::playlist_from(url, from) {
+            Some((url, start)) => Self::start(&url, &[], Some(even), (from - start).max(0.0)),
+            None => {
+                let seek = ["-ss".into(), format!("{from:.2}")];
+                Self::start(url, &seek, Some(even), 0.0)
+            }
+        }
     }
 
     /// A live stream, from a little before its newest sound on.
@@ -65,17 +63,23 @@ impl Sound {
         let best = best.map(|(picture, sound)| sound.unwrap_or(picture));
         let back = ["-live_start_index".into(), LIVE_SEGMENTS_BACK.to_string()];
         let options = if list.is_some() { &back[..] } else { &[] };
-        Self::start(best.as_deref().unwrap_or(input), options, 0.0)
+        Self::start(best.as_deref().unwrap_or(input), options, None, 0.0)
     }
 
     /// The sound of `url`, but for its first `skip` seconds.
-    fn start(url: &str, options: &[String], skip: f64) -> Result<Self, String> {
+    fn start(
+        url: &str,
+        options: &[String],
+        filter: Option<&str>,
+        skip: f64,
+    ) -> Result<Self, String> {
         let mut cmd = silent_cmd(ffmpeg_path());
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"])
             .args(options)
             .arg("-i")
             .arg(url)
             .args(["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000"])
+            .args(filter.into_iter().flat_map(|f| ["-af", f]))
             .args(["-f", "s16le", "pipe:1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
