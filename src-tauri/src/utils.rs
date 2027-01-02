@@ -274,14 +274,16 @@ pub fn read_limited(from: impl Read, max: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Downloads `url` into `dest` through a temp file so a failed download never
-/// leaves a truncated executable behind. `on_progress` gets the bytes received
-/// so far and the total size when the server sends one.
+/// Downloads the program at `url` into `dest` through a temp file, so that one
+/// cut short or not of this `sha256` never takes its place. `on_progress` gets
+/// the bytes received so far and the total size when the server sends one.
 pub fn download_to_file(
     url: &str,
     dest: &Path,
+    sha256: &str,
     on_progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
     use std::io::Write;
     let mut resp = http_client()
         .get(url)
@@ -296,6 +298,7 @@ pub fn download_to_file(
         let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
         let mut buf = vec![0u8; 64 * 1024];
         let mut got = 0u64;
+        let mut hasher = Sha256::new();
         on_progress(0, total);
         loop {
             let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
@@ -303,6 +306,7 @@ pub fn download_to_file(
                 break;
             }
             file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            hasher.update(&buf[..n]);
             got += n as u64;
             on_progress(got, total);
         }
@@ -314,6 +318,14 @@ pub fn download_to_file(
             ));
         }
         drop(file);
+        let hash: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if !hash.eq_ignore_ascii_case(sha256) {
+            return Err(err!("update.hashMismatch"));
+        }
         if dest.exists() && std::fs::remove_file(dest).is_err() {
             // Windows cannot delete a program that is running (yt-dlp during a
             // search) but can rename it; `remove_stale_copies` deletes it later.
@@ -490,6 +502,33 @@ mod tests {
     fn more_than_the_limit_is_refused_not_cut() {
         assert_eq!(read_limited(&b"1234"[..], 4).unwrap(), b"1234");
         assert!(read_limited(&b"12345"[..], 4).is_err());
+    }
+
+    #[test]
+    fn a_program_takes_its_place_only_with_the_right_checksum() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/tool.exe", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let _ = s.read(&mut [0u8; 2048]);
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nnew",
+                );
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("annntube-sum-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("tool.exe");
+        std::fs::write(&dest, b"old").unwrap();
+        let wrong = download_to_file(&url, &dest, &"0".repeat(64), &mut |_, _| {});
+        assert!(wrong.unwrap_err().contains("update.hashMismatch"));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let right = crate::plugins::js::sha256_hex(b"new").to_uppercase();
+        download_to_file(&url, &dest, &right, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -121,6 +121,33 @@ fn asset_url(name: &str) -> String {
     format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{name}")
 }
 
+/// The sha256 of the file `name` in the list yt-dlp publishes with a release.
+fn listed_sha256<'a>(list: &'a str, name: &str) -> Option<&'a str> {
+    list.lines().find_map(|line| {
+        let (hash, of) = line.split_once(char::is_whitespace)?;
+        (of.trim_start_matches([' ', '*']).trim_end() == name).then_some(hash)
+    })
+}
+
+/// Downloads the file `name` of the newest yt-dlp, if it is the one its makers
+/// list.
+fn download_asset(
+    name: &str,
+    dest: &Path,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), String> {
+    let list = crate::utils::http_client()
+        .get(asset_url("SHA2-256SUMS"))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())
+        .and_then(|r| crate::utils::read_limited(r, 64 * 1024))?;
+    let list = String::from_utf8_lossy(&list);
+    let sha256 = listed_sha256(&list, name).ok_or_else(|| err!("update.hashMismatch"))?;
+    crate::utils::download_to_file(&asset_url(name), dest, sha256, on_progress)
+}
+
 fn download_unpacked(
     app: &AppHandle,
     on_progress: &mut dyn FnMut(u64, Option<u64>),
@@ -128,8 +155,8 @@ fn download_unpacked(
     let single = app_engine_path(app);
     let bin = single.parent().ok_or("no folder")?;
     let zip = bin.join(UNPACKED_ASSET);
-    let result = crate::utils::download_to_file(&asset_url(UNPACKED_ASSET), &zip, on_progress)
-        .and_then(|()| unpack_engine(&zip, bin));
+    let result =
+        download_asset(UNPACKED_ASSET, &zip, on_progress).and_then(|()| unpack_engine(&zip, bin));
     let _ = std::fs::remove_file(&zip);
     result?;
     remove_replaced_engines(bin);
@@ -233,10 +260,9 @@ pub(super) fn download_engine(app: &AppHandle) -> Result<(), String> {
             Err(e) => eprintln!("[engine] the unpacked yt-dlp: {e}"),
         }
     }
-    let result =
-        crate::utils::download_to_file(&asset_url(engine_asset()), &dest, &mut |got, total| {
-            progress.update(got, total)
-        });
+    let result = download_asset(engine_asset(), &dest, &mut |got, total| {
+        progress.update(got, total)
+    });
     progress.finish(result.as_ref().err());
     result.map_err(|e| err!("engine.download", e = e))?;
     #[cfg(unix)]
@@ -368,6 +394,15 @@ pub async fn update_ytdlp_engine(app: AppHandle) -> Result<EngineStatus, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_has_the_checksum_listed_under_its_own_name() {
+        let list = "aa11  yt-dlp\nbb22  yt-dlp.exe\r\ncc33 *yt-dlp_win.zip\n";
+        assert_eq!(listed_sha256(list, "yt-dlp"), Some("aa11"));
+        assert_eq!(listed_sha256(list, "yt-dlp.exe"), Some("bb22"));
+        assert_eq!(listed_sha256(list, "yt-dlp_win.zip"), Some("cc33"));
+        assert_eq!(listed_sha256(list, "yt-dlp_macos"), None);
+    }
 
     #[test]
     fn the_newest_unpacked_version_is_used_and_the_others_go() {

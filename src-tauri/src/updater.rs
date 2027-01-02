@@ -33,7 +33,6 @@
 
 use crate::utils::{download_to_file, http_client, read_limited, ProgressEmitter};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -237,24 +236,6 @@ pub async fn check_app_update(app: AppHandle) -> Result<UpdateInfo, String> {
     .map_err(|e| e.to_string())?
 }
 
-fn file_sha256(path: &Path) -> Result<String, String> {
-    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = std::io::Read::read(&mut file, &mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
-}
-
 /// Checks the build entry before anything is downloaded: only https links
 /// (or a test server on this machine), and
 /// a well-formed hash, since the file will be run.
@@ -300,17 +281,8 @@ fn download_installer(
     let dest = dir.join(format!("AnnnTube_{safe_version}_setup.exe"));
 
     let mut progress = ProgressEmitter::new(app, "update-download");
-    let result = download_to_file(&build.url, &dest, &mut |got, total| {
+    let result = download_to_file(&build.url, &dest, &build.sha256, &mut |got, total| {
         progress.update(got, total.or(build.size))
-    })
-    .and_then(|()| {
-        let hash = file_sha256(&dest)?;
-        if hash.eq_ignore_ascii_case(&build.sha256) {
-            Ok(())
-        } else {
-            let _ = std::fs::remove_file(&dest);
-            Err(err!("update.hashMismatch"))
-        }
     });
     progress.finish(result.as_ref().err());
     result.map(|()| dest)
