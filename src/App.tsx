@@ -186,9 +186,7 @@ export default function App() {
   const update = useAppUpdate();
   const [updateOpen, setUpdateOpen] = useState(false);
   const caps = useCapabilities();
-  const { toast, showToast } = useToast();
-  /** A failure, shown long enough to read. */
-  const showError = (msg: string) => showToast(msg, 7000);
+  const { toast, showToast, showError, showWork } = useToast();
   useEffect(() => {
     if (localStorage.getItem(LANG_KEY)) return;
     void getSetting(LANG_KEY)
@@ -669,7 +667,7 @@ export default function App() {
       return true;
     }
     setResolvingUrl(url);
-    showToast(t("app.toastResolving"));
+    showWork(t("app.toastResolving"), !forPlayer);
     try {
       // pluginResolve installs the engine first when it is missing, with its
       // progress in the corner.
