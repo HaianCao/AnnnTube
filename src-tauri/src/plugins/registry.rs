@@ -522,6 +522,25 @@ fn is_tab_of(title: &str, channel: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(" - "))
 }
 
+/// The name and link of the channel all of `items` are by, for a page that
+/// does not tell (a channel's link that leads straight to its live video).
+/// Only a link that `opens` as a channel's page: it is what is followed.
+fn channel_of(
+    items: &[RemoteVideoItem],
+    opens: impl Fn(&str) -> bool,
+) -> Option<(String, Option<String>)> {
+    let first = items.first()?;
+    let name = first.uploader.as_deref().filter(|n| !n.trim().is_empty())?;
+    if items.iter().any(|i| i.uploader.as_deref() != Some(name)) {
+        return None;
+    }
+    let link = items
+        .iter()
+        .filter_map(|i| i.details.channel_url.as_ref())
+        .find(|l| opens(l));
+    Some((name.to_string(), link.cloned()))
+}
+
 /// The last part of a channel's link, often its name there.
 fn link_name(url: &str) -> Option<&str> {
     let path = url.split(['?', '#']).next()?;
@@ -901,6 +920,7 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             short_only,
         )?;
         let mut title = page.title.unwrap_or_default();
+        let mut channel_url = page.channel_url;
         if kind == super::CollectionKind::Channel {
             // yt-dlp names the page "<channel> - <tab>" or "<channel> (<tab>)"; the tab is
             // the suffix's.
@@ -923,14 +943,23 @@ impl SourcePlugin for DynamicYtdlpAdapter {
             {
                 title = name;
             }
+            // Not from later pages, which would rename the one that is open.
+            if title.is_empty() && offset == 0 {
+                let info = self.info();
+                let opens = |l: &str| {
+                    super::collections::link_kind(&info, l) == Some(super::CollectionKind::Channel)
+                };
+                if let Some((name, link)) = channel_of(&page.items, opens) {
+                    title = name;
+                    channel_url = channel_url.or(link);
+                }
+            }
         }
         Ok(super::RemoteCollection {
             title,
             description: page.description,
             thumbnail: page.picture,
-            channel_url: page
-                .channel_url
-                .filter(|_| kind == super::CollectionKind::Channel),
+            channel_url: channel_url.filter(|_| kind == super::CollectionKind::Channel),
             items: page.items,
             listed: page.listed,
             ..Default::default()
@@ -2670,6 +2699,25 @@ mod tests {
     fn registry_needs_https_off_this_machine() {
         let err = registry::fetch_remote_registry("http://example.com/registry.json").unwrap_err();
         assert!(err.contains("https"), "{err}");
+    }
+
+    #[test]
+    fn a_nameless_channel_page_is_called_by_its_videos() {
+        let by = |name: Option<&str>| {
+            let mut item = RemoteVideoItem {
+                uploader: name.map(String::from),
+                ..Default::default()
+            };
+            item.details.channel_url = Some("https://a.test/me".into());
+            item
+        };
+        let link = Some("https://a.test/me".to_string());
+        let me = || by(Some("Me"));
+        assert_eq!(channel_of(&[me()], |_| true), Some(("Me".into(), link)));
+        assert_eq!(channel_of(&[me()], |_| false), Some(("Me".into(), None)));
+        assert_eq!(channel_of(&[me(), by(Some("You"))], |_| true), None);
+        assert_eq!(channel_of(&[by(None)], |_| true), None);
+        assert_eq!(channel_of(&[], |_| true), None);
     }
 
     #[test]
