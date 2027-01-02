@@ -367,6 +367,22 @@ pub fn all_link_keys(app: &AppHandle) -> hidden::LinkKeys {
     hidden::LinkKeys::of(&infos)
 }
 
+/// Whether `link` may be followed: not past the limit, except for one that is
+/// followed already, which changes nothing.
+fn check_room(conn: &Connection, link: &str) -> Result<(), String> {
+    let others: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM follows WHERE link <> ?1",
+            [link],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if others >= MAX_FOLLOWS {
+        return Err(err!("follow.tooMany", n = MAX_FOLLOWS));
+    }
+    Ok(())
+}
+
 /// Follows a list the app can open.
 // Off the UI thread, as those below: reads the sources' files.
 #[tauri::command(async)]
@@ -397,12 +413,7 @@ pub fn follow_collection(
     let thumbnail = thumbnail.filter(|t| crate::utils::is_web_link(t));
     let link = all_link_keys(&app).key(&url);
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    let count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM follows", [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    if count >= MAX_FOLLOWS {
-        return Err(err!("follow.tooMany", n = MAX_FOLLOWS));
-    }
+    check_room(&conn, &link)?;
     conn.execute(
         "INSERT INTO follows(link,url,source_id,kind,title,thumbnail,added_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(link) DO NOTHING",
@@ -637,6 +648,21 @@ mod tests {
     }
 
     const NOW: i64 = 1_796_720_439_000;
+
+    #[test]
+    fn at_the_limit_only_what_is_followed_already_may_be_followed() {
+        let conn = db();
+        for n in 2..MAX_FOLLOWS {
+            assert!(check_room(&conn, "new").is_ok());
+            conn.execute(
+                "INSERT INTO follows(link,url,source_id,kind,title,added_at) VALUES(?1,?1,'s','channel','x',1)",
+                [format!("more{n}")],
+            )
+            .unwrap();
+        }
+        assert!(check_room(&conn, "new").is_err());
+        assert!(check_room(&conn, "c").is_ok());
+    }
 
     #[test]
     fn only_what_turns_up_after_the_first_look_is_new() {
