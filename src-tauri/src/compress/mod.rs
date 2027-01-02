@@ -10,7 +10,7 @@ mod process;
 
 use crate::db::DbState;
 use crate::platform;
-use crate::utils::{ffmpeg_path, is_audio_only_path, now_ms, silent_cmd};
+use crate::utils::{ffmpeg_path, is_audio_only_path, lines_of, now_ms, silent_cmd};
 use encoder::{
     audio_args, detect_av1_encoder, encoder_args, target_bitrate_kbps, text_subtitles, video_filter,
 };
@@ -357,7 +357,6 @@ fn encode_segment(
     seg_out: &Path,
     start: f64,
 ) -> Result<(), JobEnd> {
-    use std::io::{BufRead, BufReader};
     let enc = detect_av1_encoder();
     let mut cmd = silent_cmd(ffmpeg_path());
     cmd.args([
@@ -392,7 +391,7 @@ fn encode_segment(
     let err_reader = child.stderr.take().map(|err| {
         let buf = err_buf.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
+            for line in lines_of(err) {
                 let t = line.trim().to_string();
                 if t.is_empty() {
                     continue;

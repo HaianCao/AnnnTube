@@ -1,6 +1,6 @@
 //! Running, watching, pausing and killing the ffmpeg processes of a job.
 
-use crate::utils::{ffmpeg_path, silent_cmd};
+use crate::utils::{ffmpeg_path, lines_of, silent_cmd};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -20,14 +20,13 @@ pub(super) fn pump_progress(
     paused: &dyn Fn() -> bool,
     mut on_line: impl FnMut(&str),
 ) -> PumpOutcome {
-    use std::io::{BufRead, BufReader};
     use std::sync::mpsc::{channel, RecvTimeoutError};
     let Some(stdout) = child.stdout.take() else {
         return PumpOutcome::Finished;
     };
     let (tx, rx) = channel::<String>();
     std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        for line in lines_of(stdout) {
             if tx.send(line).is_err() {
                 break;
             }

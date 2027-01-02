@@ -53,12 +53,10 @@ pub use ytdlp::*;
 use crate::db::DbState;
 
 use crate::utils::{
-    ffmpeg_path, kill_tree, now_ms, own_group, run_output_with_timeout, silent_cmd,
+    ffmpeg_path, kill_tree, lines_of, now_ms, own_group, run_output_with_timeout, silent_cmd,
 };
 
 use serde::{Deserialize, Serialize};
-
-use std::io::{BufRead, BufReader};
 
 use std::path::{Path, PathBuf};
 

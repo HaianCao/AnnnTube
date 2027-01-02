@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
@@ -173,6 +173,19 @@ pub fn check_ffmpeg_available() -> bool {
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+/// The lines a program writes, also those that are not UTF-8 (ffmpeg repeats
+/// what a file says of itself): one such line must not end the reading.
+pub fn lines_of(output: impl Read) -> impl Iterator<Item = String> {
+    BufReader::new(output)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .map(|line| {
+            String::from_utf8_lossy(&line)
+                .trim_end_matches('\r')
+                .to_string()
+        })
 }
 
 /// Spawn a subprocess and capture stdout/stderr without pipe deadlock, killing it on timeout.
@@ -400,6 +413,12 @@ impl ProgressEmitter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_that_is_not_utf8_does_not_end_the_reading() {
+        let lines: Vec<String> = lines_of(&b"one\r\nt\xe9l\xe9\n\nlast"[..]).collect();
+        assert_eq!(lines, ["one", "t\u{fffd}l\u{fffd}", "", "last"]);
+    }
 
     #[test]
     fn plain_http_is_only_for_this_machine() {

@@ -366,12 +366,7 @@ fn run_ytdlp(
     let mut tracker = dlsize::Tracker::new(None);
     let mut room = RoomCheck::new(dest_dir);
     if let Some(stdout) = child.stdout.take() {
-        let mut reader = BufReader::new(stdout);
-        let mut buf = Vec::new();
-        // Read bytes, not `lines()`: one undecodable line must not stop the loop.
-        while matches!(reader.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
-            let line = String::from_utf8_lossy(&buf).into_owned();
-            buf.clear();
+        for line in lines_of(stdout) {
             let t = line.trim();
             if let Some(size) = t.strip_prefix(dlsize::SIZE_LINE) {
                 size_line = Some(size.to_string());
@@ -543,7 +538,7 @@ pub(super) fn collect_stderr(
     if let Some(stderr) = child.stderr.take() {
         let buf = lines.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in lines_of(stderr) {
                 if let Ok(mut v) = buf.lock() {
                     v.push(line);
                     if v.len() > 50 {
@@ -627,7 +622,7 @@ pub fn download_resolved(
             let mut written = 0u64;
             let started = std::time::Instant::now();
             let mut room = RoomCheck::new(dest_dir);
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for line in lines_of(stdout) {
                 if let Some(n) = line
                     .strip_prefix("total_size=")
                     .and_then(|n| n.trim().parse().ok())
