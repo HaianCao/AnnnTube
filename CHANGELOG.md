@@ -3,6 +3,17 @@
 What users notice in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 0.5.1 (beta) - 2027-01-02
+
+### Fixed
+
+- Subtitles made while you watch no longer stop part of the way through a long video. When the sound breaks off, the app takes it up again from there, and no longer takes it for the end of the video. Videos where that happened get the rest of their subtitles.
+- Subtitles made while you watch keep their time in streams put together from pieces.
+- A stream whose connection breaks off goes on from where it was.
+- A download that lost a part on the way is no longer saved as if it were whole. The app says so, and you can try again.
+- Saving a Short while watching it no longer switches to another one.
+- The Extensions page and the Shorts player no longer scroll on past their end.
+
 ## 0.5.0 (beta) - 2027-01-02
 
 ### Added
