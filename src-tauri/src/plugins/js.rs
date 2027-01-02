@@ -258,7 +258,7 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
     use std::net::IpAddr;
     match ip {
         IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
+            let [a, b, c, _] = v4.octets();
             !(v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
@@ -269,6 +269,10 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 || a == 0
                 // Shared address space (carrier-grade NAT), 100.64.0.0/10.
                 || (a == 100 && (b & 0xc0) == 64)
+                // Between a network and its provider, 192.0.0.0/24. The range
+                // for measurements (198.18.0.0/15) is let through: some
+                // proxies answer every name with an address of it.
+                || (a == 192 && b == 0 && c == 0)
                 // Reserved for future use, 240.0.0.0/4.
                 || a >= 240)
         }
@@ -281,14 +285,19 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 let v4 = (u32::from(a) << 16) | u32::from(b);
                 return is_public_ip(IpAddr::V4(v4.into()));
             }
+            // One inside an address of old tunnels, 2002::/16 and ::/96.
+            if let [0x2002, a, b, ..] | [0, 0, 0, 0, 0, 0, a, b] = v6.segments() {
+                let v4 = (u32::from(a) << 16) | u32::from(b);
+                return is_public_ip(IpAddr::V4(v4.into()));
+            }
             let first = v6.segments()[0];
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 // Unique local, fc00::/7.
                 || (first & 0xfe00) == 0xfc00
-                // Link-local, fe80::/10.
-                || (first & 0xffc0) == 0xfe80)
+                // Link-local, fe80::/10, and the older fec0::/10.
+                || (first & 0xff80) == 0xfe80)
         }
     }
 }
@@ -1792,6 +1801,10 @@ mod tests {
             "fe80::1",
             "::ffff:192.168.1.1",
             "64:ff9b::192.168.1.1",
+            "192.0.0.8",
+            "::192.168.1.1",
+            "2002:c0a8:101::1",
+            "fec0::1",
         ] {
             assert!(!is_public_ip(ip(private)), "{private}");
         }
@@ -1800,6 +1813,8 @@ mod tests {
             "142.250.0.1",
             "2606:4700::1111",
             "64:ff9b::1.1.1.1",
+            "2002:101:101::1",
+            "198.18.0.5",
         ] {
             assert!(is_public_ip(ip(public)), "{public}");
         }
