@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
+/// Some twenty times what the list is now.
+const MAX_REGISTRY_BYTES: u64 = 16 * 1024 * 1024;
+
 pub const DEFAULT_REGISTRY_URL: &str =
     "https://raw.githubusercontent.com/HaianCao/annntube-extensions/main/registry.json";
 
@@ -1841,8 +1844,8 @@ pub fn fetch_remote_registry(url: &str) -> Result<Vec<PluginManifest>, String> {
             .timeout(std::time::Duration::from_secs(8))
             .send()
             .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
-            .map(|b| b.to_vec())
+            .map_err(|e| e.to_string())
+            .and_then(|r| crate::utils::read_limited(r, MAX_REGISTRY_BYTES))
             .map_err(|_| err!("registry.fetch"))
     };
     let raw_bytes = if !is_web_link(trimmed) {
@@ -2699,6 +2702,30 @@ mod tests {
     fn registry_needs_https_off_this_machine() {
         let err = registry::fetch_remote_registry("http://example.com/registry.json").unwrap_err();
         assert!(err.contains("https"), "{err}");
+    }
+
+    #[test]
+    fn a_list_without_end_is_not_read() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut s in listener.incoming().flatten() {
+                let mut asked = [0u8; 2048];
+                let n = s.read(&mut asked).unwrap_or(0);
+                let more = u64::from(asked[..n].starts_with(b"GET /more"));
+                // An empty list, but for its length.
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n[");
+                let _ = std::io::copy(
+                    &mut std::io::repeat(b' ').take(MAX_REGISTRY_BYTES - 2 + more),
+                    &mut s,
+                );
+                let _ = s.write_all(b"]");
+            }
+        });
+        let fetch = |path: &str| registry::fetch_remote_registry(&format!("{url}/{path}"));
+        assert!(fetch("full").unwrap().is_empty());
+        assert!(fetch("more").unwrap_err().contains("registry.fetch"));
     }
 
     #[test]

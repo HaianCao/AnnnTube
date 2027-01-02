@@ -262,6 +262,18 @@ pub fn is_local_http(url: &str) -> bool {
     })
 }
 
+/// The whole of `from`, refused when it holds more than `max` bytes.
+pub fn read_limited(from: impl Read, max: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    from.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > max {
+        return Err(format!("larger than {max} bytes"));
+    }
+    Ok(bytes)
+}
+
 /// Downloads `url` into `dest` through a temp file so a failed download never
 /// leaves a truncated executable behind. `on_progress` gets the bytes received
 /// so far and the total size when the server sends one.
@@ -472,6 +484,12 @@ mod tests {
         assert!(write_atomic(&dir.join("missing").join("a.json"), b"x").is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn more_than_the_limit_is_refused_not_cut() {
+        assert_eq!(read_limited(&b"1234"[..], 4).unwrap(), b"1234");
+        assert!(read_limited(&b"12345"[..], 4).is_err());
     }
 
     #[test]

@@ -31,7 +31,7 @@
 //! than `min_version` (for example after the video sites changed something the
 //! old version cannot handle). Otherwise the user may install it later.
 
-use crate::utils::{download_to_file, http_client, ProgressEmitter};
+use crate::utils::{download_to_file, http_client, read_limited, ProgressEmitter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
@@ -193,6 +193,9 @@ fn current_version(app: &AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
+/// It names a version and its builds; the notes are the longest part.
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
 fn fetch_manifest() -> Result<Manifest, String> {
     let url = std::env::var("ANNNTUBE_UPDATE_URL").unwrap_or_else(|_| MANIFEST_URL.to_string());
     let resp = http_client()
@@ -202,8 +205,8 @@ fn fetch_manifest() -> Result<Manifest, String> {
         .send()
         .and_then(|r| r.error_for_status())
         .map_err(|e| err!("update.check", e = e))?;
-    let text = resp.text().map_err(|e| e.to_string())?;
-    verified_manifest(&text, UPDATE_PUBLIC_KEY)
+    let bytes = read_limited(resp, MAX_MANIFEST_BYTES).map_err(|e| err!("update.check", e = e))?;
+    verified_manifest(&String::from_utf8_lossy(&bytes), UPDATE_PUBLIC_KEY)
 }
 
 fn update_info(current: &str, m: &Manifest) -> UpdateInfo {
