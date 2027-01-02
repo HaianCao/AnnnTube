@@ -2,7 +2,7 @@
 //
 // Lists read page by page: when there is more to load.
 import { expect, it } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { useCollections } from "../../hooks/useCollections";
 import { fakeBackend } from "./harness";
 
@@ -23,6 +23,22 @@ async function load(pages: { items: unknown[]; has_more: boolean }[]) {
 it("goes on after a page with entries left out, even all of them", async () => {
   expect(await load([{ items: entries(0, 20), has_more: true }])).toEqual([20, true]);
   expect(await load([{ items: entries(0, 24), has_more: true }, { items: [], has_more: true }])).toEqual([24, true]);
+});
+
+it("keeps a late answer from filling a shelf whose sources are gone", async () => {
+  let answer: (items: unknown[]) => void = () => undefined;
+  fakeBackend({ plugin_search_collections: () => new Promise((resolve) => (answer = resolve)) });
+  const { result, rerender } = renderHook(({ on }) => useCollections(on), { initialProps: { on: true } });
+  let asked: Promise<void>;
+  act(() => void (asked = result.current.loadCollectionShelf("cats")));
+  await waitFor(() => expect(result.current.searchColls.loading).toBe(true));
+  rerender({ on: false });
+  await act(() => result.current.loadCollectionShelf("cats"));
+  await act(async () => {
+    answer(entries(0, 2));
+    await asked;
+  });
+  expect(result.current.searchColls.items).toEqual([]);
 });
 
 it("ends with the source's last page, or when a page only repeats", async () => {

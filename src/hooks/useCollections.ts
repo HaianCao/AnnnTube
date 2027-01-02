@@ -63,14 +63,14 @@ export function useCollections(hasCollectionSearch: boolean) {
   /** Channels, playlists and series for Home (query null: the feed's topics) or a
    * search, from one source or from all of them. */
   const loadCollectionShelf = async (query: string | null, seed = 0, source: string | null = null) => {
+    // Home's shelf and the search's are asked apart; each drops its own stale answers.
+    const counter = query === null ? collRecsReqRef : searchCollsReqRef;
+    const req = ++counter.current;
     if (!hasCollectionSearch) {
       if (query === null) setCollRecs({ items: [], loading: false });
       else setSearchColls({ q: query, items: [], loading: false });
       return;
     }
-    // Home's shelf and the search's are asked apart; each drops its own stale answers.
-    const counter = query === null ? collRecsReqRef : searchCollsReqRef;
-    const req = ++counter.current;
     if (query === null) setCollRecs((c) => ({ ...c, loading: true }));
     else setSearchColls({ q: query, items: [], loading: true });
     const items = await pluginSearchCollections(query, 12, 0, seed, source).catch(() => [] as RemoteVideoItem[]);
