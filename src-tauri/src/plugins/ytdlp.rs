@@ -300,7 +300,7 @@ pub fn default_ytdlp_resolve(
         })
         .unwrap_or_default();
     let webpage_url = v["webpage_url"].as_str().unwrap_or(url).to_string();
-    let subtitles = extract_subtitles(&v);
+    let subtitles = extract_subtitles(&v, &ctx.locale.lang);
     let (referer, user_agent) = extract_http_headers(&v);
     let stream_headers = extract_stream_headers(&v);
     if is_drm_protected(&v, &stream_url, referer.as_deref(), user_agent.as_deref()) {
@@ -444,23 +444,34 @@ pub(super) fn extract_http_headers(v: &serde_json::Value) -> (Option<String>, Op
     (referer, ua)
 }
 
-pub(super) fn extract_subtitles(v: &serde_json::Value) -> Vec<RemoteSubtitle> {
+/// At most eight: those in the user's language, then in the one the video is in,
+/// then in those asked for most. A site may have a hundred automatic ones.
+pub(super) fn extract_subtitles(v: &serde_json::Value, lang: &str) -> Vec<RemoteSubtitle> {
     let mut out = Vec::new();
     // Languages found: the site's own subtitles come before automatic ones.
     let mut seen = std::collections::HashSet::new();
-    let preferred = ["vi", "en", "ja", "zh-Hans", "zh-Hant", "ko"];
+    let common = ["vi", "en", "ja", "zh-Hans", "zh-Hant", "ko"];
+    let wanted = [Some(lang), v["language"].as_str()];
+    let main = |tag: &str| tag.split('-').next().unwrap_or(tag).to_ascii_lowercase();
+    let rank = |tag: &str| {
+        let same = |w: &Option<&str>| w.is_some_and(|w| !w.is_empty() && main(w) == main(tag));
+        // The plain tag before its variants ("es" before "es-419").
+        let exact = !wanted.contains(&Some(tag));
+        match wanted.iter().position(same) {
+            Some(i) => (i, exact),
+            None => {
+                let i = common.iter().position(|c| *c == tag);
+                (wanted.len() + i.unwrap_or(common.len()), false)
+            }
+        }
+    };
 
     for field in ["subtitles", "automatic_captions"] {
         let Some(obj) = v[field].as_object() else {
             continue;
         };
         let mut keys: Vec<&String> = obj.keys().collect();
-        keys.sort_by_key(|k| {
-            preferred
-                .iter()
-                .position(|p| *p == k.as_str())
-                .unwrap_or(99)
-        });
+        keys.sort_by_key(|k| rank(k));
         for lang in keys {
             if seen.contains(lang) {
                 continue;
@@ -561,9 +572,40 @@ mod tests {
                 "en": [{ "ext": "vtt", "url": "https://a/en-auto.vtt" }]
             }
         });
-        let found: Vec<String> = extract_subtitles(&v).into_iter().map(|s| s.url).collect();
+        let found: Vec<String> = extract_subtitles(&v, "vi")
+            .into_iter()
+            .map(|s| s.url)
+            .collect();
         assert_eq!(found, ["https://a/en.vtt", "https://a/vi-auto.vtt"]);
     }
+
+    #[test]
+    fn subtitles_in_the_users_language_are_among_those_kept() {
+        let tags = [
+            "aa", "ab", "af", "ak", "de", "en", "es", "es-419", "fr", "ja", "ko", "vi", "zh-Hans",
+            "zh-Hant",
+        ];
+        let automatic: serde_json::Map<String, serde_json::Value> = tags
+            .iter()
+            .map(|t| {
+                (
+                    t.to_string(),
+                    serde_json::json!([{ "ext": "vtt", "url": t }]),
+                )
+            })
+            .collect();
+        let v = serde_json::json!({ "language": "de", "automatic_captions": automatic });
+        let found = |lang: &str| -> Vec<String> {
+            extract_subtitles(&v, lang)
+                .into_iter()
+                .map(|s| s.lang)
+                .collect()
+        };
+        assert_eq!(found("es")[..3], ["es", "es-419", "de"]);
+        assert_eq!(found("es").len(), 8);
+        assert_eq!(found("")[..3], ["de", "vi", "en"]);
+    }
+
     #[test]
     fn extract_stream_urls_handles_split_and_single_streams() {
         let split = serde_json::json!({
