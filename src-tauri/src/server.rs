@@ -711,11 +711,43 @@ fn open_range_start(range: Option<&str>) -> Option<u64> {
     start.trim().parse().ok()
 }
 
-/// `bytes A-B/TOTAL` → (B, TOTAL).
-fn content_range_end_total(v: &str) -> Option<(u64, u64)> {
+/// `bytes A-B/TOTAL` → (A, TOTAL).
+fn content_range_start_total(resp: &reqwest::blocking::Response) -> Option<(u64, u64)> {
+    let v = resp.headers().get("content-range")?.to_str().ok()?;
     let (span, total) = v.trim().strip_prefix("bytes ")?.split_once('/')?;
-    let (_, end) = span.split_once('-')?;
-    Some((end.trim().parse().ok()?, total.trim().parse().ok()?))
+    let (start, _) = span.split_once('-')?;
+    Some((start.trim().parse().ok()?, total.trim().parse().ok()?))
+}
+
+/// Waits before asking a server again that did not answer, or broke off
+/// before it gave anything more.
+const PROXY_RETRIES: [Duration; 4] = [
+    Duration::from_millis(300),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+
+/// Passes on at most `max` bytes of `from`. How many, and whether the player
+/// is still there; a server that breaks off is no error here.
+fn pass_on(from: &mut dyn Read, max: u64, stream: &mut TcpStream) -> (u64, bool) {
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut passed = 0;
+    while passed < max {
+        let want = buf.len().min((max - passed) as usize);
+        match from.read(&mut buf[..want]) {
+            Ok(0) => break,
+            Ok(n) => {
+                if stream.write_all(&buf[..n]).is_err() {
+                    return (passed, false);
+                }
+                passed += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    (passed, true)
 }
 
 /// Answers an open range from `start` with one response, fetched upstream in
@@ -738,19 +770,14 @@ fn stream_in_chunks(
         // keep the listener waiting.
         return false;
     }
-    let Some(mut first) = whole
+    let Some(first) = whole
         .filter(|r| r.status().as_u16() == 206)
         .or_else(|| range(start, start + FIRST_PROBE_BYTES - 1))
         .or_else(|| range(start, start))
     else {
         return false;
     };
-    let Some((mut end, total)) = first
-        .headers()
-        .get("content-range")
-        .and_then(|v| v.to_str().ok())
-        .and_then(content_range_end_total)
-    else {
+    let Some((_, total)) = content_range_start_total(&first) else {
         return false;
     };
     let ctype = first
@@ -775,27 +802,51 @@ fn stream_in_chunks(
         "Content-Type: {ctype}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
         total.saturating_sub(start)
     ));
-    if stream.write_all(head.as_bytes()).is_err() || first.copy_to(stream).is_err() {
+    if stream.write_all(head.as_bytes()).is_err() {
         return true;
     }
-    // Stops when the player hangs up, as it does on every seek.
-    while end + 1 < total {
-        let from = end + 1;
-        let Some(mut next) = range(from, (from + CHUNK_BYTES - 1).min(total - 1)) else {
-            break;
+    // A chunk may break off half way: the network did, or whoever reads takes
+    // it so slowly (captions, a paused player) that its time ran out. The rest
+    // is then asked for from there on, as nobody else would notice: ffmpeg
+    // takes a stream that is cut for one that is over.
+    let mut at = start;
+    let mut failures = 0;
+    let mut next = Some(first);
+    while at < total {
+        let (passed, listening) = match next.take() {
+            Some(mut chunk) => pass_on(&mut chunk, total - at, stream),
+            None => (0, true),
         };
-        let Some((e, _)) = next
-            .headers()
-            .get("content-range")
-            .and_then(|v| v.to_str().ok())
-            .and_then(content_range_end_total)
-        else {
-            break;
-        };
-        if next.copy_to(stream).is_err() {
+        // The player hangs up on every seek.
+        if !listening {
+            return true;
+        }
+        at += passed;
+        if at >= total {
             break;
         }
-        end = e;
+        if passed > 0 {
+            failures = 0;
+        } else {
+            let Some(wait) = PROXY_RETRIES.get(failures) else {
+                break;
+            };
+            failures += 1;
+            std::thread::sleep(*wait);
+        }
+        let to = (at + CHUNK_BYTES - 1).min(total - 1);
+        match send(Some(&format!("bytes={at}-{to}"))) {
+            Some(r) if r.status().as_u16() == 206 => {
+                // Another file by now, or not what was asked for.
+                if content_range_start_total(&r) != Some((at, total)) {
+                    break;
+                }
+                next = Some(r);
+            }
+            // It will not change its mind, as when a link has run out.
+            Some(r) if r.status().is_client_error() && r.status().as_u16() != 429 => break,
+            _ => {}
+        }
     }
     let _ = stream.flush();
     true
@@ -1044,7 +1095,19 @@ fn stream_remote_proxy(
         }
     }
 
-    let Some(mut resp) = send(range_hdr) else {
+    // Without an answer a piece of a stream would be passed over for good. A
+    // server that let us wait long enough already is not asked again.
+    let began = std::time::Instant::now();
+    let answer = send(range_hdr).or_else(|| {
+        PROXY_RETRIES[..2].iter().find_map(|wait| {
+            if began.elapsed() > Duration::from_secs(5) {
+                return None;
+            }
+            std::thread::sleep(*wait);
+            send(range_hdr)
+        })
+    });
+    let Some(mut resp) = answer else {
         let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
         return;
     };
@@ -1427,6 +1490,85 @@ mod tests {
         }
         assert_eq!(open_range_start(Some("bytes=0-99")), None);
         assert_eq!(open_range_start(None), Some(0));
+    }
+
+    /// What the app's server gives out of `file` from byte 3 on, when the
+    /// server it comes from answers the n-th request as `how(n)` says: with
+    /// so many bytes of what was asked for, or with a refusal. And how often
+    /// that one was asked.
+    fn through_a_shaky_server(
+        file: &[u8],
+        how: impl Fn(usize) -> Result<usize, &'static str> + Send + 'static,
+    ) -> (Vec<u8>, usize) {
+        start_server();
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_port = upstream.local_addr().unwrap().port();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (count, data) = (asked.clone(), file.to_vec());
+        std::thread::spawn(move || {
+            for s in upstream.incoming() {
+                let mut s = s.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let range = req.lines().find_map(|l| l.strip_prefix("range: bytes="));
+                let (a, b) = range.and_then(|r| r.trim().split_once('-')).unwrap();
+                let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+                let b = b.min(data.len() - 1);
+                match how(count.fetch_add(1, Ordering::SeqCst)) {
+                    Ok(bytes) => {
+                        let head = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\nConnection: close\r\n\r\n",
+                            b + 1 - a,
+                            data.len()
+                        );
+                        let _ = s.write_all(head.as_bytes());
+                        let _ = s.write_all(&data[a..a.saturating_add(bytes).min(b + 1)]);
+                    }
+                    Err(status) => {
+                        let _ = s.write_all(
+                            format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .as_bytes(),
+                        );
+                    }
+                }
+            }
+        });
+        let raw = format!(
+            "GET /remote?t={}&u=http%3A%2F%2F127.0.0.1%3A{up_port}%2Fv.mp4 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=3-\r\n\r\n",
+            auth_token()
+        );
+        let mut s = TcpStream::connect(("127.0.0.1", PORT.load(Ordering::SeqCst) as u16)).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut resp = Vec::new();
+        let _ = s.read_to_end(&mut resp);
+        let body = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        (resp.split_off(body), asked.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn a_stream_that_breaks_off_goes_on_from_there() {
+        let file: Vec<u8> = (0..200u8).collect();
+        // Cut after 50 bytes, then no more than the head, busy, and well again.
+        let (got, asked) = through_a_shaky_server(&file, |n| match n {
+            0 => Ok(50),
+            1 => Ok(0),
+            2 => Err("503 Service Unavailable"),
+            _ => Ok(usize::MAX),
+        });
+        assert_eq!(got, &file[3..]);
+        assert_eq!(asked, 4);
+    }
+
+    #[test]
+    fn a_link_that_has_run_out_is_not_asked_for_again() {
+        let file: Vec<u8> = (0..200u8).collect();
+        let (got, asked) = through_a_shaky_server(&file, |n| match n {
+            0 => Ok(50),
+            _ => Err("403 Forbidden"),
+        });
+        assert_eq!(got, &file[3..53]);
+        assert_eq!(asked, 2);
     }
 
     #[test]
