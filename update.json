@@ -1,37 +1,35 @@
 {
-  "version": "0.5.0",
-  "date": "2027-01-02",
+  "version": "0.5.1",
+  "date": "2027-01-03",
   "required": false,
   "min_version": "0.1.0",
   "notes": {
     "vi": [
-      "Danh sách phát của riêng bạn: cất video từ mọi nguồn lẫn video trên máy, kéo thả để đổi thứ tự, phát lần lượt hoặc trộn bài.",
-      "Sao lưu danh sách phát, kênh theo dõi, lịch sử và cài đặt ra một tệp, hoặc để app tự làm mỗi ngày hay mỗi tuần. Hai máy cùng mạng có thể gộp dữ liệu với nhau bằng mã QR.",
-      "Hẹn giờ tắt trong phần cài đặt của trình phát: dừng sau 15 đến 90 phút, hoặc khi hết video.",
-      "Bấm tên kênh để mở kênh ngay trong app. Trang chủ có thêm video mới từ kênh bạn theo dõi.",
-      "Ô tìm kiếm gợi ý khi bạn gõ, tìm không dấu cũng ra. Có thể tắt gợi ý từ các nguồn trong Cài đặt.",
-      "Phụ đề làm ngay khi đang xem, có dịch, cho video không có sẵn. Cần cài extension và khóa Gemini của riêng bạn; app hỏi trước khi gửi âm thanh đi.",
-      "Sửa lỗi: bật \"Chỉ nghe âm thanh\" làm mất tiếng, thông báo trên video đè lên nhau, kết quả tìm kiếm nhảy chỗ khi tải thêm."
+      "Phụ đề làm ngay khi đang xem không còn mất giữa chừng ở phim dài. Phim từng bị mất sẽ được làm tiếp phần còn lại.",
+      "Phụ đề giữ đúng thời gian ở video phát từ nhiều đoạn ghép lại.",
+      "Mạng chập chờn làm đứt luồng thì video chạy tiếp từ chỗ đó.",
+      "Bản tải bị thiếu một đoạn không còn được lưu như bản đủ: app báo lỗi để bạn tải lại.",
+      "Lưu một video ngắn khi đang xem không còn bị nhảy sang video khác.",
+      "Trang Tiện ích và trang xem video ngắn không còn cuộn dư xuống dưới."
     ],
     "en": [
-      "Playlists of your own, with videos of any source and of your library. Drag them into order, and play them in turn or shuffled.",
-      "Save your playlists, follows, history and settings to a file, or have the app do it every day or week. Two computers on the same network can bring their data together with a QR code.",
-      "A sleep timer in the player's settings: playback stops after 15 to 90 minutes, or when the video ends.",
-      "Click the name of a channel to open it in the app. Home also shows what is new from the channels you follow.",
-      "The search box suggests as you type, and finds your videos without accents. Asking the sources can be turned off in Settings.",
-      "Subtitles made while you watch, also translated, for videos that have none. They need an extension and your own Gemini key, and the app asks before it sends any sound.",
-      "Fixed: Audio-only stopped the sound, notes over the video covered each other, and search results moved when more loaded."
+      "Subtitles made while you watch no longer stop part of the way through a long video. Videos where that happened get the rest of theirs.",
+      "Those subtitles keep their time in videos that are played from many pieces.",
+      "A stream broken off by a shaky connection goes on from where it was.",
+      "A download that lost a part is no longer saved as if it were whole: the app says so, and you can try again.",
+      "Saving a Short while watching it no longer switches to another one.",
+      "The Extensions page and the Shorts player no longer scroll on past their end."
     ]
   },
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.5.0/AnnnTube_0.5.0_x64-setup.exe",
-      "sha256": "f3d25e3e3b362069283003dd2187e5a08421c0c1982f7df42807137ccb6a4959",
-      "size": 34949230
+      "url": "https://github.com/HaianCao/AnnnTube/releases/download/v0.5.1/AnnnTube_0.5.1_x64-setup.exe",
+      "sha256": "971c30c448aabeb179d0bd25137014fb865b400e14315afe02a66b45cb6426bd",
+      "size": 34951494
     }
   },
   "signed": {
-    "payload": "{\"version\":\"0.5.0\",\"date\":\"2027-01-02\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Danh sách phát của riêng bạn: cất video từ mọi nguồn lẫn video trên máy, kéo thả để đổi thứ tự, phát lần lượt hoặc trộn bài.\",\"Sao lưu danh sách phát, kênh theo dõi, lịch sử và cài đặt ra một tệp, hoặc để app tự làm mỗi ngày hay mỗi tuần. Hai máy cùng mạng có thể gộp dữ liệu với nhau bằng mã QR.\",\"Hẹn giờ tắt trong phần cài đặt của trình phát: dừng sau 15 đến 90 phút, hoặc khi hết video.\",\"Bấm tên kênh để mở kênh ngay trong app. Trang chủ có thêm video mới từ kênh bạn theo dõi.\",\"Ô tìm kiếm gợi ý khi bạn gõ, tìm không dấu cũng ra. Có thể tắt gợi ý từ các nguồn trong Cài đặt.\",\"Phụ đề làm ngay khi đang xem, có dịch, cho video không có sẵn. Cần cài extension và khóa Gemini của riêng bạn; app hỏi trước khi gửi âm thanh đi.\",\"Sửa lỗi: bật \\\"Chỉ nghe âm thanh\\\" làm mất tiếng, thông báo trên video đè lên nhau, kết quả tìm kiếm nhảy chỗ khi tải thêm.\"],\"en\":[\"Playlists of your own, with videos of any source and of your library. Drag them into order, and play them in turn or shuffled.\",\"Save your playlists, follows, history and settings to a file, or have the app do it every day or week. Two computers on the same network can bring their data together with a QR code.\",\"A sleep timer in the player's settings: playback stops after 15 to 90 minutes, or when the video ends.\",\"Click the name of a channel to open it in the app. Home also shows what is new from the channels you follow.\",\"The search box suggests as you type, and finds your videos without accents. Asking the sources can be turned off in Settings.\",\"Subtitles made while you watch, also translated, for videos that have none. They need an extension and your own Gemini key, and the app asks before it sends any sound.\",\"Fixed: Audio-only stopped the sound, notes over the video covered each other, and search results moved when more loaded.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.5.0/AnnnTube_0.5.0_x64-setup.exe\",\"sha256\":\"f3d25e3e3b362069283003dd2187e5a08421c0c1982f7df42807137ccb6a4959\",\"size\":34949230}}}",
-    "signature": "bdfdce51bc586ece4cf4936f085bf47557259667f853aca16db9db70d9fbc5379d6bd383e7350b20863667619c19c8b1ad8e6573bf029172c78870532649c005"
+    "payload": "{\"version\":\"0.5.1\",\"date\":\"2027-01-03\",\"required\":false,\"min_version\":\"0.1.0\",\"notes\":{\"vi\":[\"Phụ đề làm ngay khi đang xem không còn mất giữa chừng ở phim dài. Phim từng bị mất sẽ được làm tiếp phần còn lại.\",\"Phụ đề giữ đúng thời gian ở video phát từ nhiều đoạn ghép lại.\",\"Mạng chập chờn làm đứt luồng thì video chạy tiếp từ chỗ đó.\",\"Bản tải bị thiếu một đoạn không còn được lưu như bản đủ: app báo lỗi để bạn tải lại.\",\"Lưu một video ngắn khi đang xem không còn bị nhảy sang video khác.\",\"Trang Tiện ích và trang xem video ngắn không còn cuộn dư xuống dưới.\"],\"en\":[\"Subtitles made while you watch no longer stop part of the way through a long video. Videos where that happened get the rest of theirs.\",\"Those subtitles keep their time in videos that are played from many pieces.\",\"A stream broken off by a shaky connection goes on from where it was.\",\"A download that lost a part is no longer saved as if it were whole: the app says so, and you can try again.\",\"Saving a Short while watching it no longer switches to another one.\",\"The Extensions page and the Shorts player no longer scroll on past their end.\"]},\"platforms\":{\"windows-x86_64\":{\"url\":\"https://github.com/HaianCao/AnnnTube/releases/download/v0.5.1/AnnnTube_0.5.1_x64-setup.exe\",\"sha256\":\"971c30c448aabeb179d0bd25137014fb865b400e14315afe02a66b45cb6426bd\",\"size\":34951494}}}",
+    "signature": "05c933b1e381afcb5c7415d1ff8856572ea39d1c346381c3b175f6e4d9f945b0aa317c8caf032546ca7c17c212598ce51a8bf2bc4b29be10e9af07fb23dedb08"
   }
 }
