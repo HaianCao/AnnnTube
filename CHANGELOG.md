@@ -36,6 +36,13 @@ What users notice in each version. Versions follow
 - The installer of an update is removed once the update is in.
 - A file dropped on the window while a dialog is open no longer opens another dialog over it.
 - The guide for new users no longer sets out for one place and turns to another while a page loads.
+- Importing several videos together with their subtitles adds the subtitles too, each to the video it is named after.
+- Home shows your library when only this device is chosen as the source.
+- Online videos with automatic subtitles in many languages offer those in your language.
+- Compressing can also be cancelled while the parts are joined, and no longer holds up the queue when that step hangs.
+- Setting the volume in Settings turns the sound back on when it was muted.
+- The message of a failure stays long enough to read.
+- yt-dlp is checked against the checksum its makers publish before it is used.
 
 ## 0.4.0 (beta) - 2026-12-24
 
