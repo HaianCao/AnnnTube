@@ -911,9 +911,17 @@ fn without(secrets: &[String], text: &str) -> String {
     out
 }
 
+/// How long a script that could not be looked at is left alone. On a busy
+/// computer the look may only have run out of time; one that never ends would
+/// hold up all the app does if it were looked at each time.
+const LOOK_AGAIN: Duration = Duration::from_secs(30);
+
+/// What a script has, and for one that could not be looked at, when to try again.
+type Looked = (JsExports, Option<Instant>);
+
 /// Cache of probed exports, keyed by plugin id + script hash.
-fn exports_cache() -> &'static Mutex<HashMap<String, JsExports>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, JsExports>>> = OnceLock::new();
+fn exports_cache() -> &'static Mutex<HashMap<String, Looked>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Looked>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -931,21 +939,26 @@ fn cached_exports(script: &JsScript) -> JsExports {
         script.plugin_id,
         sha256_hex(script.source.as_bytes())
     );
-    if let Some(e) = exports_cache()
+    if let Some((exports, again)) = exports_cache()
         .lock()
         .ok()
         .and_then(|c| c.get(&key).copied())
     {
-        return e;
+        if again.is_none_or(|at| Instant::now() < at) {
+            return exports;
+        }
     }
-    let exports = script.exports().unwrap_or_else(|err| {
-        super::logs::error(&script.plugin_id, &err);
-        JsExports::default()
-    });
+    let looked = match script.exports() {
+        Ok(exports) => (exports, None),
+        Err(err) => {
+            super::logs::error(&script.plugin_id, &err);
+            (JsExports::default(), Some(Instant::now() + LOOK_AGAIN))
+        }
+    };
     if let Ok(mut c) = exports_cache().lock() {
-        c.insert(key, exports);
+        c.insert(key, looked);
     }
-    exports
+    looked.0
 }
 
 /// A whole number from a script, or nothing when it gave something else.
@@ -2099,6 +2112,29 @@ mod tests {
         let lines = crate::plugins::logs::plugin_logs("keeps-keys".into());
         assert_eq!(lines.len(), 2);
         assert!(lines.iter().all(|l| !l.text.contains("s3cret")));
+    }
+
+    #[test]
+    fn a_script_that_could_not_be_looked_at_is_looked_at_again_later() {
+        let again = |s: &JsScript| {
+            let key = format!("{}:{}", s.plugin_id, sha256_hex(s.source.as_bytes()));
+            exports_cache().lock().unwrap()[&key].1
+        };
+        let broken = script("function (/* looked at later */", &[]);
+        assert_eq!(cached_exports(&broken), JsExports::default());
+        let first = again(&broken).unwrap();
+        cached_exports(&broken);
+        assert_eq!(again(&broken), Some(first), "left alone for a while");
+        for looked in exports_cache().lock().unwrap().values_mut() {
+            if looked.1 == Some(first) {
+                looked.1 = Some(Instant::now());
+            }
+        }
+        cached_exports(&broken);
+        assert!(again(&broken).unwrap() > first);
+        let fine = script("function search() { return ['looked at']; }", &[]);
+        assert!(cached_exports(&fine).search);
+        assert_eq!(again(&fine), None);
     }
 
     #[test]
