@@ -329,6 +329,9 @@ fn run_ytdlp(
         "--progress",
         "--no-playlist",
         "--no-warnings",
+        // Stops at a piece that never comes, rather than fetch all the others
+        // for a video that is not kept anyway.
+        "--abort-on-unavailable-fragments",
         // Keep the download time as the file date, so it shows up as recently added.
         "--no-mtime",
         "-o",
@@ -551,6 +554,19 @@ pub(super) fn collect_stderr(
     lines
 }
 
+/// Whether ffmpeg says that some of what it read never came. It makes a file
+/// of the rest all the same, and calls that a success.
+fn tells_of_a_loss(line: &str) -> bool {
+    [
+        "Error during demuxing",
+        "ends prematurely",
+        "Failed to open segment",
+        "failed too many times",
+    ]
+    .iter()
+    .any(|t| line.contains(t))
+}
+
 /// Downloads what an extension's own `resolve()` found, for sources yt-dlp
 /// cannot read. ffmpeg reads the streams through the app's proxy, which adds
 /// the headers the source needs and handles HLS and picky CDNs the same way as
@@ -588,6 +604,7 @@ pub fn download_resolved(
         audio = audio.or(sound);
     }
     let file_stem = plain_file_name(name).unwrap_or_else(|| "video".into());
+    let lost = AtomicBool::new(false);
     let run = |ext: &str| -> Result<PathBuf, String> {
         let out = job.work_dir.join(format!("{file_stem}.{ext}"));
         let mut cmd = silent_cmd(ffmpeg_path());
@@ -596,7 +613,8 @@ pub fn download_resolved(
             "-nostdin",
             "-nostats",
             "-loglevel",
-            "error",
+            // Pieces that are passed over are only worth a warning to it.
+            "level+warning",
             "-y",
         ]);
         cmd.args(["-progress", "pipe:1"]);
@@ -616,7 +634,21 @@ pub fn download_resolved(
             .spawn()
             .map_err(|e| err!("ffmpeg.start", e = e))?;
         set_running(&child);
-        let err_lines = collect_stderr(&mut child);
+        let errors = child.stderr.take().map(|stderr| {
+            std::thread::spawn(move || {
+                let (mut lines, mut loss) = (Vec::new(), false);
+                for line in lines_of(stderr) {
+                    if !loss && tells_of_a_loss(&line) {
+                        eprintln!("[download] part of it is missing: {line}");
+                        loss = true;
+                    }
+                    if line.contains("[error]") || line.contains("[fatal]") {
+                        lines = vec![line.replace("[error] ", "").replace("[fatal] ", "")];
+                    }
+                }
+                (lines, loss)
+            })
+        });
         if let Some(stdout) = child.stdout.take() {
             let mut last = -1.0;
             let mut written = 0u64;
@@ -655,16 +687,25 @@ pub fn download_resolved(
             }
         }
         let ok = matches!(child.wait(), Ok(s) if s.success());
-        if ok && out.is_file() {
-            Ok(out)
-        } else {
-            let _ = std::fs::remove_file(&out);
-            Err(failure_message(&err_lines, |_| true))
+        let (lines, loss) = errors
+            .and_then(|reader| reader.join().ok())
+            .unwrap_or_default();
+        if ok && !loss && out.is_file() {
+            return Ok(out);
         }
+        lost.store(loss, Ordering::SeqCst);
+        let _ = std::fs::remove_file(&out);
+        Err(if loss {
+            err!("download.cutShort")
+        } else {
+            failure_message(&Mutex::new(lines), |_| true)
+        })
     };
     // MP4 plays everywhere; streams whose codecs MP4 cannot hold go into MKV.
+    // What did not come does not fit better into another file.
+    let hopeless = || DOWNLOAD_CANCELLED.load(Ordering::SeqCst) || lost.load(Ordering::SeqCst);
     let result = match run("mp4") {
-        Err(_) if !DOWNLOAD_CANCELLED.load(Ordering::SeqCst) => run("mkv"),
+        Err(_) if !hopeless() => run("mkv"),
         r => r,
     };
     job.finish(dest_dir, result)
@@ -902,6 +943,24 @@ mod tests {
         );
         let long = "a".repeat(300);
         assert!(download_name_template(Some(&long)).starts_with(&"a".repeat(100)));
+    }
+
+    #[test]
+    fn a_file_with_a_part_missing_is_told_from_a_whole_one() {
+        // As ffmpeg 9.1 puts it.
+        for loss in [
+            "[http @ 0000023b05858340] [error] Stream ends prematurely at 330880, should be 661760",
+            "[in#0/mov,mp4 @ 000002c0] [error] Error during demuxing: I/O error",
+            "[in#0/hls @ 0000023b] [warning] Failed to open segment 2 of playlist 0",
+        ] {
+            assert!(tells_of_a_loss(loss), "{loss}");
+        }
+        for fine in [
+            "[http @ 00000203c279afc0] [warning] HTTP error 502 Bad Gateway",
+            "[mp4 @ 0000] [warning] Non-monotonic DTS; previous: 5, current: 4; changing to 6.",
+        ] {
+            assert!(!tells_of_a_loss(fine), "{fine}");
+        }
     }
 
     #[test]
