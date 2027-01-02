@@ -446,12 +446,7 @@ impl HostEnv {
         if req.account && self.account.is_none() {
             return Err("The user is not signed in, or the plugin has not declared the 'account' permission".into());
         }
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err("The plugin ran out of time".into());
-        }
-        let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(15_000).clamp(500, 20_000))
-            .min(remaining);
+        let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(15_000).clamp(500, 20_000));
 
         let method = req.method.as_deref().unwrap_or("GET").to_ascii_uppercase();
         let method = match method.as_str() {
@@ -472,9 +467,14 @@ impl HostEnv {
         };
         let mut hops = 0;
         let resp = loop {
+            // For each hop: several slow ones must not outlast the call.
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("The plugin ran out of time".into());
+            }
             let mut builder = plugin_http_client(self.local_network)
                 .request(method.clone(), url.clone())
-                .timeout(timeout);
+                .timeout(timeout.min(remaining));
             // Asked for each hop: a redirect may lead to another site.
             let cookies = self
                 .account
@@ -1709,6 +1709,34 @@ mod tests {
             .http(&format!(r#"{{"url":"http://127.0.0.1:{on}/"}}"#))
             .unwrap();
         assert!(body.contains(r#""body":"ok""#), "{body}");
+    }
+
+    #[test]
+    fn slow_redirects_do_not_outlast_the_call() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let _ = std::io::Read::read(&mut s, &mut [0u8; 2048]);
+                std::thread::sleep(Duration::from_millis(400));
+                let _ = s.write_all(b"HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let env = HostEnv {
+            plugin_id: "demo".into(),
+            allowed_hosts: Some(vec!["127.0.0.1".into()]),
+            storage_path: None,
+            local_network: true,
+            account: None,
+            settings_json: "{}".into(),
+            secrets: Vec::new(),
+            deadline: Instant::now() + Duration::from_millis(1000),
+            requests: AtomicU32::new(0),
+        };
+        let err = env
+            .http(&format!(r#"{{"url":"http://127.0.0.1:{port}/"}}"#))
+            .unwrap_err();
+        assert!(!err.contains("Too many redirects"), "all were waited for");
     }
 
     fn manifest(perms: &[&str]) -> PluginManifest {
