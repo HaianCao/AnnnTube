@@ -31,6 +31,8 @@ export interface Follows {
   toggle: (url: string, kind: CollectionKind | null, title: string, thumbnail?: string | null) => void;
   /** Looks at all of them now. */
   refresh: () => void;
+  /** Reads again what is kept of them. */
+  reload: () => Promise<void>;
 }
 
 /** What the user follows and the new videos there. `open`: their page is in
@@ -130,5 +132,6 @@ export function useFollows(
     has,
     toggle: (...args) => void toggle(...args),
     refresh: () => void look(true),
+    reload,
   };
 }

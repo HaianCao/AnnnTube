@@ -1270,6 +1270,7 @@ export default function App() {
       if (nowRef.current.playing) await closePlayer();
       await resetDatabase();
       forgetSearches();
+      void follows.reload();
       setRefreshKey((k) => k + 1);
     } catch (e) {
       showError(t("app.resetFailed", { err: String(e) }));

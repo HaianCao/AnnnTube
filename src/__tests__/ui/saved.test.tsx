@@ -2,6 +2,7 @@
 //
 // Watch Later and the user's own playlists, and what the user follows.
 import { emit } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -111,6 +112,10 @@ function core(mix: string[] = []) {
     }),
     mark_follows_seen: () => news.clear(),
     check_follows: () => true,
+    reset_database: () => {
+      follows = [];
+      lists = [{ id: "later", name: "", videos: [] }];
+    },
     plugin_collection: () => ({
       plugin_id: "tube", plugin_name: "Tube", kind: "channel", url: CHANNEL, title: "Ann", items: [online("new")], has_more: false,
     }),
@@ -324,6 +329,22 @@ it("follows a channel from its video, marks what is new, and unfollows", async (
   await waitFor(() => expect(document.querySelector(".follow-btn")).toBeTruthy());
   fireEvent.click(document.querySelector(".follow-btn")!);
   await waitFor(() => expect(backend.of("unfollow_collection")).toEqual([{ url: CHANNEL }]));
+  page("Following");
+  expect(await main.findByText(/You are not following anything yet/)).toBeTruthy();
+});
+
+it("shows nothing of what was followed once the data is reset", async () => {
+  const { backend } = core(["one"]);
+  renderApp(<App />);
+  await screen.findByRole("button", { name: "Play one" });
+  await invoke("follow_collection", { url: CHANNEL, title: "Ann" });
+  await act(async () => void (await emit("follows://update", { done: 1, total: 1, changed: true })));
+  page("Following");
+  const main = within(document.querySelector("main")!);
+  await main.findByRole("button", { name: "Play new" });
+  fireEvent.click(document.querySelector("[data-tour='nav-settings']")!);
+  fireEvent.click(await screen.findByRole("button", { name: "Reset Data" }));
+  await waitFor(() => expect(backend.of("reset_database")).toHaveLength(1));
   page("Following");
   expect(await main.findByText(/You are not following anything yet/)).toBeTruthy();
 });
