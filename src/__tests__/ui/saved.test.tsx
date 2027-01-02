@@ -364,3 +364,14 @@ it("tells that the menu has more pages below, and goes there", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Back to the first pages" }));
   expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "smooth" });
 });
+
+it("counts only the videos that are still there, as the page of a list does", async () => {
+  core(["two"]);
+  const gone = { uri: "D:\\v\\gone.mp4", source_id: "local", title: "Gone", thumbnail: null, duration: 60 };
+  await invoke("add_to_playlist", { id: "mix", video: gone });
+  renderApp(<App />);
+  await screen.findByRole("button", { name: "Play one" });
+  await choose("one", "Save to a playlist…");
+  const box = await screen.findByRole("checkbox", { name: /Mix/ });
+  expect(box.closest("label")!.textContent).toBe("Mix1");
+});

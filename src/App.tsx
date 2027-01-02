@@ -1857,7 +1857,14 @@ export default function App() {
         />
       )}
 
-      {saving && <SaveDialog video={saving} playlists={playlists} onClose={() => setSaving(null)} />}
+      {saving && (
+        <SaveDialog
+          video={saving}
+          playlists={playlists}
+          countOf={(l) => listVideos.get(l.id)?.length ?? 0}
+          onClose={() => setSaving(null)}
+        />
+      )}
 
       {draggingOver && (
         <div className="drop-overlay">

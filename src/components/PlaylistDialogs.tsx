@@ -2,13 +2,25 @@ import { useState, type FormEvent } from "react";
 import type { SavedVideo } from "../api";
 import type { Playlists } from "../hooks/usePlaylists";
 import { useI18n } from "../i18n";
+import type { Playlist } from "../types";
 import { Dialog } from "./Dialog";
 import { PlusIcon } from "./Icons";
 
 const NAME_LENGTH = 100;
 
 /** Which lists a video is in, each checked or not at once, and a new one for it. */
-export function SaveDialog({ video, playlists, onClose }: { video: SavedVideo; playlists: Playlists; onClose: () => void }) {
+export function SaveDialog({
+  video,
+  playlists,
+  countOf,
+  onClose,
+}: {
+  video: SavedVideo;
+  playlists: Playlists;
+  /** How many videos of a list are there to be played. */
+  countOf: (list: Playlist) => number;
+  onClose: () => void;
+}) {
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,7 +49,7 @@ export function SaveDialog({ video, playlists, onClose }: { video: SavedVideo; p
                 onChange={() => !busy && void run(playlists.toggle(l.id, video))}
               />
               <span className="playlist-choice-name">{playlists.nameOf(l)}</span>
-              <span className="muted">{l.videos.length}</span>
+              <span className="muted">{countOf(l)}</span>
             </label>
           ))}
         </div>
