@@ -3,7 +3,7 @@
 What users notice in each version. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.5.0 (beta) - 2027-01-02
 
 ### Added
 
@@ -27,6 +27,14 @@ What users notice in each version. Versions follow
 
 ### Fixed
 
+- Turning on Audio-only no longer stops the sound of videos that have it apart from the picture, as on YouTube.
+- The notes over a video (where it resumed, what plays next) no longer cover each other, and the player's menu fits a small picture.
+- A link that leads straight to a channel's live video opens with the name of the channel, and the video plays.
+- Results stay in place when more of them load, and Home is no longer empty when a source first answers with few videos and many Shorts.
+- Shorts whose sound comes apart from the picture start on slow connections too.
+- History, Following and Extensions are searched without accents as well.
+- The installer of an update is removed once the update is in.
+- A file dropped on the window while a dialog is open no longer opens another dialog over it.
 - The guide for new users no longer sets out for one place and turns to another while a page loads.
 
 ## 0.4.0 (beta) - 2026-12-24
