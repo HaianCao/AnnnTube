@@ -83,6 +83,7 @@ small window and the full page are the same element in another place.
 | `webglCas.ts`, `webgpuAnime4k.ts`, `enhance.ts` | Sharpening, upscaling, and choosing between them |
 | `suggestions.ts`, `recentSearches.ts`, `textMatch.ts` | What the search box suggests, and matching without accents |
 | `captions.ts`, `shownLine.ts`, `media/dub.ts`, `media/soundTap.ts` | Subtitles made while a video plays: having them made, which line to show, the voice, the sound of a live stream |
+| `sleepTimer.ts` | When playback stops by itself, for the player and Shorts alike |
 | `prefs.ts`, `theme.ts`, `i18n.ts` | Preferences, colours, texts |
 | `__tests__/` | Logic, and whole screens over a pretend core (`ui/harness.tsx`) |
 
@@ -92,7 +93,10 @@ small window and the full page are the same element in another place.
 |---|---|
 | `lib.rs` | Starting up, and the list of commands |
 | `db.rs` | Progress, history, settings, and moving old databases forward |
-| `later.rs` | Watch Later |
+| `playlists.rs` | The user's own lists of videos, Watch Later among them |
+| `backup/` | The user's data in a file: writing it, adding one to what is there (`merge`), and making them by itself (`schedule`) |
+| `pair/` | Two computers bringing their data together: the QR code (`code`), the encrypted link between them (`link`), and who agrees to what |
+| `cleanup.rs` | Clearing away leftovers at every start |
 | `scanner.rs` | Reading the library folder, thumbnails, adding and deleting files |
 | `server.rs`, `hls.rs` | The local server; encrypted streams the web view cannot open |
 | `compress/` | Choosing an AV1 encoder, progress, pausing and going on |

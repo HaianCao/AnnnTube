@@ -18,5 +18,9 @@ Only the newest release gets fixes.
 - An extension registry other than the default one is not signed by us: add
   only one you trust.
 - The local video server listens on `127.0.0.1` only.
+- The app listens on the network only while it shows a pairing QR code, for five
+  minutes at most. The code works once, what goes between the two computers is
+  encrypted with a key that is only in it, and until the user agrees only the
+  names of the computers are. Sign-ins are never sent.
 
 A way around any of these is a vulnerability worth reporting.
