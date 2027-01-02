@@ -23,6 +23,18 @@ interface Props {
 /** A file's name without its folder and extension. */
 const baseName = (path: string) => path.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
 
+/** The subtitle named after the video at `path`, imported as one of `from`:
+ * `a.srt`, or else `a.en.srt`. */
+const subtitleFor = (path: string, from: string[], subs: string[]) => {
+  const plain = (p: string) => baseName(p).normalize("NFC").toLowerCase();
+  const named = (name: string) => subs.find((s) => plain(s) === name) ?? subs.find((s) => plain(s).startsWith(`${name}.`));
+  const name = plain(path);
+  // Copied next to another of its name, `a` became `a (1)`; a name can also
+  // end so by itself, as with a year.
+  const renamed = !from.some((p) => plain(p) === name);
+  return named(name) ?? (renamed ? named(name.replace(/ \(\d+\)$/, "")) : undefined) ?? "";
+};
+
 const MEDIA_EXTS = [
   "mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "3gp",
   ...AUDIO_EXTS,
@@ -39,7 +51,8 @@ export function ImportModal({
   const caps = useCapabilities();
   const isEdit = !!editItem;
   const initVideos = (initialPaths ?? []).filter((p) => !/\.(srt|vtt)$/i.test(p));
-  const initSub = (initialPaths ?? []).find((p) => /\.(srt|vtt)$/i.test(p)) ?? "";
+  const initSubs = (initialPaths ?? []).filter((p) => /\.(srt|vtt)$/i.test(p));
+  const initSub = (initVideos.length === 1 && subtitleFor(initVideos[0], initVideos, initSubs)) || (initSubs[0] ?? "");
   const [paths, setPaths] = useState<string[]>(initVideos);
   const [destDir, setDestDir] = useState(defaultRoot);
   const [title, setTitle] = useState(() => {
@@ -158,13 +171,17 @@ export function ImportModal({
       // told, but must not have them imported a second time.
       let subFailed = "";
       let metaFailed = "";
+      const used = new Set<string>();
       for (const destVideo of copied) {
         const fallbackName = baseName(destVideo) || "Video";
         const itemTitle = copied.length === 1 && title.trim() ? title.trim() : fallbackName;
         let savedSub: string | null = null;
-        if (copied.length === 1 && subPath.trim()) {
+        // Shown in the form, it is for the one video there.
+        const sub = paths.length > 1 ? subtitleFor(destVideo, paths, initSubs) : copied.length === 1 ? subPath.trim() : "";
+        if (sub) {
+          used.add(sub);
           try {
-            savedSub = await importSubtitle(subPath.trim(), destVideo);
+            savedSub = await importSubtitle(sub, destVideo);
           } catch (e) {
             subFailed = t("import.subFailedMsg", { err: String(e) });
           }
@@ -190,8 +207,11 @@ export function ImportModal({
       if (report.skipped.length > 0) parts.push(t("import.skippedMsg", { n: report.skipped.length }));
       if (failed) parts.push(failed);
       if (subFailed) parts.push(subFailed);
+      // The only one of a single video can be taken out of the form on purpose.
+      const left = copied.length === 1 && initSubs.length === 1 && paths.length === 1 ? 0 : initSubs.filter((s) => !used.has(s)).length;
+      if (left > 0) parts.push(t("import.subLeftMsg", { n: left }));
       if (metaFailed) parts.push(metaFailed);
-      onCompleted(parts.join(" · "), copied, !!(failed || subFailed || metaFailed));
+      onCompleted(parts.join(" · "), copied, !!(failed || subFailed || metaFailed || left > 0));
     } catch (e) {
       setErr(String(e));
       setBusy(false);
